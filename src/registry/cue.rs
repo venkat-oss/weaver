@@ -114,8 +114,16 @@ impl CueRegistry {
         &self,
         expression: &str,
     ) -> Result<T, DiagnosticMessages> {
-        let bytes = self.run(&["export", "-e", expression, "--out", "json"])?;
+        let bytes = self.export_raw(expression, "json")?;
         serde_json::from_slice(&bytes).map_err(cue_error)
+    }
+
+    pub(crate) fn export_raw(
+        &self,
+        expression: &str,
+        format: &str,
+    ) -> Result<Vec<u8>, DiagnosticMessages> {
+        self.run(&["export", "-e", expression, "--out", format])
     }
 
     pub(crate) fn validate(&self) -> Result<(), DiagnosticMessages> {
@@ -140,13 +148,10 @@ impl CueRegistry {
     }
 }
 
-pub(crate) fn guard_cue_registry(
+pub(crate) fn guard_cue_inputs(
     files: &[PathBuf],
-    cue_policy: Option<&Path>,
     v2: bool,
-    policy: &EffectivePolicyConfig,
     registry_args: &RegistryArgs,
-    policy_args: &PolicyArgs,
     config: Option<&WeaverConfig>,
 ) -> Result<(), DiagnosticMessages> {
     if !v2 {
@@ -160,6 +165,19 @@ pub(crate) fn guard_cue_registry(
             "CUE files and a registry path are mutually exclusive",
         ));
     }
+    Ok(())
+}
+
+pub(crate) fn guard_cue_registry(
+    files: &[PathBuf],
+    cue_policy: Option<&Path>,
+    v2: bool,
+    policy: &EffectivePolicyConfig,
+    registry_args: &RegistryArgs,
+    policy_args: &PolicyArgs,
+    config: Option<&WeaverConfig>,
+) -> Result<(), DiagnosticMessages> {
+    guard_cue_inputs(files, v2, registry_args, config)?;
     if cue_policy.is_some() {
         if policy.skip_policies {
             return Err(cue_error(

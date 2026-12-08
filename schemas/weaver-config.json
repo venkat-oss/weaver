@@ -527,6 +527,17 @@
       "description": "Compute and display statistics about a semantic convention registry.",
       "type": "object",
       "properties": {
+        "cue_file": {
+          "description": "Standalone CUE registry source (repeat for multiple files).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
         "format": {
           "description": "Output format for the stats.\nPredefined formats are: text, json, yaml, jsonl, mute.\n[default: text]",
           "type": "string",

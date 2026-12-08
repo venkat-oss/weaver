@@ -291,6 +291,7 @@ Calculate a set of general statistics on a semantic convention registry
 
   Possible values: `true`, `false`
 
+* `--cue-file <CUE_FILE>` — Standalone CUE registry source (repeat for multiple files)
 * `--format <FORMAT>` — Output format for the stats. Predefined formats are: text, json, yaml, jsonl, mute. [default: text]
 * `--templates <TEMPLATES>` — Path to the directory where the stats templates are located. [default: stats_templates]
 * `-o`, `--output <OUTPUT>` — Path to the directory where the generated artifacts will be saved. If not specified, the stats are printed to stdout

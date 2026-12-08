@@ -3,6 +3,7 @@
 package registry
 
 import (
+	"encoding/json"
 	"list"
 	"strings"
 )
@@ -84,3 +85,52 @@ statsText: """
 	Refinements
 	  TODO
 	"""
+
+_emptyCommon: {
+	count: 0
+	stability_breakdown: {}
+	deprecated_count: 0
+	total_with_note:  0
+}
+
+_statsMetricNames: list.SortStrings([for name, _ in registry.metrics {name}])
+
+statsStructured: {
+	version: "v2"
+	registry: {
+		attributes: {
+			attribute_count:          _attrCount
+			attribute_type_breakdown: _attrTypes
+			stability_breakdown:      _attrStability
+			deprecated_count:         0
+		}
+		metrics: {
+			common: {
+				count:               _metricCount
+				stability_breakdown: _metricStability
+				deprecated_count:    0
+				total_with_note:     0
+			}
+			metric_names:         _statsMetricNames
+			instrument_breakdown: _instruments
+			unit_breakdown:       _units
+		}
+		spans: {
+			common: _emptyCommon
+			span_kind_breakdown: {}
+		}
+		events: {
+			common: _emptyCommon
+			event_names: []
+		}
+		entities: {
+			common: _emptyCommon
+			entity_types: []
+			entity_identity_length_distribution: {}
+		}
+		attribute_groups: common: _emptyCommon
+	}
+	refinements: {}
+}
+
+statsJsonLine: json.Marshal(statsStructured)

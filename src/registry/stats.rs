@@ -2,14 +2,17 @@
 
 //! Compute stats on a semantic convention registry.
 
-use crate::registry::{load_config, RegistryArgs};
+use crate::registry::cue::{cue_error, guard_cue_inputs, CueRegistry};
+use crate::registry::{load_config, Error, RegistryArgs};
 use crate::weaver::WeaverEngine;
 use crate::{DiagnosticArgs, ExitDirectives};
 use clap::Args;
 use include_dir::{include_dir, Dir};
 use log::info;
 use serde::Serialize;
-use std::path::PathBuf;
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use weaver_common::diagnostic::DiagnosticMessages;
 use weaver_common::vdir::VirtualDirectoryLoader;
 use weaver_config::{WeaverCommand, WeaverConfig};
@@ -28,6 +31,11 @@ pub struct RegistryStatsArgs {
     #[command(flatten)]
     #[shared(registry)]
     registry: RegistryArgs,
+
+    /// Standalone CUE registry source (repeat for multiple files).
+    #[arg(long, conflicts_with = "registry")]
+    #[config]
+    cue_file: Option<Vec<PathBuf>>,
 
     /// Output format for the stats.
     /// Predefined formats are: text, json, yaml, jsonl, mute.
@@ -61,6 +69,49 @@ struct StatsContext<T> {
     stats: T,
 }
 
+fn cue_stats(
+    files: &[PathBuf],
+    format: &str,
+    output: Option<&Path>,
+) -> Result<ExitDirectives, DiagnosticMessages> {
+    let renderer = match format {
+        "text" => Some(("statsText", "text", "stats.txt")),
+        "json" => Some(("statsStructured", "json", "stats.json")),
+        "yaml" => Some(("statsStructured", "yaml", "stats.yaml")),
+        "jsonl" => Some(("statsJsonLine", "text", "stats.jsonl")),
+        "mute" => None,
+        _ => return Err(cue_error(format!("unsupported CUE stats format: {format}"))),
+    };
+    let cue = CueRegistry::snapshot(
+        files,
+        None,
+        &[("stats.cue", include_str!("../../cue-native/stats.cue"))],
+    )?;
+    cue.validate()?;
+    if let Some((expression, encoding, file_name)) = renderer {
+        let bytes = cue.export_raw(expression, encoding)?;
+        if let Some(dir) = output {
+            fs::create_dir_all(dir).map_err(|e| Error::OutputWrite {
+                path: dir.to_path_buf(),
+                error: e.to_string(),
+            })?;
+            let path = dir.join(file_name);
+            fs::File::create_new(&path)
+                .and_then(|mut file| file.write_all(&bytes))
+                .map_err(|e| Error::OutputWrite {
+                    path,
+                    error: e.to_string(),
+                })?;
+        } else {
+            io::stdout().lock().write_all(&bytes).map_err(cue_error)?;
+        }
+    }
+    Ok(ExitDirectives {
+        exit_code: 0,
+        warnings: None,
+    })
+}
+
 /// Compute stats on a semantic convention registry.
 pub(crate) fn command(
     args: &RegistryStatsArgs,
@@ -68,6 +119,17 @@ pub(crate) fn command(
     vdir_loader: &VirtualDirectoryLoader,
 ) -> Result<ExitDirectives, DiagnosticMessages> {
     let cmd_config = load_config(args, cfg)?;
+    if let Some(files) = &cmd_config.config.cue_file {
+        guard_cue_inputs(files, cmd_config.registry.v2, &args.registry, cfg)?;
+        if cmd_config.config.templates != Path::new("stats_templates") {
+            return Err(cue_error("CUE stats do not accept custom stats templates"));
+        }
+        return cue_stats(
+            files,
+            &cmd_config.config.format,
+            cmd_config.config.output.as_deref(),
+        );
+    }
     info!("Weaver Registry Stats");
     info!(
         "Computing stats for registry `{}`",
