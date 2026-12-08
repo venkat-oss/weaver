@@ -145,6 +145,11 @@ _declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
 	requirement_level?: #SignalRequirement
 	attributes: [string & !=""]: #ImportedMetricAttribute
 }
+#MetricBranch: {
+	schema_url:      #SchemaURL
+	leaf_schema_url: #SchemaURL
+	candidates: {[string & !=""]: {origin: #SchemaURL, metric: #ImportedMetric}}
+}
 #MetricProvider: {
 	#MetricImport
 	origin_schema_url?: #SchemaURL
@@ -160,6 +165,10 @@ registry: close({
 	event_refinements: {[string & !=""]: #EventRefinement}
 	attribute_dependency?: #SchemaURL
 	metric_import?:        #MetricImportRequest
+	metric_selectors?: {
+		providers: [#SchemaURL, ...#SchemaURL] & list.UniqueItems()
+		patterns: [string & !="", ...string & !=""]
+	}
 })
 
 // Provider facts are supplied by the local readers; this path does not
@@ -171,6 +180,7 @@ dependencyInputs: close({
 	})
 	metricProvider?: #MetricProvider
 	metricPeer?:     #MetricProvider
+	metricCatalogs: {[string & !=""]: #MetricBranch}
 })
 _providerInputs: [for k, provider in dependencyInputs if k == "attributeProvider" {provider}]
 _metricProviderInputs: [
@@ -198,7 +208,48 @@ _observedProviderURLs: [for pin in _observedMetricImports {pin.schema_url}] & li
 _importPinMatches: true &
 	(list.SortStrings(_expectedProviderURLs) == list.SortStrings(_observedProviderURLs)) &
 	(len([for pin in _expectedMetricProviders if list.Contains(_observedMetricImports, pin) {1}]) == len(_expectedMetricProviders))
-_dependencyMode: false & (len(_providerInputs) > 0 && len(_metricProviderInputs) > 0)
+let selections = [for k, request in registry if k == "metric_selectors" {request}]
+_metricSelectorPatterns: list.Concat([for request in selections {request.patterns}])
+let catalogURLs = list.SortStrings([for url, _ in dependencyInputs.metricCatalogs {url}])
+let selectedURLs = list.SortStrings(list.Concat([for request in selections {request.providers}]))
+_catalogPinsMatch: true & (catalogURLs == selectedURLs)
+_dependencyMode:   false & (
+			(len(_providerInputs) > 0 && (len(_expectedMetricProviders) > 0 || len(selections) > 0)) ||
+	(len(_expectedMetricProviders) > 0 && len(selections) > 0))
+_catalogChecks: [
+	for url, branch in dependencyInputs.metricCatalogs {
+		{
+			pin: url & branch.schema_url & !=branch.leaf_schema_url
+			candidates: [for _, c in branch.candidates {
+				true & list.Contains([url, branch.leaf_schema_url], c.origin)
+			}]
+			useOrigins: [for _, c in branch.candidates for _, attr in c.metric.attributes {
+				true & list.Contains([url, branch.leaf_schema_url], attr.provenance.source)
+			}]
+		}
+	},
+]
+// The host matches whole names with Weaver's globset grammar; one row per
+// selector occurrence, including empty rows. CUE owns publication decisions.
+metricSelectorInput: {
+	patterns: _metricSelectorPatterns
+	names: list.SortStrings([for name, _ in {
+		for _, branch in dependencyInputs.metricCatalogs for name, _ in branch.candidates {(name): true}
+	} {name}])
+}
+_metricGlobMatches: [...[...string]]
+if len(_metricSelectorPatterns) == 0 {_metricGlobMatches: []}
+_selectorMatchCount: len(_metricSelectorPatterns) & len(_metricGlobMatches)
+_selectedMetricNames: {
+	for row in _metricGlobMatches for name in row {(name): true}
+}
+unmatchedMetricSelectors: [
+	for i, pattern in _metricSelectorPatterns if len(_metricGlobMatches[i]) == 0 {pattern}
+]
+_metricBranches: [
+	for provider in _metricProviderInputs {{schema_url: provider.schema_url, leaf_schema_url: provider.leaf_schema_url}},
+	for _, branch in dependencyInputs.metricCatalogs {{schema_url: branch.schema_url, leaf_schema_url: branch.leaf_schema_url}},
+]
 _importChecks: [
 	for provider in _metricProviderInputs {
 		{
@@ -215,10 +266,10 @@ _importChecks: [
 		}
 	},
 ]
-_directDependencyURLs: list.Concat([_providerURLs, _expectedProviderURLs])
+_directDependencyURLs: list.SortStrings(list.Concat([_providerURLs, _expectedProviderURLs, catalogURLs]))
 _dependencyURLSet: {
 	for url in _directDependencyURLs {(url): true}
-	for provider in _metricProviderInputs {(provider.leaf_schema_url): true}
+	for provider in _metricBranches {(provider.leaf_schema_url): true}
 }
 _dependencyURLs: list.SortStrings([for url, _ in _dependencyURLSet {url}])
 
@@ -231,19 +282,37 @@ _metricCandidates: [
 			metric: provider.metric
 		}
 	},
+	for _, branch in dependencyInputs.metricCatalogs
+	for metricName, candidate in branch.candidates
+	if list.Contains([for selected, _ in _selectedMetricNames {selected}], metricName) {
+		{name: metricName, origin: candidate.origin, metric: candidate.metric}
+	},
 ]
-// The root requests one exact metric. Delivery via two branches does not
-// create a second logical signal. A rival owner or disagreeing same-origin
-// payload fails instead of picking whichever companion was supplied first.
-_importedMetrics: [for i, candidate in _metricCandidates if i == 0 {candidate}]
+// Group by canonical name only after accounting for each selector. Two paths
+// to the same owner must carry identical resolved payloads.
+_importedMetricNames: list.SortStrings([for name, _ in {
+	for candidate in _metricCandidates {(candidate.name): true}
+} {name}])
+_importedMetrics: [
+	for name in _importedMetricNames {
+		[for candidate in _metricCandidates if candidate.name == name {candidate}][0]
+	},
+]
 _metricOwnersAgree: {
-	for candidate in _metricCandidates {
-		(candidate.name): true & (candidate.origin == _importedMetrics[0].origin)
+	for chosen in _importedMetrics for candidate in _metricCandidates
+	if chosen.name == candidate.name {
+		(chosen.name): true & (chosen.origin == candidate.origin)
 	}
 }
 _metricPayloadsAgree: {
-	for candidate in _metricCandidates {
-		(candidate.name): true & (candidate.metric == _importedMetrics[0].metric)
+	for chosen in _importedMetrics for candidate in _metricCandidates
+	if chosen.name == candidate.name {
+		(chosen.name): true & (chosen.metric == candidate.metric)
+	}
+}
+_catalogNoLocalCollision: {
+	for name, _ in _selectedMetricNames {
+		(name): false & list.Contains([for local, _ in registry.metrics {local}], name)
 	}
 }
 
@@ -264,7 +333,8 @@ _requiredSignals: [string, ...string] & list.Concat([
 	[for id, _ in registry.metrics {id}],
 	[for id, _ in registry.events {id}],
 	[for id, _ in registry.spans {id}],
-	[for pin in _expectedMetricImports {pin.name}],
+	[for candidate in _importedMetrics {candidate.name}],
+	_metricSelectorPatterns,
 ])
 
 _localAttributeKeys: [for key, _ in registry.attributes {key}]

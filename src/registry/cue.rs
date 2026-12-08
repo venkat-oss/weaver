@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use globset::{Glob, GlobSetBuilder};
 use serde::de::DeserializeOwned;
 use weaver_checker::PolicyFinding;
 use weaver_common::diagnostic::{DiagnosticMessage, DiagnosticMessages};
@@ -20,8 +21,14 @@ pub(crate) fn cue_error(error: impl std::fmt::Display) -> DiagnosticMessages {
     .into()
 }
 
+#[derive(serde::Deserialize)]
+struct MetricSelectorInput {
+    patterns: Vec<String>,
+    names: Vec<String>,
+}
+
 pub(crate) struct CueRegistry {
-    _staging: tempfile::TempDir,
+    staging: tempfile::TempDir,
     paths: Vec<PathBuf>,
     policy: Option<PathBuf>,
 }
@@ -86,11 +93,40 @@ impl CueRegistry {
             })
             .collect::<Result<Vec<_>, DiagnosticMessages>>()?;
         paths.extend(inputs);
-        Ok(Self {
-            _staging: staging,
+        let mut registry = Self {
+            staging: staging,
             paths,
             policy: policy.map(Path::to_path_buf),
-        })
+        };
+        registry.match_metric_selectors()?;
+        Ok(registry)
+    }
+
+    fn match_metric_selectors(&mut self) -> Result<(), DiagnosticMessages> {
+        let MetricSelectorInput { patterns, names } = self.export("metricSelectorInput")?;
+        if patterns.is_empty() {
+            return Ok(());
+        }
+        let mut builder = GlobSetBuilder::new();
+        for pattern in &patterns {
+            let _ = builder.add(Glob::new(pattern).map_err(cue_error)?);
+        }
+        let matcher = builder.build().map_err(cue_error)?;
+        let mut matches = vec![Vec::new(); patterns.len()];
+        for name in &names {
+            for index in matcher.matches(name) {
+                matches[index].push(name);
+            }
+        }
+        let encoded = serde_json::to_string(&matches).map_err(cue_error)?;
+        let path = self.staging.path().join("selector_matches.cue");
+        fs::write(
+            &path,
+            format!("package registry\n_metricGlobMatches: {encoded}\n"),
+        )
+        .map_err(cue_error)?;
+        self.paths.push(path);
+        Ok(())
     }
 
     fn run(&self, args: &[&str]) -> Result<Vec<u8>, DiagnosticMessages> {
@@ -126,7 +162,7 @@ impl CueRegistry {
         self.run(&["export", "-e", expression, "--out", format])
     }
 
-    pub(crate) fn validate(&self) -> Result<(), DiagnosticMessages> {
+    pub(crate) fn validate(&self) -> Result<Option<DiagnosticMessages>, DiagnosticMessages> {
         let _ = self.run(&["vet", "-c"])?;
         if let Some(policy) = &self.policy {
             let findings: Vec<PolicyFinding> = self.export("packageFindings")?;
@@ -144,7 +180,20 @@ impl CueRegistry {
                 ));
             }
         }
-        Ok(())
+        let unmatched: Vec<String> = self.export("unmatchedMetricSelectors")?;
+        Ok((!unmatched.is_empty()).then(|| {
+            DiagnosticMessages::new(
+                unmatched
+                    .into_iter()
+                    .map(|pattern| {
+                        DiagnosticMessage::new(weaver_resolver::Error::UnmatchedImport {
+                            pattern,
+                            signal: "metrics".to_owned(),
+                        })
+                    })
+                    .collect(),
+            )
+        }))
     }
 }
 

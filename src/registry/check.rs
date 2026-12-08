@@ -70,10 +70,10 @@ pub(crate) fn command(
             &args.policy,
             cfg,
         )?;
-        CueRegistry::snapshot(files, cue_policy, &[])?.validate()?;
+        let warnings = CueRegistry::snapshot(files, cue_policy, &[])?.validate()?;
         return Ok(ExitDirectives {
             exit_code: 0,
-            warnings: None,
+            warnings,
         });
     }
     if cmd_config.config.cue_policy_file.is_some() {

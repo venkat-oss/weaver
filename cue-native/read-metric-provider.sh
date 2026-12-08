@@ -3,12 +3,14 @@
 
 set -eu
 companion=metricProvider
-if [ "${1:-}" = "--peer" ]; then
-    companion=metricPeer
-    shift
-fi
-if [ "$#" -ne 3 ]; then
+case "${1:-}" in
+    --peer) companion=metricPeer; shift ;;
+    --catalog) companion=metricCatalogs; shift ;;
+esac
+if { [ "$companion" = metricCatalogs ] && [ "$#" -ne 2 ]; } ||
+   { [ "$companion" != metricCatalogs ] && [ "$#" -ne 3 ]; }; then
     printf 'Usage: %s [--peer] MIDDLE_PACKAGE_DIR LEAF_PACKAGE_DIR METRIC_NAME\n' "$0" >&2
+    printf '       %s --catalog MIDDLE_PACKAGE_DIR LEAF_PACKAGE_DIR\n' "$0" >&2
     exit 2
 fi
 module=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
@@ -30,7 +32,7 @@ evaluate() {
         "$tmp/middleManifest.cue" "$tmp/middleResolved.cue" "$tmp/leafManifest.cue" "$tmp/leafResolved.cue" \
         -t "metric=$metric" -t "companion=$companion" "$@"
 }
-metric=$1
+metric=${1:-}
 evaluate -e leafBindingChecks >/dev/null
 evaluate -e metricOriginChecks >/dev/null
 projection=$(evaluate -e metricProviderProjection --out cue)

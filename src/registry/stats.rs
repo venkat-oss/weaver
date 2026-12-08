@@ -87,7 +87,7 @@ fn cue_stats(
         None,
         &[("stats.cue", include_str!("../../cue-native/stats.cue"))],
     )?;
-    cue.validate()?;
+    let warnings = cue.validate()?;
     if let Some((expression, encoding, file_name)) = renderer {
         let bytes = cue.export_raw(expression, encoding)?;
         if let Some(dir) = output {
@@ -108,7 +108,7 @@ fn cue_stats(
     }
     Ok(ExitDirectives {
         exit_code: 0,
-        warnings: None,
+        warnings,
     })
 }
 

@@ -350,3 +350,32 @@ rather than reuse the definition from 1.1.0.
 No global dependency has been removed by these slices. The narrow validation,
 resolution, packaging and policy paths do not require Rego, MiniJinja, jq or a
 Rust build; the upstream product still uses its existing engines elsewhere.
+
+### Select metrics across pinned local branches
+
+Use `registry.metric_selectors` instead of the single `registry.metric_import`:
+
+```cue
+registry: metric_selectors: {
+    providers: ["https://left.example/schemas/1.0.0", "https://right.example/schemas/1.0.0"]
+    patterns: ["demo.{frontend,backend}.count", "demo.backend.count"]
+}
+```
+
+Generate one companion per direct branch with
+`cue-native/read-metric-provider.sh --catalog BRANCH_PACKAGE LEAF_PACKAGE`.
+Pass both companions and the registry as `--cue-file` inputs to the Weaver
+CLI. Each branch must have one pinned, dependency-free leaf. The reader
+validates the catalogs before emitting facts: unsupported metric shapes and
+stale re-exports fail rather than silently disappearing. This slice does not
+resolve packages from the network, select compatible versions, or import
+other signal kinds.
+
+The CLI uses the same globset matcher as Weaver. It passes one match row per
+selector into CUE, which groups by canonical metric name and checks original
+ownership and resolved payload agreement. Overlapping selectors and multiple
+paths to the same metric do not duplicate it. Unmatched selectors use
+Weaver's warning diagnostic and do not stop publication; malformed patterns
+stop before any artifacts are written. Same-name local collisions are still
+refused on this bounded path. Use the CLI for selector input: direct
+`cue export` does not provide the host matcher.

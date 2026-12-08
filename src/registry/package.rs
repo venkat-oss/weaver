@@ -104,7 +104,7 @@ fn package_cue(
             ("publication_uri.cue", &uri),
         ],
     )?;
-    cue.validate()?;
+    let warnings = cue.validate()?;
     let rendered: CuePackage = cue.export("publicationWire")?;
 
     if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -137,7 +137,7 @@ fn package_cue(
     ));
     Ok(ExitDirectives {
         exit_code: 0,
-        warnings: None,
+        warnings,
     })
 }
 

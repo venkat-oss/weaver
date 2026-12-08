@@ -119,7 +119,7 @@ fn generate_cue_metric_markdown(
             include_str!("../../cue-native/metric-markdown.cue"),
         )],
     )?;
-    cue.validate()?;
+    let warnings = cue.validate()?;
     let pages: BTreeMap<String, String> = cue.export("metricMarkdown")?;
     // Treat the projection's keys as data, not arbitrary output paths.
     if pages.is_empty()
@@ -156,7 +156,7 @@ fn generate_cue_metric_markdown(
     ));
     Ok(ExitDirectives {
         exit_code: 0,
-        warnings: None,
+        warnings,
     })
 }
 

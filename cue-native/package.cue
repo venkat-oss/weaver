@@ -210,7 +210,7 @@ _resolvedEntities: [
 // attribute projection does not claim the provider's graph is known here.
 dependencyGraph: {
 	(publication.schema_url): _directDependencyURLs
-	for provider in _metricProviderInputs {
+	for provider in _metricBranches {
 		(provider.schema_url): [provider.leaf_schema_url]
 		(provider.leaf_schema_url): []
 	}
