@@ -66,18 +66,27 @@ import (
 	attributes: [string]: #SpanReference
 }
 
-registry: {metrics: struct.MinFields(1)} | {spans: struct.MinFields(1)}
+#Event: {
+	stability:          "stable" | "development"
+	brief:              string & !=""
+	note?:              string
+	requirement_level?: #SignalRequirement
+	attributes: [string]: #Reference
+}
+
+registry: {metrics: struct.MinFields(1)} | {spans: struct.MinFields(1)} | {events: struct.MinFields(1)}
 registry: close({
 	attributes: [string]: #Attribute
 	metrics: {[string]: #Metric}
 	spans: {[string & !=""]: #Span}
+	events: {[string & !=""]: #Event}
 })
 
 // Check actual declarations; a pattern alone can provide an incomplete
 // attribute when evaluating an index into a closed registry.
 _declaredAttributeKeys: [for key, _ in registry.attributes {key}]
 _declaredReferences: {
-	for kind, signals in {metrics: registry.metrics, spans: registry.spans} {
+	for kind, signals in {metrics: registry.metrics, spans: registry.spans, events: registry.events} {
 		(kind): {
 			for id, signal in signals {
 				(id): {
@@ -145,6 +154,22 @@ spanOutput: {
 						}).value
 						for k, v in use if k == "sampling_relevant" {(k): v}
 					}
+				}
+			}
+		}
+	}
+}
+
+eventOutput: {
+	for eventName, event in registry.events {
+		(eventName): {
+			name: eventName
+			for k, v in event if k != "attributes" && k != "requirement_level" {(k): v}
+			requirement_level: *"recommended" | #SignalRequirement
+			for k, v in event if k == "requirement_level" {(k): v}
+			attributes: {
+				for key, use in event.attributes {
+					(key): (#ResolveAttribute & {base: registry.attributes[key], ref: use}).value
 				}
 			}
 		}

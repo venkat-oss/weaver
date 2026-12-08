@@ -26,7 +26,7 @@ oracle() {
     cue export "$1" "$tmp/actual.cue" "$tmp/expected.cue" -e parity >/dev/null
 }
 cue-native/import-v2.sh --signals "$fixture/model.yaml" >"$tmp/import.json"
-cue export cue-native/registry.cue "$fixture/registry.cue" -e '{metrics: output, spans: spanOutput}' >"$tmp/authored.json"
+cue export cue-native/registry.cue "$fixture/registry.cue" -e '{metrics: output, spans: spanOutput, events: eventOutput}' >"$tmp/authored.json"
 oracle cue-native/testdata/package/cli-parity.cue "$tmp/import.json" "$tmp/authored.json"
 native check --v2 --skip-policies --cue-file "$fixture/registry.cue"
 stock package --v2 --skip-policies -r "$tmp/registry" --resolved-registry-uri resolved.yaml -o "$tmp/stock"

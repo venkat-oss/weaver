@@ -56,6 +56,19 @@ _spanCommon: {
 	total_with_note: len([for _, span in registry.spans for k, _ in span if k == "note" {1}])
 }
 
+_eventStability: {
+	for _, event in registry.events {
+		(event.stability): len([for _, other in registry.events if event.stability == other.stability {1}])
+	}
+}
+_eventNames: list.SortStrings([for name, _ in registry.events {name}])
+_eventCommon: {
+	count:               len(_eventNames)
+	stability_breakdown: _eventStability
+	deprecated_count:    0
+	total_with_note: len([for _, event in registry.events for k, _ in event if k == "note" {1}])
+}
+
 #Lines: {
 	counts: [string]: int
 	sortByCount: bool
@@ -85,10 +98,10 @@ statsText: """
 	  - total with note: 0
 	  - entity identity length distribution:
 	- Events
-	  - count: 0
+	  - count: \(_eventCommon.count)
 	  - deprecated: 0
 	  - stability breakdown:
-	  - total with note: 0
+	\((#Lines & {counts: _eventStability, sortByCount: false}).value)  - total with note: \(_eventCommon.total_with_note)
 	- Metrics
 	  - count: \(_metricCount)
 	  - deprecated: 0
@@ -140,8 +153,8 @@ statsStructured: {
 			span_kind_breakdown: _spanKinds
 		}
 		events: {
-			common: _emptyCommon
-			event_names: []
+			common:      _eventCommon
+			event_names: _eventNames
 		}
 		entities: {
 			common: _emptyCommon

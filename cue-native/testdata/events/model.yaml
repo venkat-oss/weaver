@@ -1,0 +1,20 @@
+file_format: definition/2
+attributes:
+  - key: app.status
+    type: string
+    stability: stable
+    brief: Result of the operation.
+    examples: [succeeded, failed]
+events:
+  - name: app.completed
+    stability: stable
+    brief: An operation completed.
+    note: Emitted once per attempt.
+    attributes:
+      - ref: app.status
+        requirement_level: required
+        examples: succeeded
+  - name: app.started
+    stability: development
+    brief: An operation started.
+    requirement_level: opt_in

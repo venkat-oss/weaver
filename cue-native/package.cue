@@ -42,41 +42,34 @@ _baseRows: {
 		(k): #CatalogRow & {key: k, v}
 	}
 }
-_useRows: {
-	for metricName, metric in output {
-		(metricName): {
-			for k, attr in metric.attributes {
-				(k): #CatalogRow & {
-					key: k
-					for field, value in attr if field != "requirement_level" {
-						(field): value
+#SignalCatalogRows: {
+	signals: {...}
+	rows: {
+		for id, signal in signals {
+			(id): {
+				for k, attr in signal.attributes {
+					(k): #CatalogRow & {
+						key: k
+						for field, value in attr if field != "requirement_level" && field != "sampling_relevant" {
+							(field): value
+						}
 					}
 				}
 			}
 		}
 	}
+
 }
 
-_spanUseRows: {
-	for spanType, span in spanOutput {
-		(spanType): {
-			for k, attr in span.attributes {
-				(k): #CatalogRow & {
-					key: k
-					for field, value in attr if field != "requirement_level" && field != "sampling_relevant" {
-						(field): value
-					}
-				}
-			}
-		}
-	}
-}
+_useRows: (#SignalCatalogRows & {signals: output}).rows
+_spanUseRows: (#SignalCatalogRows & {signals: spanOutput}).rows
+_eventUseRows: (#SignalCatalogRows & {signals: eventOutput}).rows
 
 // Index by complete attribute value: a use-site refinement can share the
 // canonical key but require a separate catalog row.
 _entries: {
 	for _, a in _baseRows {(json.Marshal(a)): a}
-	for groups in [_useRows, _spanUseRows] for _, rows in groups {
+	for groups in [_useRows, _spanUseRows, _eventUseRows] for _, rows in groups {
 		for _, a in rows {(json.Marshal(a)): a}
 	}
 }
@@ -134,6 +127,28 @@ _resolvedSpans: [
 	},
 ]
 
+_eventKeys: list.SortStrings([for k, _ in eventOutput {k}])
+_resolvedEvents: [
+	for n in _eventKeys {
+		let event = eventOutput[n]
+		{
+			for k, v in event if k != "attributes" && k != "requirement_level" {(k): v}
+			for k, v in registry.events[n] if k == "requirement_level" {(k): v}
+			let keys = list.SortStrings([for k, _ in event.attributes {k}])
+			if len(keys) > 0 {
+				attributes: [
+					for key in keys {
+						{
+							base:              _index[json.Marshal(_eventUseRows[n][key])]
+							requirement_level: event.attributes[key].requirement_level
+						}
+					},
+				]
+			}
+		}
+	},
+]
+
 publicationArtifacts: {
 	manifest: _manifest
 	resolved: {
@@ -145,13 +160,13 @@ publicationArtifacts: {
 			attribute_groups: []
 			spans:   _resolvedSpans
 			metrics: _resolvedMetrics
-			events: []
+			events:  _resolvedEvents
 			entities: []
 		}
 		refinements: {
 			spans: [for s in _resolvedSpans {s & {id: s.type}}]
 			metrics: [for m in _resolvedMetrics {m & {id: m.name}}]
-			events: []
+			events: [for e in _resolvedEvents {e & {id: e.name}}]
 			entities: []
 		}
 	}

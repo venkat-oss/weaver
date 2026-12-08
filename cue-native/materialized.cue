@@ -25,4 +25,12 @@ materialized: {
 			}
 		},
 	]
+	events: [
+		for _, event in eventOutput {
+			{
+				for k, v in event if k != "attributes" {(k): v}
+				attributes: [for attributeKey, a in event.attributes {{key: attributeKey, a}}]
+			}
+		},
+	]
 }

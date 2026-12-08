@@ -43,11 +43,26 @@ import "list"
 	attributes: *[] | [...#SourceSpanAttribute]
 }
 
+#SourceEvent: {
+	name:               string & !=""
+	stability:          "stable" | "development"
+	brief:              string & !=""
+	note?:              string
+	requirement_level?: #SignalRequirement
+	attributes: *[] | [...{
+		ref:               string & !=""
+		requirement_level: *"recommended" | #Requirement
+		note?:             string
+		examples?:         #ScalarExamples
+	}]
+}
+
 source: close({
 	file_format: "definition/2"
 	attributes: *[] | [...#SourceAttribute]
 	metrics: *[] | [...#SourceMetric]
 	spans: *[] | [...#SourceSpan]
+	events: *[] | [...#SourceEvent]
 })
 
 _attributeKeys: [for a in source.attributes {a.key}] & list.UniqueItems()
@@ -62,6 +77,13 @@ _spanTypes: [for span in source.spans {span.type}] & list.UniqueItems()
 _spanRefs: {
 	for i, span in source.spans {
 		("\(i)"): [for a in span.attributes {a.ref}] & list.UniqueItems()
+	}
+}
+
+_eventNames: [for event in source.events {event.name}] & list.UniqueItems()
+_eventRefs: {
+	for i, event in source.events {
+		("\(i)"): [for a in event.attributes {a.ref}] & list.UniqueItems()
 	}
 }
 
@@ -113,6 +135,19 @@ registry: {
 			}
 		}
 	}
+	events: {
+		for i, eventName in _eventNames {
+			let event = source.events[i]
+			(eventName): {
+				for k, v in event if k != "name" && k != "attributes" {(k): v}
+				attributes: {
+					for j, key in _eventRefs["\(i)"] {
+						(key): {for k, v in event.attributes[j] if k != "ref" {(k): v}}
+					}
+				}
+			}
+		}
+	}
 }
 
-importedSignals: {metrics: output, spans: spanOutput}
+importedSignals: {metrics: output, spans: spanOutput, events: eventOutput}
