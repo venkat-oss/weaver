@@ -345,7 +345,7 @@
       "type": "object",
       "properties": {
         "cue_file": {
-          "description": "CUE registry source file (repeat for multiple files). Requires CUE on PATH\nand effective policy skipping until the CUE backend supports Weaver policies.",
+          "description": "CUE registry source file (repeat for multiple files). Requires CUE on PATH\nand either a CUE policy file or effective policy skipping.",
           "type": [
             "array",
             "null"
@@ -354,6 +354,14 @@
           "items": {
             "type": "string"
           }
+        },
+        "cue_policy_file": {
+          "description": "Standalone CUE package policy. Cannot be combined with Rego policies or policy skipping.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
         },
         "output": {
           "description": "Path to the directory where the package will be written.\n[default: output]",

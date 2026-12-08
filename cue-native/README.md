@@ -62,10 +62,11 @@ Use a new output directory. The CLI invokes CUE from PATH (tested with v0.17.1)
 and uses bundled contracts; pass standalone files in package `registry`. In
 project config, `[package].cue_file` is a list of paths. CUE validates the input
 and serializes both artifacts before the host creates the output.
-The CUE route refuses policy-enabled invocations because it cannot yet enforce
-Weaver's policy set. An effective `--skip-policies=false` overrides even a
-project configuration that skips policies. The YAML route keeps its existing
-policy behavior. There is no fallback after CUE validation errors.
+With policies enabled, pass the scoped CUE policy described below. If no CUE
+policy is supplied, the CUE route refuses rather than omitting enabled checks.
+An effective `--skip-policies=false` overrides even a project configuration
+that skips policies. The YAML route keeps its existing policy behavior. There
+is no fallback after CUE validation or policy errors.
 
 Build the UI as described in [CONTRIBUTING.md](../CONTRIBUTING.md), then
 build the fork with `cargo build --locked --bin weaver` and run
@@ -101,6 +102,29 @@ the normalized finding against Weaver 0.29.0 running its existing Rego rule.
 ./cue-native/check-policy.sh cue-native/testdata/http/*.cue cue-native/testdata/policy/definition.cue
 ./cue-native/test-policy.sh
 ```
+
+## Enforce a CUE policy at packaging time
+
+A CUE package policy can forbid a named attribute from being **required**
+on a metric. An exact exception for one metric does not suppress the same
+rule on other metrics. The policy reads a materialized view containing
+each attribute's key and requirement at its use site, not the publication's
+catalog indexes. Findings use Weaver's normal policy diagnostic format.
+
+```sh
+weaver registry package --v2 \
+    --cue-file cue-native/testdata/package-policy/registry.cue \
+    --cue-file cue-native/testdata/package/publication.cue \
+    --cue-policy-file cue-native/testdata/package-policy/policy.cue \
+    --resolved-registry-uri resolved.yaml -o ./policy-checked-package
+```
+
+This path supports the explicit CUE policy only. It refuses Rego policy paths,
+Weaver finding filters, policy coverage/timeout overrides, and policy skipping
+when a CUE policy is selected. CUE exclusions use exact rule ID, signal type,
+and signal name; they are not glob-based. The compatibility route still
+handles Rego. Run `./cue-native/test-package-policy.sh` to compare the
+findings, scoped exclusion, and accepted artifacts with stock Weaver 0.29.0.
 
 ## Remaining migration boundaries
 

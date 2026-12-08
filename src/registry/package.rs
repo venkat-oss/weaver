@@ -9,6 +9,7 @@ use std::process::Command;
 
 use clap::Args;
 use log::info;
+use weaver_checker::PolicyFinding;
 use weaver_common::log_success;
 
 use weaver_common::diagnostic::{DiagnosticMessage, DiagnosticMessages};
@@ -43,10 +44,15 @@ pub struct RegistryPackageArgs {
     resolved_registry_uri: Option<String>,
 
     /// CUE registry source file (repeat for multiple files). Requires CUE on PATH
-    /// and effective policy skipping until the CUE backend supports Weaver policies.
+    /// and either a CUE policy file or effective policy skipping.
     #[arg(long, conflicts_with = "registry")]
     #[config]
     cue_file: Option<Vec<PathBuf>>,
+
+    /// Standalone CUE package policy. Cannot be combined with Rego policies or policy skipping.
+    #[arg(long)]
+    #[config]
+    cue_policy_file: Option<PathBuf>,
 
     /// Policy parameters
     #[command(flatten)]
@@ -92,6 +98,7 @@ fn cue_error(error: impl std::fmt::Display) -> DiagnosticMessages {
 )]
 fn package_cue(
     files: &[PathBuf],
+    policy: Option<&Path>,
     resolved_registry_uri: &str,
     output: &Path,
 ) -> Result<ExitDirectives, DiagnosticMessages> {
@@ -108,9 +115,29 @@ fn package_cue(
     )
     .map_err(cue_error)?;
 
-    // Both CUE invocations read the same snapshot of the standalone inputs.
+    let mut contract = vec![registry, package, uri];
+    if policy.is_some() {
+        for (name, source) in [
+            (
+                "materialized.cue",
+                include_str!("../../cue-native/materialized.cue"),
+            ),
+            (
+                "package_policy.cue",
+                include_str!("../../cue-native/package-policy.cue"),
+            ),
+        ] {
+            let path = staging.path().join(name);
+            fs::write(&path, source).map_err(cue_error)?;
+            contract.push(path);
+        }
+    }
+
+    // All CUE invocations read the same snapshot of the standalone inputs.
     let inputs = files
         .iter()
+        .map(PathBuf::as_path)
+        .chain(policy)
         .enumerate()
         .map(|(index, path)| {
             if path.extension().is_none_or(|ext| ext != "cue") {
@@ -133,11 +160,10 @@ fn package_cue(
             Ok(input)
         })
         .collect::<Result<Vec<_>, DiagnosticMessages>>()?;
-    let files = [&registry, &package, &uri];
     let run_cue = |args: &[&str]| -> Result<Vec<u8>, DiagnosticMessages> {
         let result = Command::new("cue")
             .args(args)
-            .args(files)
+            .args(&contract)
             .args(&inputs)
             .output()
             .map_err(|e| cue_error(format!("could not run cue on PATH: {e}")))?;
@@ -152,6 +178,23 @@ fn package_cue(
         Ok(result.stdout)
     };
     let _ = run_cue(&["vet", "-c"])?;
+    if let Some(policy) = policy {
+        let report = run_cue(&["export", "-e", "packageFindings", "--out", "json"])?;
+        let findings: Vec<PolicyFinding> = serde_json::from_slice(&report).map_err(cue_error)?;
+        if !findings.is_empty() {
+            return Err(DiagnosticMessages::new(
+                findings
+                    .into_iter()
+                    .map(|finding| {
+                        DiagnosticMessage::new(weaver_checker::Error::PolicyViolation {
+                            provenance: policy.display().to_string(),
+                            violation: Box::new(finding),
+                        })
+                    })
+                    .collect(),
+            ));
+        }
+    }
     let rendered = run_cue(&["export", "-e", "publicationWire", "--out", "json"])?;
     let rendered: CuePackage = serde_json::from_slice(&rendered).map_err(cue_error)?;
 
@@ -224,12 +267,36 @@ pub(crate) fn command(
                 "CUE files and a registry path are mutually exclusive",
             ));
         }
-        if !cmd_config.policy.skip_policies {
+        let cue_policy = cmd_config.config.cue_policy_file.as_deref();
+        if cue_policy.is_some() {
+            if cmd_config.policy.skip_policies {
+                return Err(cue_error(
+                    "cannot combine a CUE policy with policy skipping",
+                ));
+            }
+            if args.policy.policies.is_some()
+                || args.policy.policy_timeout.is_some()
+                || cmd_config.policy.display_policy_coverage
+                || cfg.is_some_and(|c| {
+                    c.policy.paths.is_some()
+                        || c.policy.timeout.is_some()
+                        || c.policy.finding_filters.is_some()
+                })
+            {
+                return Err(cue_error(
+                    "CUE package policies do not support Weaver's Rego policy paths, timeout, coverage, or finding filters",
+                ));
+            }
+        } else if !cmd_config.policy.skip_policies {
             return Err(cue_error(
-                "the CUE backend cannot enforce Weaver policies yet; use a YAML registry or explicitly disable policies for this run with --skip-policies=true",
+                "the CUE backend cannot enforce Weaver policies; select --cue-policy-file, use a YAML registry, or explicitly disable policies with --skip-policies=true",
             ));
         }
-        return package_cue(&files, &resolved_registry_uri, &output);
+        return package_cue(&files, cue_policy, &resolved_registry_uri, &output);
+    }
+
+    if cmd_config.config.cue_policy_file.is_some() {
+        return Err(cue_error("--cue-policy-file requires CUE registry files"));
     }
 
     info!("Packaging registry `{}`", cmd_config.registry.registry);
@@ -330,6 +397,7 @@ mod tests {
             output: Some(output),
             resolved_registry_uri: Some(resolved_registry_uri.to_owned()),
             cue_file: None,
+            cue_policy_file: None,
             policy: PolicyArgs {
                 skip_policies: Some(true),
                 ..Default::default()
