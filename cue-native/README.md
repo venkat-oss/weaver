@@ -46,3 +46,21 @@ The supported package scope is dependency-free registries with the same
 histogram, string/int attribute, and local refinement scope as the descriptor,
 plus a versioned publication URL. Other instrument types, signals, remote
 dependencies, policy engines, templates, and the upstream CLI are unchanged.
+
+## Import a supported Weaver v2 definition
+
+Existing single-document `definition/2` YAML files in the same histogram and
+attribute subset can be read as migration inputs. CUE validates the document
+and checks declaration and reference identities before projecting lists into
+maps. This rejects duplicate occurrences even if both entries are identical;
+native named CUE constraints can still be unified intentionally.
+
+```sh
+./cue-native/import-v2.sh crates/weaver_resolver/data/registry-test-v2-1-everything/registry/http.yaml
+./cue-native/test-import-v2.sh
+```
+
+The importer emits the same metric descriptor as native CUE authoring. It
+rejects unsupported shapes instead of silently accepting them. It does not
+implement manifests, multi-file dependencies, inheritance, or mixed v1/v2
+resolution. The test compares rejection behavior to Weaver 0.29.0.
