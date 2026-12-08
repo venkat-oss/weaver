@@ -17,16 +17,16 @@ publication: {
 
 _resolvedRegistryURI: *"resolved.yaml" | (string & !="")
 
-_dependencyIndices: {for i, url in _providerURLs {(url): i}}
-_distinctDependency: false & list.Contains(_providerURLs, publication.schema_url)
+_dependencyIndices: {for i, url in _dependencyURLs {(url): i}}
+_distinctDependency: false & list.Contains(_dependencyURLs, publication.schema_url)
 
 _manifest: {
 	file_format:           "manifest/2.0"
 	schema_url:            publication.schema_url
 	stability:             publication.stability
 	resolved_registry_uri: _resolvedRegistryURI
-	if len(_providerURLs) > 0 {
-		dependencies: [for url in _providerURLs {{schema_url: url}}]
+	if len(_directDependencyURLs) > 0 {
+		dependencies: [for url in _directDependencyURLs {{schema_url: url}}]
 	}
 	if publication.description != _|_ {
 		description: publication.description
@@ -100,8 +100,11 @@ _resolvedMetrics: [
 			stability:  m.stability
 			brief:      m.brief
 			// A missing source requirement defaults at use time but is omitted on wire.
-			for field, value in registry.metrics[n] if field == "requirement_level" {
+			for field, value in _metricSourceRequirements[n] if field == "requirement_level" {
 				(field): value
+			}
+			for k, value in m if k == "provenance" {
+				provenance: source: _dependencyIndices[value.source]
 			}
 			for k, refs in m if k == "entity_associations" && len(refs) > 0 {(k): refs}
 			let keys = list.SortStrings([for k, _ in m.attributes {k}])
@@ -203,12 +206,22 @@ _resolvedEntities: [
 	},
 ]
 
+// Only emit an adjacency when known from supplied package facts. A direct
+// attribute projection does not claim the provider's graph is known here.
+dependencyGraph: {
+	(publication.schema_url): _directDependencyURLs
+	for provider in _metricProviderInputs {
+		(provider.schema_url): [provider.leaf_schema_url]
+		(provider.leaf_schema_url): []
+	}
+}
+
 publicationArtifacts: {
 	manifest: _manifest
 	resolved: {
 		file_format: "resolved/2.0"
 		schema_url:  publication.schema_url
-		if len(_providerURLs) > 0 {dependencies: _providerURLs}
+		if len(_dependencyURLs) > 0 {dependencies: _dependencyURLs}
 		attribute_catalog: [for k in _catalogKeys {_entries[k]}]
 		registry: {
 			attributes: [for k in _baseKeys {_index[json.Marshal(_baseRows[k])]}]

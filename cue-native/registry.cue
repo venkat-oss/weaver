@@ -123,7 +123,29 @@ _declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
 	entity_associations?: #Associations
 }
 
-registry: {entities: struct.MinFields(1)} | {metrics: struct.MinFields(1)} | {spans: struct.MinFields(1)} | {events: struct.MinFields(1)}
+#MetricImport: {
+	schema_url:      #SchemaURL
+	leaf_schema_url: #SchemaURL
+	name:            string & !=""
+}
+#ImportedMetricAttribute: {
+	#Attribute
+	requirement_level: #Requirement
+	provenance: {source: #SchemaURL}
+}
+#ImportedMetric: {
+	instrument:         #Instrument
+	unit:               string & !=""
+	stability:          "stable" | "development"
+	brief:              string & !=""
+	requirement_level?: #SignalRequirement
+	attributes: [string & !=""]: #ImportedMetricAttribute
+}
+#MetricProvider: {
+	#MetricImport
+	metric: #ImportedMetric
+}
+
 registry: close({
 	attributes: [string]: #Attribute
 	metrics: {[string]: #Metric}
@@ -132,6 +154,7 @@ registry: close({
 	entities: {[string & !=""]: #Entity}
 	event_refinements: {[string & !=""]: #EventRefinement}
 	attribute_dependency?: #SchemaURL
+	metric_import?:        #MetricImport
 })
 
 // A single explicit, exact provider pin. Provider facts are supplied by the
@@ -141,11 +164,53 @@ dependencyInputs: close({
 		schema_url: #SchemaURL
 		attributes: struct.MinFields(1) & {[string & !=""]: #Attribute}
 	})
+	metricProvider?: #MetricProvider
 })
-_providerInputs: [for _, provider in dependencyInputs {provider}]
+_providerInputs: [for k, provider in dependencyInputs if k == "attributeProvider" {provider}]
+_metricProviderInputs: [for k, provider in dependencyInputs if k == "metricProvider" {provider}]
+_expectedMetricImports: [for k, pin in registry if k == "metric_import" {pin}]
+_observedMetricImports: [
+	for provider in _metricProviderInputs {
+		{schema_url: provider.schema_url, leaf_schema_url: provider.leaf_schema_url, name: provider.name}
+	},
+]
+_importPinMatches: true & (_expectedMetricImports == _observedMetricImports)
+_dependencyMode:   (int & <=1) & (len(_providerInputs) + len(_metricProviderInputs))
+_importChecks: [
+	for provider in _metricProviderInputs {
+		{
+			uniqueProvider: true & (provider.schema_url != provider.leaf_schema_url)
+			uniqueName: false & list.Contains([for name, _ in registry.metrics {name}], provider.name)
+			useOrigins: [
+				for _, attribute in provider.metric.attributes {
+					true & list.Contains([provider.schema_url, provider.leaf_schema_url], attribute.provenance.source)
+				},
+			]
+		}
+	},
+]
+_directDependencyURLs: list.Concat([_providerURLs, [for provider in _metricProviderInputs {provider.schema_url}]])
+_dependencyURLs: list.SortStrings(list.Concat([_directDependencyURLs, [for provider in _metricProviderInputs {provider.leaf_schema_url}]]))
+
+_metricSourceRequirements: {
+	for name, metric in registry.metrics {
+		(name): {for k, v in metric if k == "requirement_level" {(k): v}}
+	}
+	for provider in _metricProviderInputs {
+		(provider.name): {for k, v in provider.metric if k == "requirement_level" {(k): v}}
+	}
+}
 _expectedProviders: [for k, url in registry if k == "attribute_dependency" {url}]
 _providerURLs: [for provider in _providerInputs {provider.schema_url}]
 _providerMatches: true & (_expectedProviders == _providerURLs)
+
+_requiredSignals: [string, ...string] & list.Concat([
+	[for id, _ in registry.entities {id}],
+	[for id, _ in registry.metrics {id}],
+	[for id, _ in registry.events {id}],
+	[for id, _ in registry.spans {id}],
+	[for pin in _expectedMetricImports {pin.name}],
+])
 
 _localAttributeKeys: [for key, _ in registry.attributes {key}]
 _providerAttributes: {
@@ -226,6 +291,14 @@ _eventRefinementRefs: {
 }
 
 output: {
+	for provider in _metricProviderInputs {
+		(provider.name): {
+			name: provider.name
+			provenance: source: provider.schema_url
+			requirement_level: *"recommended" | #SignalRequirement
+			provider.metric
+		}
+	}
 	for metricName, metric in registry.metrics {
 		(metricName): {
 			name:       metricName

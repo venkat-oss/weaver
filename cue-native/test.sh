@@ -29,7 +29,7 @@ reject() {
     fi
 }
 
-reject 'registry.metrics'
+reject '_requiredSignals'
 reject 'server.port' cue-native/testdata/http/*.cue cue-native/testdata/invalid/conflict.cue
 reject 'unknown.port' cue-native/testdata/http/*.cue cue-native/testdata/invalid/dangling.cue
 reject 'examples' cue-native/testdata/http/*.cue cue-native/testdata/invalid/refinement.cue

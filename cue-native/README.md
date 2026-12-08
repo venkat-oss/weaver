@@ -257,12 +257,39 @@ dependencies are rejected. The materialized view uses the provider schema URL,
 and the package encodes that URL as its own dependency index. The provider
 attribute is not re-exported by the dependent registry.
 
-This path does not fetch packages, resolve remote or transitive dependencies,
-upgrade pins, import other signals, or resolve dependency-scoped entity
-identities. `./cue-native/test-dependencies.sh` verifies the direct path
+This direct-attribute path does not fetch packages, follow transitive
+dependencies, upgrade pins, or resolve dependency-scoped entity identities. `./cue-native/test-dependencies.sh` verifies the direct path
 against stock Weaver. A downstream stock registry loads the CUE package with a
 local schema URL override for the provider and verifies the distinct owners of
 the imported signal and the attribute it uses.
+
+## Import a metric through a pinned local chain
+
+A separate, bounded workflow imports one metric from a middle package that
+declares one dependency-free leaf package. Set `registry.metric_import` to
+the metric name and the exact middle and leaf schema URLs. Then prepare the
+companion input and use the same CUE CLI entry points:
+
+```sh
+./cue-native/read-metric-provider.sh ./middle-package ./leaf-package root.hits > ./import.cue
+weaver registry package --v2 --skip-policies=true \
+    --cue-file cue-native/testdata/transitive/registry.cue \
+    --cue-file ./import.cue --cue-file ./publication.cue \
+    --resolved-registry-uri resolved.yaml -o ./imported-package
+```
+
+The middle metric keeps its own origin and its attributes keep theirs.
+The manifest declares only the direct middle dependency; the resolved
+package indexes both middle and leaf. The `dependencyGraph` CUE projection
+keeps the two declared edges rather than adding a root-to-leaf edge. An
+imported metric does not grant local signals access to the leaf's attributes.
+`./cue-native/test-transitive.sh` compares both artifacts and stats with stock
+Weaver, verifies a same-key local declaration does not capture the imported
+reference, and re-imports the resulting package with stock Weaver.
+
+This scope requires exact pins, scalar attributes and a single local chain.
+It does not resolve multi-branch graphs, remote packages, entity associations
+on imported metrics, or compatible-version upgrades.
 
 ## Remaining migration boundaries
 

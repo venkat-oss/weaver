@@ -20,21 +20,21 @@ _attrStability: {
 	}
 }
 _metricStability: {
-	for _, m in registry.metrics {
-		(m.stability): len([for _, n in registry.metrics if m.stability == n.stability {1}])
+	for _, m in output {
+		(m.stability): len([for _, n in output if m.stability == n.stability {1}])
 	}
 }
 _instruments: {
-	for _, m in registry.metrics {
-		(m.instrument): len([for _, n in registry.metrics if m.instrument == n.instrument {1}])
+	for _, m in output {
+		(m.instrument): len([for _, n in output if m.instrument == n.instrument {1}])
 	}
 }
 _units: {
-	for _, m in registry.metrics {
-		(m.unit): len([for _, n in registry.metrics if m.unit == n.unit {1}])
+	for _, m in output {
+		(m.unit): len([for _, n in output if m.unit == n.unit {1}])
 	}
 }
-_metricCount: len([for _, m in registry.metrics {m}])
+_metricCount: len([for _, m in output {m}])
 _attrCount: len([for _, a in registry.attributes {a}])
 
 _spanStability: {
@@ -146,7 +146,7 @@ _emptyCommon: {
 	total_with_note:  0
 }
 
-_statsMetricNames: list.SortStrings([for name, _ in registry.metrics {name}])
+_statsMetricNames: list.SortStrings([for name, _ in output {name}])
 
 statsStructured: {
 	version: "v2"
