@@ -76,4 +76,9 @@ load actualManifest "$tmp/native/manifest.yaml"
 load expectedManifest "$tmp/reference/manifest.yaml"
 load downstream "$tmp/imported/resolved.yaml"
 "$cue" export cue-native/testdata/package/oracle.cue "$tmp"/*.cue -e packageParity -e consumed >/dev/null
+CUE="$cue" ./cue-native/package.sh "$tmp/unadorned" cue-native/testdata/http/*.cue \
+    cue-native/testdata/package/publication.cue cue-native/testdata/package/unadorned-attribute.cue
+test "$("$cue" export "$tmp/unadorned/resolved.yaml" -e 'len(registry.metrics)')" = 2
+test "$("$cue" export "$tmp/unadorned/resolved.yaml" \
+    -e 'attribute_catalog[registry.metrics[0].attributes[0].base].key' --out text)" = example.retry_count
 printf '%s\n' 'CUE package: Weaver 0.29.0 parity, downstream import, deterministic bytes, and safe failure passed.'

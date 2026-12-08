@@ -44,12 +44,10 @@ _useRows: {
 		(metricName): {
 			for k, attr in metric.attributes {
 				(k): #CatalogRow & {
-					key:       k
-					type:      attr.type
-					stability: attr.stability
-					brief:     attr.brief
-					if attr.note != _|_ {note: attr.note}
-					if attr.examples != _|_ {examples: attr.examples}
+					key: k
+					for field, value in attr if field != "requirement_level" {
+						(field): value
+					}
 				}
 			}
 		}
