@@ -16,18 +16,18 @@ import "list"
 	ref: string & !=""
 }
 #SourceMetric: {
-	name:              string & !=""
-	instrument:        "histogram"
-	unit:              string & !=""
-	stability:         "stable" | "development"
-	brief:             string & !=""
-	requirement_level: #Requirement
-	attributes: [...#SourceReference]
+	name:               string & !=""
+	instrument:         #Instrument
+	unit:               string & !=""
+	stability:          "stable" | "development"
+	brief:              string & !=""
+	requirement_level?: #SignalRequirement
+	attributes: *[] | [...#SourceReference]
 }
 
 source: close({
 	file_format: "definition/2"
-	attributes: [...#SourceAttribute]
+	attributes: *[] | [...#SourceAttribute]
 	metrics: [...#SourceMetric]
 })
 
@@ -56,11 +56,11 @@ registry: {
 		for i, n in _metricNames {
 			let m = source.metrics[i]
 			(n): {
-				instrument:        m.instrument
-				unit:              m.unit
-				stability:         m.stability
-				brief:             m.brief
-				requirement_level: m.requirement_level
+				instrument: m.instrument
+				unit:       m.unit
+				stability:  m.stability
+				brief:      m.brief
+				if m.requirement_level != _|_ {requirement_level: m.requirement_level}
 				attributes: {
 					for j, k in _refKeys["\(i)"] {
 						let a = m.attributes[j]

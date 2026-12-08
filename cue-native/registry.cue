@@ -27,29 +27,37 @@ import "struct"
 	examples?: [...(string | int)]
 }
 
-#Histogram: {
-	instrument:        "histogram"
-	unit:              string & !=""
-	stability:         "stable" | "development"
-	brief:             string & !=""
-	requirement_level: #Requirement
+#Instrument:        "counter" | "updowncounter" | "gauge" | "histogram"
+#SignalRequirement: "recommended" | "opt_in"
+
+#Metric: {
+	instrument:         #Instrument
+	unit:               string & !=""
+	stability:          "stable" | "development"
+	brief:              string & !=""
+	requirement_level?: #SignalRequirement
 	attributes: [string]: #Reference
 }
 
 registry: {
 	attributes: [string]: #Attribute
-	metrics: struct.MinFields(1) & {[string]: #Histogram}
+	metrics: struct.MinFields(1) & {[string]: #Metric}
 }
 
 output: {
 	for metricName, metric in registry.metrics {
 		(metricName): {
-			name:              metricName
-			instrument:        metric.instrument
-			unit:              metric.unit
-			stability:         metric.stability
-			brief:             metric.brief
-			requirement_level: metric.requirement_level
+			name:       metricName
+			instrument: metric.instrument
+			unit:       metric.unit
+			stability:  metric.stability
+			brief:      metric.brief
+			if metric.requirement_level != _|_ {
+				requirement_level: metric.requirement_level
+			}
+			if metric.requirement_level == _|_ {
+				requirement_level: "recommended"
+			}
 			attributes: {
 				for key, ref in metric.attributes {
 					let base = registry.attributes[key]

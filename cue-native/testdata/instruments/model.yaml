@@ -1,0 +1,23 @@
+file_format: definition/2
+metrics:
+  - name: app.active
+    instrument: updowncounter
+    stability: stable
+    unit: "{request}"
+    brief: Active requests.
+    requirement_level: opt_in
+  - name: app.completed
+    instrument: counter
+    stability: stable
+    unit: "{request}"
+    brief: Completed requests.
+  - name: app.duration
+    instrument: histogram
+    stability: stable
+    unit: s
+    brief: Request duration.
+  - name: app.temperature
+    instrument: gauge
+    stability: development
+    unit: Cel
+    brief: Temperature.

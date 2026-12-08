@@ -22,6 +22,11 @@ _metricStability: {
 		(m.stability): len([for _, n in registry.metrics if m.stability == n.stability {1}])
 	}
 }
+_instruments: {
+	for _, m in registry.metrics {
+		(m.instrument): len([for _, n in registry.metrics if m.instrument == n.instrument {1}])
+	}
+}
 _units: {
 	for _, m in registry.metrics {
 		(m.unit): len([for _, n in registry.metrics if m.unit == n.unit {1}])
@@ -69,8 +74,7 @@ statsText: """
 	  - stability breakdown:
 	\((#Lines & {counts: _metricStability, sortByCount: false}).value)  - total with note: 0
 	  - instrument breakdown:
-	    - histogram: \(_metricCount)
-	  - unit breakdown:
+	\((#Lines & {counts: _instruments, sortByCount: true}).value)  - unit breakdown:
 	\((#Lines & {counts: _units, sortByCount: true}).value)- Spans
 	  - count: 0
 	  - deprecated: 0

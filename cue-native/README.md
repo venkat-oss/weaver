@@ -1,4 +1,4 @@
-# CUE-native registry: HTTP histogram slice
+# CUE-native Weaver registry
 
 Author a metric and reusable attribute definitions directly in CUE, check them,
 and emit instrumentation-oriented JSON with the CUE CLI:
@@ -42,10 +42,13 @@ use-site refinements, and publication metadata. The test requires Weaver
 that references an attribute from the CUE package. Weaver runs only as an
 oracle and consumer in the test, never in the CUE packaging path.
 
-The supported package scope is dependency-free registries with the same
-histogram, string/int attribute, and local refinement scope as the descriptor,
-plus a versioned publication URL. Other instrument types, signals, remote
-dependencies, and template generation are not included.
+CUE authoring, v2 import, packaging, and text stats support all four metric
+instruments: counter, up-down counter, gauge, and histogram. The package path
+is dependency-free, with string/int attributes, local refinements, and a
+versioned publication URL. Missing metric requirement levels mean recommended
+in the materialized view, but remain absent in publication artifacts, as in
+stock Weaver. Other signal kinds, richer attributes, and remote dependencies
+are not included.
 
 The fork's CLI exposes the same scope through an explicit CUE entry point,
 without requiring the shell adapter or a source checkout at runtime:
@@ -75,7 +78,7 @@ build the fork with `cargo build --locked --bin weaver` and run
 
 ## Import a supported Weaver v2 definition
 
-Existing single-document `definition/2` YAML files in the same histogram and
+Existing single-document `definition/2` YAML files in the supported metric and
 attribute subset can be read as migration inputs. CUE validates the document
 and checks declaration and reference identities before projecting lists into
 maps. This rejects duplicate occurrences even if both entries are identical;

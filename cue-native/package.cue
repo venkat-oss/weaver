@@ -73,12 +73,15 @@ _resolvedMetrics: [
 	for n in _metricKeys {
 		let m = output[n]
 		{
-			name:              m.name
-			instrument:        m.instrument
-			unit:              m.unit
-			stability:         m.stability
-			brief:             m.brief
-			requirement_level: m.requirement_level
+			name:       m.name
+			instrument: m.instrument
+			unit:       m.unit
+			stability:  m.stability
+			brief:      m.brief
+			// A missing source requirement defaults at use time but is omitted on wire.
+			for field, value in registry.metrics[n] if field == "requirement_level" {
+				(field): value
+			}
 			let keys = list.SortStrings([for k, _ in m.attributes {k}])
 			if len(keys) > 0 {
 				attributes: [
