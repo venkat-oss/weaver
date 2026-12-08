@@ -39,6 +39,7 @@ import (
 
 #Instrument:        "counter" | "updowncounter" | "gauge" | "histogram"
 #SignalRequirement: "recommended" | "opt_in"
+#SchemaURL:         string & =~"^https?://[^/?#[:space:]]+/([^/?#[:space:]]+/)*[0-9]+\\.[0-9]+\\.[0-9]+$"
 
 // Local association expressions preserve branch order and never bind through
 // dependency fallbacks. Resolved leaves have a type rather than a bare name.
@@ -130,11 +131,44 @@ registry: close({
 	events: {[string & !=""]: #Event}
 	entities: {[string & !=""]: #Entity}
 	event_refinements: {[string & !=""]: #EventRefinement}
+	attribute_dependency?: #SchemaURL
 })
+
+// A single explicit, exact provider pin. Provider facts are supplied by the
+// local package reader; this path does not discover or upgrade dependencies.
+dependencyInputs: close({
+	attributeProvider?: close({
+		schema_url: #SchemaURL
+		attributes: struct.MinFields(1) & {[string & !=""]: #Attribute}
+	})
+})
+_providerInputs: [for _, provider in dependencyInputs {provider}]
+_expectedProviders: [for k, url in registry if k == "attribute_dependency" {url}]
+_providerURLs: [for provider in _providerInputs {provider.schema_url}]
+_providerMatches: true & (_expectedProviders == _providerURLs)
+
+_localAttributeKeys: [for key, _ in registry.attributes {key}]
+_providerAttributes: {
+	for provider in _providerInputs for key, value in provider.attributes {
+		(key): value
+	}
+}
+_providerNoShadowing: {
+	for key, _ in _providerAttributes {(key): false & list.Contains(_localAttributeKeys, key)}
+}
+_effectiveAttributes: {
+	registry.attributes
+	_providerAttributes
+}
+_attributeOrigins: {
+	for provider in _providerInputs for key, _ in provider.attributes {
+		(key): provider.schema_url
+	}
+}
 
 // Check actual declarations; a pattern alone can provide an incomplete
 // attribute when evaluating an index into a closed registry.
-_declaredAttributeKeys: [for key, _ in registry.attributes {key}]
+_declaredAttributeKeys: [for key, _ in _effectiveAttributes {key}]
 _declaredReferences: {
 	for kind, signals in {metrics: registry.metrics, spans: registry.spans, events: registry.events} {
 		(kind): {
@@ -153,7 +187,7 @@ _entityAttributeRefs: {
 	for entityType, entity in registry.entities {
 		(entityType): {
 			identity: {
-				for key in entity.identity {(key): true & list.Contains(_declaredAttributeKeys, key)}
+				for key in entity.identity {(key): true & list.Contains(_localAttributeKeys, key)}
 			}
 			description: {
 				for key, _ in entity.description {(key): true & list.Contains(_declaredAttributeKeys, key)}
@@ -173,11 +207,15 @@ _eventRefinementRefs: {
 
 #ResolveAttribute: {
 	base: #Attribute
+	key:  string
 	ref:  #Reference
 	value: {
-		type:              base.type
-		stability:         base.stability
-		brief:             base.brief
+		type:      base.type
+		stability: base.stability
+		brief:     base.brief
+		if list.Contains([for name, _ in _attributeOrigins {name}], key) {
+			provenance: source: _attributeOrigins[key]
+		}
 		requirement_level: ref.requirement_level
 		if ref.note != _|_ {note: ref.note}
 		if ref.note == _|_ && base.note != _|_ {note: base.note}
@@ -205,8 +243,8 @@ output: {
 				requirement_level: "recommended"
 			}
 			attributes: {
-				for key, use in metric.attributes {
-					(key): (#ResolveAttribute & {base: registry.attributes[key], ref: use}).value
+				for attributeKey, use in metric.attributes {
+					(attributeKey): (#ResolveAttribute & {base: _effectiveAttributes[attributeKey], key: attributeKey, ref: use}).value
 				}
 			}
 		}
@@ -224,10 +262,11 @@ spanOutput: {
 				entity_associations: (#ResolveAssociations & {input: refs}).value
 			}
 			attributes: {
-				for key, use in span.attributes {
-					(key): {
+				for attributeKey, use in span.attributes {
+					(attributeKey): {
 						(#ResolveAttribute & {
-							base: registry.attributes[key]
+							base: _effectiveAttributes[attributeKey]
+							key:  attributeKey
 							ref: {for k, v in use if k != "sampling_relevant" {(k): v}}
 						}).value
 						for k, v in use if k == "sampling_relevant" {(k): v}
@@ -249,8 +288,8 @@ eventOutput: {
 				entity_associations: (#ResolveAssociations & {input: refs}).value
 			}
 			attributes: {
-				for key, use in event.attributes {
-					(key): (#ResolveAttribute & {base: registry.attributes[key], ref: use}).value
+				for attributeKey, use in event.attributes {
+					(attributeKey): (#ResolveAttribute & {base: _effectiveAttributes[attributeKey], key: attributeKey, ref: use}).value
 				}
 			}
 		}
@@ -266,8 +305,8 @@ entityOutput: {
 			for k, v in entity if k == "requirement_level" {(k): v}
 			identity: [for attributeKey in list.SortStrings(entity.identity) {{key: attributeKey, registry.attributes[attributeKey]}}]
 			description: {
-				for key, use in entity.description {
-					(key): (#ResolveAttribute & {base: registry.attributes[key], ref: use}).value
+				for attributeKey, use in entity.description {
+					(attributeKey): (#ResolveAttribute & {base: _effectiveAttributes[attributeKey], key: attributeKey, ref: use}).value
 				}
 			}
 		}

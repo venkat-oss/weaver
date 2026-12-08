@@ -1,0 +1,12 @@
+file_format: definition/2
+metrics:
+  - name: root.hits
+    instrument: counter
+    unit: "{request}"
+    brief: Root hits.
+    stability: stable
+    requirement_level: recommended
+    attributes:
+      - ref: demo.scope
+        requirement_level: required
+        note: Used by root.

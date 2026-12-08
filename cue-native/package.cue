@@ -8,21 +8,26 @@ import (
 	"list"
 )
 
-// This slice uses a local, dependency-free registry. This deliberately accepts
-// only an HTTP(S) versioned URL subset and a sibling resolved.yaml artifact.
+// Publication accepts exact versioned schema URLs and up to one pinned local provider.
 publication: {
-	schema_url:   string & =~"^https?://[^/?#[:space:]]+/([^/?#[:space:]]+/)*[0-9]+\\.[0-9]+\\.[0-9]+$"
+	schema_url:   #SchemaURL
 	stability:    "stable" | "development"
 	description?: string
 }
 
 _resolvedRegistryURI: *"resolved.yaml" | (string & !="")
 
+_dependencyIndices: {for i, url in _providerURLs {(url): i}}
+_distinctDependency: false & list.Contains(_providerURLs, publication.schema_url)
+
 _manifest: {
 	file_format:           "manifest/2.0"
 	schema_url:            publication.schema_url
 	stability:             publication.stability
 	resolved_registry_uri: _resolvedRegistryURI
+	if len(_providerURLs) > 0 {
+		dependencies: [for url in _providerURLs {{schema_url: url}}]
+	}
 	if publication.description != _|_ {
 		description: publication.description
 	}
@@ -35,6 +40,7 @@ _manifest: {
 	brief:     string
 	note?:     string
 	examples?: #ScalarExamples
+	provenance?: {source: int & >=0}
 }
 
 _baseRows: {
@@ -50,8 +56,11 @@ _baseRows: {
 				for k, attr in signal.attributes {
 					(k): #CatalogRow & {
 						key: k
-						for field, value in attr if field != "requirement_level" && field != "sampling_relevant" {
+						for field, value in attr if !list.Contains(["requirement_level", "sampling_relevant", "provenance"], field) {
 							(field): value
+						}
+						for field, value in attr if field == "provenance" {
+							provenance: source: _dependencyIndices[value.source]
 						}
 					}
 				}
@@ -199,6 +208,7 @@ publicationArtifacts: {
 	resolved: {
 		file_format: "resolved/2.0"
 		schema_url:  publication.schema_url
+		if len(_providerURLs) > 0 {dependencies: _providerURLs}
 		attribute_catalog: [for k in _catalogKeys {_entries[k]}]
 		registry: {
 			attributes: [for k in _baseKeys {_index[json.Marshal(_baseRows[k])]}]

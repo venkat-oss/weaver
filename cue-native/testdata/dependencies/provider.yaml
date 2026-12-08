@@ -1,0 +1,25 @@
+file_format: definition/2
+attributes:
+  - key: demo.scope
+    type: string
+    brief: Provenanced scope.
+    stability: stable
+    examples: demo
+  - key: demo.private
+    type: int
+    brief: Excluded scope.
+    stability: stable
+    annotations:
+      dependency_resolution:
+        exclude: true
+metrics:
+  - name: demo.hits
+    instrument: counter
+    unit: "{request}"
+    brief: Hits.
+    stability: stable
+    requirement_level: recommended
+    attributes:
+      - ref: demo.scope
+        requirement_level: recommended
+        note: This is a provider signal-specific note, not the base declaration.

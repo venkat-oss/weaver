@@ -43,14 +43,13 @@ that references an attribute from the CUE package. Weaver runs only as an
 oracle and consumer in the test, never in the CUE packaging path.
 
 CUE authoring, v2 import, packaging, and text stats support all four metric
-instruments: counter, up-down counter, gauge, and histogram. The package path
-is dependency-free, with string, signed 64-bit integer, boolean, and finite
+instruments: counter, up-down counter, gauge, and histogram. The package path supports local registries and the pinned-provider workflow
+below, with string, signed 64-bit integer, boolean, and finite
 double scalar attributes. A scalar example or a list of scalar examples is
 supported, including typed use-site overrides. Packages support local
 refinements and a versioned publication URL. Missing metric requirement levels mean recommended
 in the materialized view, but remain absent in publication artifacts, as in
-stock Weaver. Array/enum/template/any attributes and input
-dependencies are not included.
+stock Weaver. Array/enum/template/any attributes are not included.
 
 The fork's CLI exposes the same scope through an explicit CUE entry point,
 without requiring the shell adapter or a source checkout at runtime:
@@ -234,6 +233,37 @@ stats templates stay on the legacy path.
 `./cue-native/test-stats-cli.sh` checks all five formats against stock Weaver.
 `./cue-native/test-stats.sh` also verifies standalone text reporting with CUE.
 
+## Reference an attribute from a pinned local package
+
+Set `registry.attribute_dependency` to the exact provider schema URL and
+refer to the attribute by key in the local signal. Read the provider's two
+local package artifacts into a CUE input, then pass it alongside the local
+registry and publication files:
+
+```sh
+./cue-native/read-provider.sh ./provider-package demo.scope > ./provider.cue
+weaver registry package --v2 --skip-policies=true \
+    --cue-file cue-native/testdata/dependencies/registry.cue \
+    --cue-file ./provider.cue --cue-file ./publication.cue \
+    --resolved-registry-uri resolved.yaml -o ./dependent-package
+```
+
+The provider reader accepts `manifest.yaml` and sibling `resolved.yaml`
+from one dependency-free v2 package. It reads only canonical exported
+attribute definitions, not use-site rows. It rejects unsupported attribute
+metadata, including excluded definitions, rather than discarding it. Package
+and pin URLs must agree; collisions with local declarations and self
+dependencies are rejected. The materialized view uses the provider schema URL,
+and the package encodes that URL as its own dependency index. The provider
+attribute is not re-exported by the dependent registry.
+
+This path does not fetch packages, resolve remote or transitive dependencies,
+upgrade pins, import other signals, or resolve dependency-scoped entity
+identities. `./cue-native/test-dependencies.sh` verifies the direct path
+against stock Weaver. A downstream stock registry loads the CUE package with a
+local schema URL override for the provider and verifies the distinct owners of
+the imported signal and the attribute it uses.
+
 ## Remaining migration boundaries
 
 | Upstream capability | What must pass before retirement |
@@ -250,7 +280,15 @@ as a parity case. Resolve the two `host` entities separately: the top entity's
 identity is `top.host.uid`, but the imported middle metric remains associated
 with base's `host.id`. Compare schema URLs and attribute keys after decoding
 indices in each package, then check the materialized view. Matching names or
-copying source indices into the output package is not sufficient.
+copying source indices into the output package is not sufficient. Treat
+compatible-version upgrades as a separate acceptance check. The native
+[`test_parity_diamond_checked_upgrade` and
+`test_parity_upgrade_newly_excluded_items_fail`](../crates/weaver_resolver/tests/v2_parity.rs)
+fixtures cover a child bound to C 1.1.0 when the root chooses C 1.2.0.
+A selected visible attribute supplies the new brief and stability without
+changing the child's required use-site level. If C 1.2.0 still has the key
+but excludes it, packaging must fail with the original and selected URLs
+rather than reuse the definition from 1.1.0.
 
 No global dependency has been removed by these slices. The narrow validation,
 resolution, packaging and policy paths do not require Rego, MiniJinja, jq or a
