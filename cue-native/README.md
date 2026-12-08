@@ -419,7 +419,15 @@ dependency order. A same-named entity in the root cannot capture the binding.
 For local inspection, `metricAssociationTargets[ownerURL][entityType]` gives
 the verified canonical identity attributes. It does not publish or import
 those entities and cannot authorize newly authored local associations. This
-path requires both original packages and local scalar identity declarations;
-it does not yet use a re-export when the original package is unavailable.
-Combining this with a provider-version upgrade is refused until entity
-upgrade semantics are implemented.
+path normally requires both original packages and local scalar identity
+declarations. For an already-bound metric association, the offline
+`read-metric-provider.sh --reexport MIDDLE_PACKAGE METRIC_NAME` mode accepts a
+middle re-export only when its manifest plus resolved package attest the edge
+to the original owner and the entity and its identity row carry matching
+provenance. The unobserved leaf is in the dependency closure, but its own
+adjacency is left unknown. In offline mode the metric and any metric
+attributes must be middle-owned. Combining this with a provider-version
+upgrade is refused until entity upgrade semantics are implemented.
+
+See [migration acceptance inventory](MIGRATION.md) for remaining workflows
+and the checks required before removing legacy engines.

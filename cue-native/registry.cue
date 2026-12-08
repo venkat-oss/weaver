@@ -198,6 +198,7 @@ _declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
 #MetricProvider: {
 	#MetricImport
 	origin_schema_url?: #SchemaURL
+	leaf_observed:      *true | bool
 	metric:             #ImportedMetric
 }
 
@@ -294,8 +295,8 @@ unmatchedMetricSelectors: [
 	for i, pattern in _metricSelectorPatterns if len(_metricGlobMatches[i]) == 0 {pattern}
 ]
 _metricBranches: [
-	for provider in _metricProviderInputs {{schema_url: provider.schema_url, leaf_schema_url: provider.leaf_schema_url}},
-	for _, branch in dependencyInputs.metricCatalogs {{schema_url: branch.schema_url, leaf_schema_url: branch.leaf_schema_url}},
+	for provider in _metricProviderInputs {{schema_url: provider.schema_url, leaf_schema_url: provider.leaf_schema_url, leaf_observed: provider.leaf_observed}},
+	for _, branch in dependencyInputs.metricCatalogs {{schema_url: branch.schema_url, leaf_schema_url: branch.leaf_schema_url, leaf_observed: true}},
 ]
 // One already-staged compatible version pair on a single observed branch.
 // The root requests the newer URL directly; the branch pinned the original.
@@ -308,14 +309,15 @@ _upgradeTopology: [
 		{
 			let original = (#ReleaseURL & {url: u.original.schema_url})
 			let selected = (#ReleaseURL & {url: u.selected.schema_url})
-			branchCount:    1 & len(_metricBranches)
-			catalogCount:   1 & len(selections)
-			originalLeaf:   u.original.schema_url & _metricBranches[0].leaf_schema_url
-			distinctBranch: false & (_metricBranches[0].schema_url == selected.url)
-			sameFamily:     original.family & selected.family
-			sameMajor:      original.numbers[0] & selected.numbers[0]
-			higherVersion:  true & (
-					selected.numbers[1] > original.numbers[1] ||
+			branchCount:      1 & len(_metricBranches)
+			catalogCount:     1 & len(selections)
+			originalLeaf:     u.original.schema_url & _metricBranches[0].leaf_schema_url
+			distinctBranch:   false & (_metricBranches[0].schema_url == selected.url)
+			observedOriginal: true & _metricBranches[0].leaf_observed
+			sameFamily:       original.family & selected.family
+			sameMajor:        original.numbers[0] & selected.numbers[0]
+			higherVersion:    true & (
+						selected.numbers[1] > original.numbers[1] ||
 				(selected.numbers[1] == original.numbers[1] && selected.numbers[2] > original.numbers[2]))
 		}
 	},
@@ -323,7 +325,8 @@ _upgradeTopology: [
 _effectiveMetricBranches: [
 	for branch in _metricBranches {
 		{
-			schema_url: branch.schema_url
+			schema_url:    branch.schema_url
+			leaf_observed: branch.leaf_observed
 			if len(upgrades) == 0 {leaf_schema_url: branch.leaf_schema_url}
 			for u in upgrades {leaf_schema_url: u.selected.schema_url}
 		}
@@ -345,6 +348,16 @@ _importChecks: [
 			]
 		}
 	},
+]
+_offlineImportChecks: [
+	for provider in _metricProviderInputs if !provider.leaf_observed {{
+		metricOwnedByMiddle: [
+			for field, url in provider if field == "origin_schema_url" {provider.schema_url & url},
+		]
+		attributesOwnedByMiddle: [
+			for _, attr in provider.metric.attributes {provider.schema_url & attr.provenance.source},
+		]
+	}},
 ]
 _directDependencyURLs: list.SortStrings(list.Concat([_providerURLs, _expectedProviderURLs, catalogURLs, selectedUpgradeURLs]))
 _dependencyURLSet: {

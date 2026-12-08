@@ -226,7 +226,7 @@ dependencyGraph: {
 	(publication.schema_url): _directDependencyURLs
 	for provider in _effectiveMetricBranches {
 		(provider.schema_url): [provider.leaf_schema_url]
-		(provider.leaf_schema_url): []
+		if provider.leaf_observed {(provider.leaf_schema_url): []}
 	}
 }
 

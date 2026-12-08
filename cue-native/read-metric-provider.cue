@@ -4,19 +4,22 @@ package registry
 
 import "list"
 
+readMode:        *"full" | "reexport"                               @tag(readmode)
 requestedMetric: *"" | string                                       @tag(metric)
 companionField:  "metricProvider" | "metricPeer" | "metricCatalogs" @tag(companion)
 
-middleManifest: {
+middleManifestInput: _
+middleManifest: middleManifestInput & {
 	file_format:           "manifest/2.0"
-	schema_url:            #SchemaURL & !=leafManifest.schema_url
+	schema_url:            #SchemaURL & !=leafSchemaURL
 	resolved_registry_uri: "resolved.yaml"
-	dependencies: [{schema_url: leafManifest.schema_url}]
+	dependencies: [{schema_url: #SchemaURL}]
 	...
 }
+let leafSchemaURL = middleManifest.dependencies[0].schema_url
 leafManifest: {
 	file_format:           "manifest/2.0"
-	schema_url:            #SchemaURL
+	schema_url:            leafSchemaURL
 	resolved_registry_uri: "resolved.yaml"
 	dependencies: []
 	...
@@ -24,7 +27,7 @@ leafManifest: {
 middleResolved: {
 	file_format: "resolved/2.0"
 	schema_url:  middleManifest.schema_url
-	dependencies: [leafManifest.schema_url]
+	dependencies: [leafSchemaURL]
 	registry: {metrics: [...{name: string, ...}], ...}
 	attribute_catalog: [...{key: string, ...}]
 	...
@@ -42,6 +45,10 @@ leafResolved: {
 	...
 }
 
+middleEdgeChecks: {
+	manifestDependencyDeclared: 1 & len([for k, _ in middleManifestInput if k == "dependencies" {k}])
+	resolvedURL: leafSchemaURL & middleResolved.dependencies[0]
+}
 #WireEntityAssociation: {type: string & !="", provenance?: {source: int & >=0}} |
 	{one_of: [#WireEntityAssociation, ...#WireEntityAssociation]} |
 	{all_of: [#WireEntityAssociation, ...#WireEntityAssociation]}
@@ -53,27 +60,32 @@ leafResolved: {
 	brief:              string & !=""
 	note?:              string
 	requirement_level?: #SignalRequirement
+	provenance?: {source: int & >=0}
 }
 
-// Look up only records authored by the exact owner. This bounded reader
-// requires both local packages and does not infer ownership from a re-export.
+// Full mode demands a definition authored by the exact owner. Offline mode
+// accepts only a re-export that names the exact same dependency index.
 #ReadEntityIdentity: {
 	entityType: string
 	registryData: {attributes: [...(int & >=0)], entities: [...{type: string, ...}], ...}
 	catalog: [...{key: string, ...}]
+	reexportIndex: *-1 | (int & >=0)
 	let allowed = ["type", "identity", "description", "stability", "brief", "note", "requirement_level"]
 	let candidates = [
 		for e in registryData.entities if e.type == entityType
-		if len([for k, _ in e if !list.Contains(allowed, k) {k}]) == 0 {e},
+		if len([for k, _ in e if !list.Contains(allowed, k) && k != "provenance" {k}]) == 0
+		if reexportIndex == -1 && e.provenance == _|_ || reexportIndex >= 0 && list.Contains([for field, p in e if field == "provenance" {p.source}], reexportIndex) {e},
 	]
 	check: 1 & len(candidates)
 	value: [
 		for idx in (candidates & [#OwnedEntity])[0].identity {
-			let row = catalog[idx] & {#Attribute, key: string & !=""}
-
-			// Only canonical rows can supply an identity.
-			row & {
-				if !list.Contains(registryData.attributes, idx) {key: _|_}
+			let row = catalog[idx] & #ProviderRow
+			if reexportIndex == -1 {
+				row & {if !list.Contains(registryData.attributes, idx) || row.provenance != _|_ {key: _|_}}
+			}
+			if reexportIndex >= 0 {
+				let exact = row & {provenance: {source: reexportIndex}}
+				{for k, v in exact if k != "provenance" {(k): v}}
 			}
 		},
 	]
@@ -84,28 +96,55 @@ leafResolved: {
 	// catalog uses its own dependency index, never the root's future index.
 	let bound = [
 		for k, name in input if k == "type" {
+			// An unqualified wire ref in the middle is already bound to the
+			// entity published by that registry. If that entity is a re-export,
+			// recover its original URL before leaving the middle package.
+			let indicated = [for field, p in input if field == "provenance" {p.source}]
+			let localExports = [
+				for field, items in middleResolved.registry if field == "entities"
+				for entity in items if entity.type == name {entity},
+			]
+			let inferred = [
+				for entity in localExports for field, p in entity if field == "provenance" {p.source},
+			]
+			let dependencyIndex = [
+				for idx in indicated {idx},
+				if len(indicated) == 0 for idx in inferred {idx},
+			]
 			{
 				entityType: name
-				if input.provenance == _|_ {
-					source:       middleManifest.schema_url
-					registryData: middleResolved.registry
-					catalog:      middleResolved.attribute_catalog
+				if len(dependencyIndex) == 0 {
+					source:        middleManifest.schema_url
+					reexportIndex: -1
+					registryData:  middleResolved.registry
+					catalog:       middleResolved.attribute_catalog
 				}
-				for k, owner in input if k == "provenance" {
-					source:       middleResolved.dependencies[owner.source]
-					registryData: leafResolved.registry
-					catalog:      leafResolved.attribute_catalog
+				if len(dependencyIndex) > 0 {
+					originIndex: dependencyIndex[0] & 0
+					singleIndex: 1 & len(dependencyIndex)
+					source:      middleResolved.dependencies[originIndex]
+					if readMode == "full" {
+						reexportIndex: -1
+						registryData:  leafResolved.registry
+						catalog:       leafResolved.attribute_catalog
+					}
+					if readMode == "reexport" {
+						reexportIndex: originIndex
+						registryData:  middleResolved.registry
+						catalog:       middleResolved.attribute_catalog
+					}
 				}
 			}
 		},
 	]
-	let bindings = [for entry in bound {#ReadEntityIdentity & {entityType: entry.entityType, registryData: entry.registryData, catalog: entry.catalog}}]
+	let bindings = [for entry in bound {#ReadEntityIdentity & {entityType: entry.entityType, registryData: entry.registryData, catalog: entry.catalog, reexportIndex: entry.reexportIndex}}]
 	let children = {
 		for k, items in input if k == "one_of" || k == "all_of" {
 			(k): [for item in items {#ReadAssociation & {input: item}}]
 		}
 	}
 	checks: list.Concat([
+		[for entry in bound for field, count in entry if field == "singleIndex" {count}],
 		[for binding in bindings {binding.check}],
 		for _, group in children {list.Concat([for child in group {child.checks}])},
 	])
@@ -185,7 +224,7 @@ leafResolved: {
 	// validation field under a projected catalog row can be skipped by export.
 	leafBindingChecks: [
 		for use in _metricUses
-		if use.attribute.provenance.source == leafManifest.schema_url {
+		if use.attribute.provenance.source == leafSchemaURL {
 			let allowed = ["key", "type", "stability", "brief", "note", "examples"]
 			let eligible = [
 				for base in _leafRows
@@ -223,6 +262,14 @@ _decodedRows: [
 		#ReadMetric & {name: metricName, row: _selectedRows[i]}
 	},
 ]
+// An offline entity witness does not authorize re-exported metrics or
+// leaf-owned metric attributes. Those still need their original package.
+offlineScopeChecks: [
+	for row in _decodedRows if readMode == "reexport" {{
+		metricOwner: middleManifest.schema_url & row.origin
+		attributeOwners: [for _, attr in row.payload.attributes {middleManifest.schema_url & attr.provenance.source}]
+	}},
+]
 leafBindingChecks: [for row in _decodedRows {row.leafBindingChecks}]
 entityBindingChecks: [for row in _decodedRows {row.entityBindingChecks}]
 metricOriginChecks: [for row in _decodedRows {row.metricOriginChecks}]
@@ -230,7 +277,7 @@ metricProviderProjection: dependencyInputs: {
 	if companionField == "metricCatalogs" {
 		metricCatalogs: (middleManifest.schema_url): {
 			schema_url:      middleManifest.schema_url
-			leaf_schema_url: leafManifest.schema_url
+			leaf_schema_url: leafSchemaURL
 			candidates: {
 				for decoded in _decodedRows {
 					(decoded.name): {origin: decoded.origin, metric: decoded.payload}
@@ -240,8 +287,9 @@ metricProviderProjection: dependencyInputs: {
 	}
 	if companionField != "metricCatalogs" {
 		(companionField): {
-			schema_url:        middleManifest.schema_url
-			leaf_schema_url:   leafManifest.schema_url
+			schema_url:      middleManifest.schema_url
+			leaf_schema_url: leafSchemaURL
+			if readMode == "reexport" {leaf_observed: false}
 			name:              requestedMetric
 			origin_schema_url: _decodedRows[0].origin
 			metric:            _decodedRows[0].payload
