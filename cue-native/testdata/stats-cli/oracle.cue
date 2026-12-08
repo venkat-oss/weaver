@@ -13,7 +13,11 @@ expected: _
 		version:     report.version
 		refinements: report.refinements
 		registry: {
-			for k, v in report.registry if !list.Contains(["metrics", "events"], k) {(k): v}
+			for k, v in report.registry if !list.Contains(["metrics", "events", "entities"], k) {(k): v}
+			entities: {
+				for k, v in report.registry.entities if k != "entity_types" {(k): v}
+				entity_types: list.SortStrings(report.registry.entities.entity_types)
+			}
 			events: {
 				for k, v in report.registry.events if k != "event_names" {(k): v}
 				event_names: list.SortStrings(report.registry.events.event_names)

@@ -64,12 +64,16 @@ _baseRows: {
 _useRows: (#SignalCatalogRows & {signals: output}).rows
 _spanUseRows: (#SignalCatalogRows & {signals: spanOutput}).rows
 _eventUseRows: (#SignalCatalogRows & {signals: eventOutput}).rows
+_entityDescriptionInputs: {
+	for id, entity in entityOutput {(id): attributes: entity.description}
+}
+_entityUseRows: (#SignalCatalogRows & {signals: _entityDescriptionInputs}).rows
 
 // Index by complete attribute value: a use-site refinement can share the
 // canonical key but require a separate catalog row.
 _entries: {
 	for _, a in _baseRows {(json.Marshal(a)): a}
-	for groups in [_useRows, _spanUseRows, _eventUseRows] for _, rows in groups {
+	for groups in [_useRows, _spanUseRows, _eventUseRows, _entityUseRows] for _, rows in groups {
 		for _, a in rows {(json.Marshal(a)): a}
 	}
 }
@@ -90,6 +94,7 @@ _resolvedMetrics: [
 			for field, value in registry.metrics[n] if field == "requirement_level" {
 				(field): value
 			}
+			for k, refs in m if k == "entity_associations" && len(refs) > 0 {(k): refs}
 			let keys = list.SortStrings([for k, _ in m.attributes {k}])
 			if len(keys) > 0 {
 				attributes: [
@@ -110,8 +115,9 @@ _resolvedSpans: [
 	for n in _spanKeys {
 		let span = spanOutput[n]
 		{
-			for k, v in span if k != "attributes" && k != "requirement_level" {(k): v}
+			for k, v in span if k != "attributes" && k != "requirement_level" && k != "entity_associations" {(k): v}
 			for k, v in registry.spans[n] if k == "requirement_level" {(k): v}
+			for k, refs in span if k == "entity_associations" && len(refs) > 0 {(k): refs}
 			let keys = list.SortStrings([for k, _ in span.attributes {k}])
 			if len(keys) > 0 {
 				attributes: [
@@ -132,8 +138,9 @@ _resolvedEvents: [
 	for n in _eventKeys {
 		let event = eventOutput[n]
 		{
-			for k, v in event if k != "attributes" && k != "requirement_level" {(k): v}
+			for k, v in event if k != "attributes" && k != "requirement_level" && k != "entity_associations" {(k): v}
 			for k, v in registry.events[n] if k == "requirement_level" {(k): v}
+			for k, refs in event if k == "entity_associations" && len(refs) > 0 {(k): refs}
 			let keys = list.SortStrings([for k, _ in event.attributes {k}])
 			if len(keys) > 0 {
 				attributes: [
@@ -141,6 +148,44 @@ _resolvedEvents: [
 						{
 							base:              _index[json.Marshal(_eventUseRows[n][key])]
 							requirement_level: event.attributes[key].requirement_level
+						}
+					},
+				]
+			}
+		}
+	},
+]
+
+_eventWireByName: {for e in _resolvedEvents {(e.name): e}}
+_eventRefinementWire: {
+	for e in _resolvedEvents {(e.name): e & {id: e.name}}
+	for refinementID, ref in registry.event_refinements {
+		let parent = _eventWireByName[ref.ref]
+		let overrides = [for k, _ in ref {k}]
+		let refined = eventRefinementOutput[refinementID]
+		(refinementID): {
+			id: refinementID
+			for k, v in parent if !list.Contains(overrides, k) {(k): v}
+			for k, v in refined if k == "brief" && list.Contains(overrides, k) {(k): v}
+			for k, v in refined if k == "entity_associations" && list.Contains(overrides, k) && len(v) > 0 {(k): v}
+		}
+	}
+}
+_entityKeys: list.SortStrings([for k, _ in entityOutput {k}])
+_resolvedEntities: [
+	for n in _entityKeys {
+		let entity = entityOutput[n]
+		{
+			for k, v in entity if !list.Contains(["identity", "description", "requirement_level"], k) {(k): v}
+			for k, v in registry.entities[n] if k == "requirement_level" {(k): v}
+			identity: [for key in list.SortStrings(registry.entities[n].identity) {_index[json.Marshal(_baseRows[key])]}]
+			let keys = list.SortStrings([for k, _ in entity.description {k}])
+			if len(keys) > 0 {
+				description: [
+					for key in keys {
+						{
+							base:              _index[json.Marshal(_entityUseRows[n][key])]
+							requirement_level: entity.description[key].requirement_level
 						}
 					},
 				]
@@ -158,16 +203,16 @@ publicationArtifacts: {
 		registry: {
 			attributes: [for k in _baseKeys {_index[json.Marshal(_baseRows[k])]}]
 			attribute_groups: []
-			spans:   _resolvedSpans
-			metrics: _resolvedMetrics
-			events:  _resolvedEvents
-			entities: []
+			spans:    _resolvedSpans
+			metrics:  _resolvedMetrics
+			events:   _resolvedEvents
+			entities: _resolvedEntities
 		}
 		refinements: {
 			spans: [for s in _resolvedSpans {s & {id: s.type}}]
 			metrics: [for m in _resolvedMetrics {m & {id: m.name}}]
-			events: [for e in _resolvedEvents {e & {id: e.name}}]
-			entities: []
+			events: [for id in list.SortStrings([for id, _ in _eventRefinementWire {id}]) {_eventRefinementWire[id]}]
+			entities: [for e in _resolvedEntities {e & {id: e.type}}]
 		}
 	}
 }

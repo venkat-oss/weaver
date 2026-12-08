@@ -16,6 +16,7 @@ import "list"
 	ref: string & !=""
 }
 #SourceMetric: {
+	#HasAssociations
 	name:               string & !=""
 	instrument:         #Instrument
 	unit:               string & !=""
@@ -33,6 +34,7 @@ import "list"
 	sampling_relevant?: bool
 }
 #SourceSpan: {
+	#HasAssociations
 	type: string & !=""
 	kind: #SpanKind
 	name: close({note: string & !=""})
@@ -44,6 +46,7 @@ import "list"
 }
 
 #SourceEvent: {
+	#HasAssociations
 	name:               string & !=""
 	stability:          "stable" | "development"
 	brief:              string & !=""
@@ -57,12 +60,34 @@ import "list"
 	}]
 }
 
+#SourceEntity: {
+	type:               string & !=""
+	stability:          "stable" | "development"
+	brief:              string & !=""
+	note?:              string
+	requirement_level?: #SignalRequirement
+	identity: [{ref: string & !=""}, ...{ref: string & !=""}]
+	description: *[] | [...{
+		ref:               string & !=""
+		requirement_level: *"recommended" | #Requirement
+		note?:             string
+		examples?:         #ScalarExamples
+	}]
+}
+
+#SourceEventRefinement: {
+	#EventRefinement
+	id: string & !=""
+}
+
 source: close({
 	file_format: "definition/2"
 	attributes: *[] | [...#SourceAttribute]
 	metrics: *[] | [...#SourceMetric]
 	spans: *[] | [...#SourceSpan]
 	events: *[] | [...#SourceEvent]
+	entities: *[] | [...#SourceEntity]
+	event_refinements: *[] | [...#SourceEventRefinement]
 })
 
 _attributeKeys: [for a in source.attributes {a.key}] & list.UniqueItems()
@@ -87,6 +112,14 @@ _eventRefs: {
 	}
 }
 
+_entityTypes: [for e in source.entities {e.type}] & list.UniqueItems()
+_entityDescriptionRefs: {
+	for i, e in source.entities {
+		("\(i)"): [for a in e.description {a.ref}] & list.UniqueItems()
+	}
+}
+_eventRefinementIDs: [for r in source.event_refinements {r.id}] & list.UniqueItems()
+
 registry: {
 	attributes: {
 		for i, k in _attributeKeys {
@@ -109,6 +142,7 @@ registry: {
 				stability:  m.stability
 				brief:      m.brief
 				if m.requirement_level != _|_ {requirement_level: m.requirement_level}
+				for k, refs in m if k == "entity_associations" {(k): refs}
 				attributes: {
 					for j, k in _refKeys["\(i)"] {
 						let a = m.attributes[j]
@@ -148,6 +182,28 @@ registry: {
 			}
 		}
 	}
+	entities: {
+		for i, entityType in _entityTypes {
+			let entity = source.entities[i]
+			(entityType): {
+				for k, v in entity if k != "type" && k != "identity" && k != "description" {(k): v}
+				identity: [for a in entity.identity {a.ref}]
+				description: {
+					for j, key in _entityDescriptionRefs["\(i)"] {
+						(key): {for k, v in entity.description[j] if k != "ref" {(k): v}}
+					}
+				}
+			}
+		}
+	}
+	event_refinements: {
+		for i, id in _eventRefinementIDs {
+			(id): {for k, v in source.event_refinements[i] if k != "id" {(k): v}}
+		}
+	}
 }
 
-importedSignals: {metrics: output, spans: spanOutput, events: eventOutput}
+importedSignals: {metrics: output, spans: spanOutput, events: eventOutput
+	if len(_entityTypes) > 0 {entities: entityOutput}
+	if len(_eventRefinementIDs) > 0 {event_refinements: eventRefinementOutput}
+}

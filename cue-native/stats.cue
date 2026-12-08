@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"list"
 	"strings"
+	"strconv"
 )
 
 _attrTypes: {
@@ -69,6 +70,25 @@ _eventCommon: {
 	total_with_note: len([for _, event in registry.events for k, _ in event if k == "note" {1}])
 }
 
+_entityTypesForStats: list.SortStrings([for name, _ in registry.entities {name}])
+_entityStability: {
+	for _, entity in registry.entities {
+		(entity.stability): len([for _, other in registry.entities if entity.stability == other.stability {1}])
+	}
+}
+_entityLengthCounts: {
+	for _, entity in registry.entities {
+		("\(len(entity.identity))"): len([for _, other in registry.entities if len(entity.identity) == len(other.identity) {1}])
+	}
+}
+_entityLengthLabels: [for size in list.Sort([for key, _ in _entityLengthCounts {strconv.Atoi(key)}], list.Ascending) {"\(size)"}]
+_entityCommon: {
+	count:               len(_entityTypesForStats)
+	stability_breakdown: _entityStability
+	deprecated_count:    0
+	total_with_note: len([for _, entity in registry.entities for k, _ in entity if k == "note" {1}])
+}
+
 #Lines: {
 	counts: [string]: int
 	sortByCount: bool
@@ -92,12 +112,12 @@ statsText: """
 	\((#Lines & {counts: _attrStability, sortByCount: false}).value)- Attribute Groups
 	  TODO
 	- Entities
-	  - count: 0
+	  - count: \(_entityCommon.count)
 	  - deprecated: 0
 	  - stability breakdown:
-	  - total with note: 0
+	\((#Lines & {counts: _entityStability, sortByCount: false}).value)  - total with note: \(_entityCommon.total_with_note)
 	  - entity identity length distribution:
-	- Events
+	\(strings.Join([for size in _entityLengthLabels {"      - \(size): \(_entityLengthCounts[size])\n"}], ""))- Events
 	  - count: \(_eventCommon.count)
 	  - deprecated: 0
 	  - stability breakdown:
@@ -157,9 +177,9 @@ statsStructured: {
 			event_names: _eventNames
 		}
 		entities: {
-			common: _emptyCommon
-			entity_types: []
-			entity_identity_length_distribution: {}
+			common:                              _entityCommon
+			entity_types:                        _entityTypesForStats
+			entity_identity_length_distribution: _entityLengthCounts
 		}
 		attribute_groups: common: _emptyCommon
 	}

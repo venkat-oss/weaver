@@ -31,20 +31,43 @@ expected: _
 			},
 		]
 	}
+	#Entities: {
+		entities: [...]
+		result: [
+			for entity in entities {
+				{
+					for k, v in entity if k != "identity" && k != "description" {(k): v}
+					identity: [for i in entity.identity {pkg.attribute_catalog[i]}]
+					for k, refs in entity if k == "description" {
+						description: [
+							for a in refs {
+								{
+									attribute:         pkg.attribute_catalog[a.base]
+									requirement_level: a.requirement_level
+								}
+							},
+						]
+					}
+				}
+			},
+		]
+	}
 	result: {
 		for k, v in pkg if !list.Contains(["attribute_catalog", "registry", "refinements"], k) {(k): v}
 		registry: {
-			for k, v in pkg.registry if !list.Contains(["attributes", "metrics", "spans", "events"], k) {(k): v}
+			for k, v in pkg.registry if !list.Contains(["attributes", "metrics", "spans", "events", "entities"], k) {(k): v}
 			attributes: [for i in pkg.registry.attributes {pkg.attribute_catalog[i]}]
 			metrics: (#Signals & {signals: pkg.registry.metrics}).result
 			spans: (#Signals & {signals: pkg.registry.spans}).result
 			events: (#Signals & {signals: pkg.registry.events}).result
+			entities: (#Entities & {entities: pkg.registry.entities}).result
 		}
 		refinements: {
-			for k, v in pkg.refinements if !list.Contains(["metrics", "spans", "events"], k) {(k): v}
+			for k, v in pkg.refinements if !list.Contains(["metrics", "spans", "events", "entities"], k) {(k): v}
 			metrics: (#Signals & {signals: pkg.refinements.metrics}).result
 			spans: (#Signals & {signals: pkg.refinements.spans}).result
 			events: (#Signals & {signals: pkg.refinements.events}).result
+			entities: (#Entities & {entities: pkg.refinements.entities}).result
 		}
 	}
 }

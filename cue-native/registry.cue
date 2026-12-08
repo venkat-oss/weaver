@@ -40,7 +40,38 @@ import (
 #Instrument:        "counter" | "updowncounter" | "gauge" | "histogram"
 #SignalRequirement: "recommended" | "opt_in"
 
+// Local association expressions preserve branch order and never bind through
+// dependency fallbacks. Resolved leaves have a type rather than a bare name.
+#Association: (string & !="") | {one_of: [#Association, ...#Association]} | {all_of: [#Association, ...#Association]}
+#Associations: [...#Association]
+
+_declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
+#ResolveAssociation: {
+	input: #Association
+	value: {
+		if (input & string) != _|_ {
+			type:    input & string
+			_exists: true & list.Contains(_declaredEntityTypes, type)
+		}
+		if (input & {...}) != _|_ {
+			for op, items in (input & {...}) {
+				(op): [for child in items {(#ResolveAssociation & {input: child}).value}]
+			}
+		}
+	}
+}
+
+#HasAssociations: {
+	entity_associations?: #Associations
+}
+
+#ResolveAssociations: {
+	input: #Associations
+	value: [for assoc in input {(#ResolveAssociation & {input: assoc}).value}]
+}
+
 #Metric: {
+	#HasAssociations
 	instrument:         #Instrument
 	unit:               string & !=""
 	stability:          "stable" | "development"
@@ -57,6 +88,7 @@ import (
 }
 
 #Span: {
+	#HasAssociations
 	kind: #SpanKind
 	name: {note: string & !=""}
 	stability:          "stable" | "development"
@@ -67,6 +99,7 @@ import (
 }
 
 #Event: {
+	#HasAssociations
 	stability:          "stable" | "development"
 	brief:              string & !=""
 	note?:              string
@@ -74,12 +107,29 @@ import (
 	attributes: [string]: #Reference
 }
 
-registry: {metrics: struct.MinFields(1)} | {spans: struct.MinFields(1)} | {events: struct.MinFields(1)}
+#Entity: {
+	stability:          "stable" | "development"
+	brief:              string & !=""
+	note?:              string
+	requirement_level?: #SignalRequirement
+	identity: [string & !="", ...string & !=""] & list.UniqueItems()
+	description: [string]: #Reference
+}
+
+#EventRefinement: {
+	ref:                  string & !=""
+	brief?:               string & !=""
+	entity_associations?: #Associations
+}
+
+registry: {entities: struct.MinFields(1)} | {metrics: struct.MinFields(1)} | {spans: struct.MinFields(1)} | {events: struct.MinFields(1)}
 registry: close({
 	attributes: [string]: #Attribute
 	metrics: {[string]: #Metric}
 	spans: {[string & !=""]: #Span}
 	events: {[string & !=""]: #Event}
+	entities: {[string & !=""]: #Entity}
+	event_refinements: {[string & !=""]: #EventRefinement}
 })
 
 // Check actual declarations; a pattern alone can provide an incomplete
@@ -95,6 +145,28 @@ _declaredReferences: {
 					}
 				}
 			}
+		}
+	}
+}
+
+_entityAttributeRefs: {
+	for entityType, entity in registry.entities {
+		(entityType): {
+			identity: {
+				for key in entity.identity {(key): true & list.Contains(_declaredAttributeKeys, key)}
+			}
+			description: {
+				for key, _ in entity.description {(key): true & list.Contains(_declaredAttributeKeys, key)}
+			}
+		}
+	}
+}
+_eventRefinementRefs: {
+	let names = [for name, _ in registry.events {name}]
+	for id, ref in registry.event_refinements {
+		(id): {
+			parent:   true & list.Contains(names, ref.ref)
+			distinct: true & !list.Contains(names, id)
 		}
 	}
 }
@@ -123,6 +195,9 @@ output: {
 			unit:       metric.unit
 			stability:  metric.stability
 			brief:      metric.brief
+			for k, refs in metric if k == "entity_associations" {
+				entity_associations: (#ResolveAssociations & {input: refs}).value
+			}
 			if metric.requirement_level != _|_ {
 				requirement_level: metric.requirement_level
 			}
@@ -142,9 +217,12 @@ spanOutput: {
 	for spanType, span in registry.spans {
 		(spanType): {
 			type: spanType
-			for k, v in span if k != "attributes" && k != "requirement_level" {(k): v}
+			for k, v in span if !list.Contains(["attributes", "requirement_level", "entity_associations"], k) {(k): v}
 			requirement_level: *"recommended" | #SignalRequirement
 			for k, v in span if k == "requirement_level" {(k): v}
+			for k, refs in span if k == "entity_associations" {
+				entity_associations: (#ResolveAssociations & {input: refs}).value
+			}
 			attributes: {
 				for key, use in span.attributes {
 					(key): {
@@ -164,14 +242,56 @@ eventOutput: {
 	for eventName, event in registry.events {
 		(eventName): {
 			name: eventName
-			for k, v in event if k != "attributes" && k != "requirement_level" {(k): v}
+			for k, v in event if !list.Contains(["attributes", "requirement_level", "entity_associations"], k) {(k): v}
 			requirement_level: *"recommended" | #SignalRequirement
 			for k, v in event if k == "requirement_level" {(k): v}
+			for k, refs in event if k == "entity_associations" {
+				entity_associations: (#ResolveAssociations & {input: refs}).value
+			}
 			attributes: {
 				for key, use in event.attributes {
 					(key): (#ResolveAttribute & {base: registry.attributes[key], ref: use}).value
 				}
 			}
 		}
+	}
+}
+
+entityOutput: {
+	for entityType, entity in registry.entities {
+		(entityType): {
+			type: entityType
+			for k, v in entity if !list.Contains(["identity", "description", "requirement_level"], k) {(k): v}
+			requirement_level: *"recommended" | #SignalRequirement
+			for k, v in entity if k == "requirement_level" {(k): v}
+			identity: [for attributeKey in list.SortStrings(entity.identity) {{key: attributeKey, registry.attributes[attributeKey]}}]
+			description: {
+				for key, use in entity.description {
+					(key): (#ResolveAttribute & {base: registry.attributes[key], ref: use}).value
+				}
+			}
+		}
+	}
+}
+
+#EventRefinementProjection: {
+	base: {...}
+	input: #EventRefinement
+	let fields = [for k, _ in input {k}]
+	value: {
+		for k, v in base if !list.Contains(fields, k) {(k): v}
+		for k, v in input if k == "brief" {(k): v}
+
+		// Iterate supplied fields rather than testing list length. An explicit
+		// empty expression replaces the base; only omission inherits it.
+		for k, refs in input if k == "entity_associations" {
+			entity_associations: (#ResolveAssociations & {input: refs}).value
+		}
+	}
+}
+
+eventRefinementOutput: {
+	for id, refinement in registry.event_refinements {
+		(id): (#EventRefinementProjection & {base: eventOutput[refinement.ref], input: refinement}).value
 	}
 }

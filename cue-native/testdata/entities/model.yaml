@@ -1,0 +1,68 @@
+file_format: definition/2
+attributes:
+  - key: host.id
+    type: string
+    stability: stable
+    brief: Host ID.
+    examples: example
+  - key: service.name
+    type: string
+    stability: stable
+    brief: Service name.
+    examples: checkout
+entities:
+  - type: host
+    stability: stable
+    brief: Host.
+    identity:
+      - ref: host.id
+    description:
+      - ref: service.name
+  - type: service
+    stability: stable
+    brief: A service.
+    identity:
+      - ref: service.name
+events:
+  - name: app.completed
+    stability: stable
+    brief: Completion.
+    attributes:
+      - ref: service.name
+        requirement_level: required
+    entity_associations:
+      - host
+event_refinements:
+  - id: app.cleared
+    ref: app.completed
+    entity_associations: []
+  - id: app.inherited
+    ref: app.completed
+  - id: app.replaced
+    ref: app.completed
+    brief: Completion reported by a service.
+    entity_associations:
+      - service
+metrics:
+  - name: app.requests
+    instrument: counter
+    unit: "{request}"
+    brief: Requests.
+    stability: stable
+    requirement_level: recommended
+    entity_associations:
+      - all_of:
+          - host
+          - one_of:
+              - service
+              - host
+spans:
+  - type: app.request
+    kind: server
+    name:
+      note: Request.
+    brief: Request span.
+    stability: stable
+    requirement_level: recommended
+    entity_associations:
+      - service

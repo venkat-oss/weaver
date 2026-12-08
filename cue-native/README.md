@@ -49,7 +49,7 @@ double scalar attributes. A scalar example or a list of scalar examples is
 supported, including typed use-site overrides. Packages support local
 refinements and a versioned publication URL. Missing metric requirement levels mean recommended
 in the materialized view, but remain absent in publication artifacts, as in
-stock Weaver. Entities, array/enum/template/any attributes, and input
+stock Weaver. Array/enum/template/any attributes and input
 dependencies are not included.
 
 The fork's CLI exposes the same scope through an explicit CUE entry point,
@@ -186,7 +186,7 @@ weaver registry package --v2 --skip-policies=true \
 ```
 
 The original import command without `--signals` still emits the metric
-projection. Span templates, span links, entity associations, attribute groups,
+projection. Span templates, span links, attribute groups,
 and explicit signal refinements are not supported as CUE input. The package's
 default span refinement is consumable by stock Weaver. Run
 `./cue-native/test-spans.sh` to verify authored vs. imported data, decoded
@@ -198,9 +198,25 @@ Use `registry.events` keyed by event name, with local attribute references.
 Use the same `--signals`, `check`, and `package` entry points described for spans.
 Event-only registries work without a placeholder metric or span. The package
 preserves notes, use-site attribute refinements, and omitted versus explicit
-signal requirements. Event associations, imported events, and explicit event
-refinements remain on the legacy input path. Stock Weaver can refine an event
+signal requirements. Imported events and event refinement fields beyond brief and local associations
+remain on the legacy input path. Stock Weaver can refine an event
 loaded from the package. Run `./cue-native/test-events.sh` to verify the workflow.
+
+## Local entities and association inheritance
+
+An entity specifies its identity by local attribute key and may have
+description attributes with separate requirements. Metrics, spans, and
+events can associate with declared local entities using bare names and
+nested `one_of` / `all_of` expressions. Unknown leaves are rejected. This
+path does not resolve entity refinements or owners from dependencies.
+
+`registry.event_refinements` accepts a local base event and optional brief
+and association overrides. Omit `entity_associations` to inherit, set
+`[]` to clear, or supply a nonempty list to replace. An empty resolved
+association list is omitted in the package, matching stock Weaver.
+`./cue-native/test-entities.sh` compares both native CUE and YAML import
+packages against stock, decodes the entity identity/catalog references,
+checks all three refinement cases, and verifies stats.
 
 ## Report registry stats directly from CUE
 
@@ -208,9 +224,9 @@ loaded from the package. Run `./cue-native/test-events.sh` to verify the workflo
 weaver registry stats --v2 --cue-file cue-native/testdata/instruments/registry.cue --format json
 ```
 
-The CLI supports text, JSON, YAML, JSONL, and mute for the supported CUE metric, span, and event
+The CLI supports text, JSON, YAML, JSONL, and mute for the supported CUE metric, span, event, and entity
 registry. It matches Weaver's text report byte for byte in the fixtures and
-matches the structured fields, with metric and event names sorted rather than left in
+matches the structured fields, with metric and event names and entity types sorted rather than left in
 stock Weaver's unspecified order. `-o DIR` writes the standard `stats.*` file
 without replacing an existing one. Mute still validates the registry. Custom
 stats templates stay on the legacy path.
@@ -224,7 +240,7 @@ stats templates stay on the legacy path.
 | --- | --- |
 | Registry check, resolve and package | Broaden the native contract to all supported v2 signals and attribute types, dependency graphs, refinements, provenance and diagnostics; explicitly handle or retire legacy v1/mixed input. Preserve default policy enforcement before routing other inputs to CUE. |
 | Comparison and diff | Match added, removed and changed definitions, deprecation and compatibility policies, and structured diff output. |
-| Generate, update-markdown, diagnostics and stats | Broaden Markdown and extend stats to entities and attribute groups; port custom outputs and retire MiniJinja/jq only when all retained consumers no longer need them. |
+| Generate, update-markdown, diagnostics and stats | Broaden Markdown and extend stats to attribute groups; port custom outputs and retire MiniJinja/jq only when all retained consumers no longer need them. |
 | Live-check | Port rules and finding/report data; retain the OTLP receiver, decoding, stream lifecycle and bounded aggregation in the host. |
 | Emit, infer, search, MCP and serve | Keep existing transport and effects; qualify any CUE-backed registry/config changes at each public entry point before removing the old path. |
 

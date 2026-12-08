@@ -75,14 +75,14 @@ CUE
 cue import -f -p registry -l pkg: "$tmp/consumed/resolved.yaml" -o "$tmp/consumed.cue"
 cue export "$tmp/inherited.cue" "$tmp/consumed.cue" -e parity >/dev/null
 
-# Unsupported associations must not disappear silently from authored CUE.
+# An unresolved association must not disappear silently from authored CUE.
 cat >"$tmp/unsupported.cue" <<'CUE'
 package registry
 registry: spans: "http.example": entity_associations: ["host"]
 CUE
 if native check --v2 --skip-policies --cue-file "$fixture/registry.cue" \
     --cue-file "$tmp/unsupported.cue" >"$tmp/out" 2>&1; then
-    printf '%s\n' 'CUE accepted unsupported span associations' >&2
+    printf '%s\n' 'CUE accepted an unresolved span association' >&2
     exit 1
 fi
 grep -F entity_associations "$tmp/out" >/dev/null
