@@ -45,7 +45,32 @@ oracle and consumer in the test, never in the CUE packaging path.
 The supported package scope is dependency-free registries with the same
 histogram, string/int attribute, and local refinement scope as the descriptor,
 plus a versioned publication URL. Other instrument types, signals, remote
-dependencies, policy engines, templates, and the upstream CLI are unchanged.
+dependencies, and template generation are not included.
+
+The fork's CLI exposes the same scope through an explicit CUE entry point,
+without requiring the shell adapter or a source checkout at runtime:
+
+```sh
+weaver registry package --v2 --skip-policies=true \
+    --cue-file cue-native/testdata/http/attributes.cue \
+    --cue-file cue-native/testdata/http/metric.cue \
+    --cue-file cue-native/testdata/package/publication.cue \
+    --resolved-registry-uri resolved.yaml -o ./http-package
+```
+
+Use a new output directory. The CLI invokes CUE from PATH (tested with v0.17.1)
+and uses bundled contracts; pass standalone files in package `registry`. In
+project config, `[package].cue_file` is a list of paths. CUE validates the input
+and serializes both artifacts before the host creates the output.
+The CUE route refuses policy-enabled invocations because it cannot yet enforce
+Weaver's policy set. An effective `--skip-policies=false` overrides even a
+project configuration that skips policies. The YAML route keeps its existing
+policy behavior. There is no fallback after CUE validation errors.
+
+Build the UI as described in [CONTRIBUTING.md](../CONTRIBUTING.md), then
+build the fork with `cargo build --locked --bin weaver` and run
+`./cue-native/test-package-cli.sh` with stock Weaver 0.29.0 provided via
+`WEAVER` and CUE on PATH.
 
 ## Import a supported Weaver v2 definition
 
@@ -81,7 +106,7 @@ the normalized finding against Weaver 0.29.0 running its existing Rego rule.
 
 | Upstream capability | What must pass before retirement |
 | --- | --- |
-| Registry check, resolve and package | Broaden the native contract to all supported v2 signals and attribute types, dependency graphs, refinements, provenance and diagnostics; explicitly handle or retire legacy v1/mixed input. Wire the tested CUE path into the upstream CLI. |
+| Registry check, resolve and package | Broaden the native contract to all supported v2 signals and attribute types, dependency graphs, refinements, provenance and diagnostics; explicitly handle or retire legacy v1/mixed input. Extend CLI coverage beyond opt-in packaging and preserve default policy enforcement before routing other inputs to CUE. |
 | Comparison and diff | Match added, removed and changed definitions, deprecation and compatibility policies, and structured diff output. |
 | Generate, update-markdown, diagnostics and stats | Port one output at a time, compare emitted artifacts, and remove MiniJinja/jq only when all retained consumers no longer need them. |
 | Live-check | Port rules and finding/report data; retain the OTLP receiver, decoding, stream lifecycle and bounded aggregation in the host. |

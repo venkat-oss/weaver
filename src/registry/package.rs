@@ -5,6 +5,7 @@
 use std::fs;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use clap::Args;
 use log::info;
@@ -41,6 +42,12 @@ pub struct RegistryPackageArgs {
     #[config]
     resolved_registry_uri: Option<String>,
 
+    /// CUE registry source file (repeat for multiple files). Requires CUE on PATH
+    /// and effective policy skipping until the CUE backend supports Weaver policies.
+    #[arg(long, conflicts_with = "registry")]
+    #[config]
+    cue_file: Option<Vec<PathBuf>>,
+
     /// Policy parameters
     #[command(flatten)]
     #[shared(policy)]
@@ -66,6 +73,122 @@ fn write_yaml(path: &Path, data: &impl serde::Serialize) -> Result<(), Diagnosti
     Ok(())
 }
 
+#[derive(serde::Deserialize)]
+struct CuePackage {
+    manifest: String,
+    resolved: String,
+}
+
+fn cue_error(error: impl std::fmt::Display) -> DiagnosticMessages {
+    Error::Config {
+        error: format!("CUE registry packaging: {error}"),
+    }
+    .into()
+}
+
+#[expect(
+    clippy::create_dir,
+    reason = "reserve a fresh output without overwriting"
+)]
+fn package_cue(
+    files: &[PathBuf],
+    resolved_registry_uri: &str,
+    output: &Path,
+) -> Result<ExitDirectives, DiagnosticMessages> {
+    let staging = tempfile::tempdir().map_err(cue_error)?;
+    let registry = staging.path().join("registry.cue");
+    let package = staging.path().join("package.cue");
+    let uri = staging.path().join("publication_uri.cue");
+    fs::write(&registry, include_str!("../../cue-native/registry.cue")).map_err(cue_error)?;
+    fs::write(&package, include_str!("../../cue-native/package.cue")).map_err(cue_error)?;
+    let encoded_uri = serde_json::to_string(resolved_registry_uri).map_err(cue_error)?;
+    fs::write(
+        &uri,
+        format!("package registry\n_resolvedRegistryURI: {encoded_uri}\n"),
+    )
+    .map_err(cue_error)?;
+
+    // Both CUE invocations read the same snapshot of the standalone inputs.
+    let inputs = files
+        .iter()
+        .enumerate()
+        .map(|(index, path)| {
+            if path.extension().is_none_or(|ext| ext != "cue") {
+                return Err(cue_error(format!(
+                    "expected a CUE file: {}",
+                    path.display()
+                )));
+            }
+            let meta = fs::metadata(path)
+                .map_err(|e| cue_error(format!("could not read {}: {e}", path.display())))?;
+            if !meta.is_file() {
+                return Err(cue_error(format!(
+                    "expected a regular CUE file: {}",
+                    path.display()
+                )));
+            }
+            let input = staging.path().join(format!("input_{index}.cue"));
+            let _ = fs::copy(path, &input)
+                .map_err(|e| cue_error(format!("could not read {}: {e}", path.display())))?;
+            Ok(input)
+        })
+        .collect::<Result<Vec<_>, DiagnosticMessages>>()?;
+    let files = [&registry, &package, &uri];
+    let run_cue = |args: &[&str]| -> Result<Vec<u8>, DiagnosticMessages> {
+        let result = Command::new("cue")
+            .args(args)
+            .args(files)
+            .args(&inputs)
+            .output()
+            .map_err(|e| cue_error(format!("could not run cue on PATH: {e}")))?;
+        if !result.status.success() {
+            return Err(cue_error(format!(
+                "cue {} failed ({}): {}",
+                args[0],
+                result.status,
+                String::from_utf8_lossy(&result.stderr).trim()
+            )));
+        }
+        Ok(result.stdout)
+    };
+    let _ = run_cue(&["vet", "-c"])?;
+    let rendered = run_cue(&["export", "-e", "publicationWire", "--out", "json"])?;
+    let rendered: CuePackage = serde_json::from_slice(&rendered).map_err(cue_error)?;
+
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent).map_err(|e| Error::OutputWrite {
+            path: parent.to_path_buf(),
+            error: e.to_string(),
+        })?;
+    }
+    fs::create_dir(output).map_err(|e| Error::OutputWrite {
+        path: output.to_path_buf(),
+        error: e.to_string(),
+    })?;
+    let manifest = output.join("manifest.yaml");
+    let resolved = output.join("resolved.yaml");
+    if let Err(error) = fs::write(&resolved, rendered.resolved)
+        .and_then(|()| fs::write(&manifest, rendered.manifest))
+    {
+        let _ = fs::remove_file(&resolved);
+        let _ = fs::remove_file(&manifest);
+        let _ = fs::remove_dir(output);
+        return Err(Error::OutputWrite {
+            path: output.to_path_buf(),
+            error: error.to_string(),
+        }
+        .into());
+    }
+    log_success(format!(
+        "Registry packaged successfully to `{}`",
+        output.display()
+    ));
+    Ok(ExitDirectives {
+        exit_code: 0,
+        warnings: None,
+    })
+}
+
 /// Package a semantic convention registry.
 pub(crate) fn command(
     args: &RegistryPackageArgs,
@@ -86,13 +209,30 @@ pub(crate) fn command(
             error: "resolved_registry_uri is required (set via --resolved-registry-uri or [package] config)".to_owned(),
         })
     })?;
-    info!("Packaging registry `{}`", cmd_config.registry.registry);
 
     // we only support packaging v2 registries
     if !cmd_config.registry.v2 {
         return Err(Error::PackagingRequiresV2.into());
     }
 
+    if let Some(files) = cmd_config.config.cue_file {
+        if files.is_empty() {
+            return Err(cue_error("at least one CUE file is required"));
+        }
+        if args.registry.registry.is_some() || cfg.is_some_and(|c| c.registry.path.is_some()) {
+            return Err(cue_error(
+                "CUE files and a registry path are mutually exclusive",
+            ));
+        }
+        if !cmd_config.policy.skip_policies {
+            return Err(cue_error(
+                "the CUE backend cannot enforce Weaver policies yet; use a YAML registry or explicitly disable policies for this run with --skip-policies=true",
+            ));
+        }
+        return package_cue(&files, &resolved_registry_uri, &output);
+    }
+
+    info!("Packaging registry `{}`", cmd_config.registry.registry);
     let mut diag_msgs = DiagnosticMessages::empty();
     let weaver = WeaverEngine::new(
         &cmd_config.registry,
@@ -189,6 +329,7 @@ mod tests {
             },
             output: Some(output),
             resolved_registry_uri: Some(resolved_registry_uri.to_owned()),
+            cue_file: None,
             policy: PolicyArgs {
                 skip_policies: Some(true),
                 ..Default::default()

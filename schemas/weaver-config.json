@@ -344,6 +344,17 @@
       "description": "Package a resolved registry for publication (produces `resolved.yaml` and `manifest.yaml`).",
       "type": "object",
       "properties": {
+        "cue_file": {
+          "description": "CUE registry source file (repeat for multiple files). Requires CUE on PATH\nand effective policy skipping until the CUE backend supports Weaver policies.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
         "output": {
           "description": "Path to the directory where the package will be written.\n[default: output]",
           "type": "string",

@@ -4,6 +4,7 @@ package registry
 
 import (
 	"encoding/json"
+	"encoding/yaml"
 	"list"
 )
 
@@ -15,11 +16,13 @@ publication: {
 	description?: string
 }
 
+_resolvedRegistryURI: *"resolved.yaml" | (string & !="")
+
 _manifest: {
 	file_format:           "manifest/2.0"
 	schema_url:            publication.schema_url
 	stability:             publication.stability
-	resolved_registry_uri: "resolved.yaml"
+	resolved_registry_uri: _resolvedRegistryURI
 	if publication.description != _|_ {
 		description: publication.description
 	}
@@ -112,4 +115,10 @@ publicationArtifacts: {
 			entities: []
 		}
 	}
+}
+
+// CLI boundary: CUE serializes both artifacts from the same evaluation.
+publicationWire: {
+	manifest: yaml.Marshal(publicationArtifacts.manifest)
+	resolved: yaml.Marshal(publicationArtifacts.resolved)
 }

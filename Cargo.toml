@@ -171,6 +171,7 @@ itertools.workspace = true
 log.workspace = true
 opentelemetry.workspace = true
 tokio.workspace = true
+tempfile.workspace = true
 rustls = { workspace = true, optional = true }
 rustls-openssl = { workspace = true, optional = true }
 
@@ -181,7 +182,6 @@ rustls-symcrypt = { workspace = true, optional = true }
 weaver_diff = { path = "crates/weaver_diff" }
 weaver_version = { path = "crates/weaver_version" }
 weaver_test_support = { path = "crates/weaver_test_support" }
-tempfile.workspace = true
 ureq.workspace = true
 assert_cmd.workspace = true
 zip.workspace = true
