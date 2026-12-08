@@ -1,0 +1,61 @@
+file_format: definition/2
+attributes:
+  - key: app.cached
+    type: boolean
+    stability: stable
+    brief: Whether a response was cached.
+    examples: true
+  - key: app.bytes
+    type: int
+    stability: stable
+    brief: Number of bytes.
+    examples: [-9223372036854775808, 9223372036854775807]
+  - key: app.ratio
+    type: double
+    stability: stable
+    brief: Observed ratio.
+    examples: [0.25, 0.75]
+  - key: app.name
+    type: string
+    stability: stable
+    brief: Name of the app.
+    examples: demo
+metrics:
+  - name: app.request.duration
+    instrument: histogram
+    stability: stable
+    unit: s
+    brief: Duration of a request.
+    requirement_level: recommended
+    attributes:
+      - ref: app.cached
+        requirement_level: recommended
+        examples: [true, false]
+      - ref: app.bytes
+        requirement_level: recommended
+      - ref: app.ratio
+        requirement_level: recommended
+        examples: 0.5
+      - ref: app.name
+        requirement_level: recommended
+spans:
+  - type: http.example
+    kind: server
+    name:
+      note: HTTP request.
+    stability: stable
+    brief: Server span.
+    attributes:
+      - ref: app.bytes
+      - ref: app.cached
+        sampling_relevant: false
+      - ref: app.ratio
+        requirement_level: required
+        sampling_relevant: true
+  - type: internal.task
+    kind: internal
+    name: {note: Task.}
+    stability: development
+    brief: Internal task.
+    requirement_level: opt_in
+    note: Some notes.

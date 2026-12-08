@@ -36,6 +36,26 @@ _units: {
 _metricCount: len([for _, m in registry.metrics {m}])
 _attrCount: len([for _, a in registry.attributes {a}])
 
+_spanStability: {
+	for _, span in registry.spans {
+		(span.stability): len([for _, other in registry.spans if span.stability == other.stability {1}])
+	}
+}
+_spanKinds: {
+	for _, span in registry.spans {
+		(span.kind): len([for _, other in registry.spans if span.kind == other.kind {1}])
+	}
+}
+_spanTextKinds: {
+	for kind, count in _spanKinds {(strings.ToUpper(strings.SliceRunes(kind, 0, 1)) + strings.SliceRunes(kind, 1, len(kind))): count}
+}
+_spanCommon: {
+	count: len([for _, span in registry.spans {span}])
+	stability_breakdown: _spanStability
+	deprecated_count:    0
+	total_with_note: len([for _, span in registry.spans for k, _ in span if k == "note" {1}])
+}
+
 #Lines: {
 	counts: [string]: int
 	sortByCount: bool
@@ -77,12 +97,12 @@ statsText: """
 	  - instrument breakdown:
 	\((#Lines & {counts: _instruments, sortByCount: true}).value)  - unit breakdown:
 	\((#Lines & {counts: _units, sortByCount: true}).value)- Spans
-	  - count: 0
+	  - count: \(_spanCommon.count)
 	  - deprecated: 0
 	  - stability breakdown:
-	  - total with note: 0
+	\((#Lines & {counts: _spanStability, sortByCount: false}).value)  - total with note: \(_spanCommon.total_with_note)
 	  - span kind breakdown:
-	Refinements
+	\((#Lines & {counts: _spanTextKinds, sortByCount: true}).value)Refinements
 	  TODO
 	"""
 
@@ -116,8 +136,8 @@ statsStructured: {
 			unit_breakdown:       _units
 		}
 		spans: {
-			common: _emptyCommon
-			span_kind_breakdown: {}
+			common:              _spanCommon
+			span_kind_breakdown: _spanKinds
 		}
 		events: {
 			common: _emptyCommon

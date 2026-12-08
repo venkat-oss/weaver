@@ -57,11 +57,26 @@ _useRows: {
 	}
 }
 
+_spanUseRows: {
+	for spanType, span in spanOutput {
+		(spanType): {
+			for k, attr in span.attributes {
+				(k): #CatalogRow & {
+					key: k
+					for field, value in attr if field != "requirement_level" && field != "sampling_relevant" {
+						(field): value
+					}
+				}
+			}
+		}
+	}
+}
+
 // Index by complete attribute value: a use-site refinement can share the
 // canonical key but require a separate catalog row.
 _entries: {
 	for _, a in _baseRows {(json.Marshal(a)): a}
-	for _, rows in _useRows {
+	for groups in [_useRows, _spanUseRows] for _, rows in groups {
 		for _, a in rows {(json.Marshal(a)): a}
 	}
 }
@@ -97,6 +112,28 @@ _resolvedMetrics: [
 	},
 ]
 
+_spanKeys: list.SortStrings([for k, _ in spanOutput {k}])
+_resolvedSpans: [
+	for n in _spanKeys {
+		let span = spanOutput[n]
+		{
+			for k, v in span if k != "attributes" && k != "requirement_level" {(k): v}
+			for k, v in registry.spans[n] if k == "requirement_level" {(k): v}
+			let keys = list.SortStrings([for k, _ in span.attributes {k}])
+			if len(keys) > 0 {
+				attributes: [
+					for key in keys {
+						{
+							base: _index[json.Marshal(_spanUseRows[n][key])]
+							for k, v in span.attributes[key] if k == "requirement_level" || k == "sampling_relevant" {(k): v}
+						}
+					},
+				]
+			}
+		}
+	},
+]
+
 publicationArtifacts: {
 	manifest: _manifest
 	resolved: {
@@ -106,13 +143,13 @@ publicationArtifacts: {
 		registry: {
 			attributes: [for k in _baseKeys {_index[json.Marshal(_baseRows[k])]}]
 			attribute_groups: []
-			spans: []
+			spans:   _resolvedSpans
 			metrics: _resolvedMetrics
 			events: []
 			entities: []
 		}
 		refinements: {
-			spans: []
+			spans: [for s in _resolvedSpans {s & {id: s.type}}]
 			metrics: [for m in _resolvedMetrics {m & {id: m.name}}]
 			events: []
 			entities: []

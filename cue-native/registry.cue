@@ -2,7 +2,10 @@
 
 package registry
 
-import "struct"
+import (
+	"list"
+	"struct"
+)
 
 #Requirement: "required" | "recommended" | "opt_in" | {
 	conditionally_required: string & !=""
@@ -46,9 +49,61 @@ import "struct"
 	attributes: [string]: #Reference
 }
 
-registry: {
+#SpanKind: "internal" | "client" | "server" | "producer" | "consumer"
+
+#SpanReference: {
+	#Reference
+	sampling_relevant?: bool
+}
+
+#Span: {
+	kind: #SpanKind
+	name: {note: string & !=""}
+	stability:          "stable" | "development"
+	brief:              string & !=""
+	note?:              string
+	requirement_level?: #SignalRequirement
+	attributes: [string]: #SpanReference
+}
+
+registry: {metrics: struct.MinFields(1)} | {spans: struct.MinFields(1)}
+registry: close({
 	attributes: [string]: #Attribute
-	metrics: struct.MinFields(1) & {[string]: #Metric}
+	metrics: {[string]: #Metric}
+	spans: {[string & !=""]: #Span}
+})
+
+// Check actual declarations; a pattern alone can provide an incomplete
+// attribute when evaluating an index into a closed registry.
+_declaredAttributeKeys: [for key, _ in registry.attributes {key}]
+_declaredReferences: {
+	for kind, signals in {metrics: registry.metrics, spans: registry.spans} {
+		(kind): {
+			for id, signal in signals {
+				(id): {
+					for key, _ in signal.attributes {
+						(key): true & list.Contains(_declaredAttributeKeys, key)
+					}
+				}
+			}
+		}
+	}
+}
+
+#ResolveAttribute: {
+	base: #Attribute
+	ref:  #Reference
+	value: {
+		type:              base.type
+		stability:         base.stability
+		brief:             base.brief
+		requirement_level: ref.requirement_level
+		if ref.note != _|_ {note: ref.note}
+		if ref.note == _|_ && base.note != _|_ {note: base.note}
+		if ref.examples != _|_ {examples: ref.examples}
+		if ref.examples == _|_ && base.examples != _|_ {examples: base.examples}
+		examples?: #ExamplesByType[base.type]
+	}
 }
 
 output: {
@@ -66,29 +121,29 @@ output: {
 				requirement_level: "recommended"
 			}
 			attributes: {
-				for key, ref in metric.attributes {
-					let base = registry.attributes[key]
-					(key): {
-						type:              base.type
-						stability:         base.stability
-						brief:             base.brief
-						requirement_level: ref.requirement_level
+				for key, use in metric.attributes {
+					(key): (#ResolveAttribute & {base: registry.attributes[key], ref: use}).value
+				}
+			}
+		}
+	}
+}
 
-						// An approved reference refinement replaces only this field.
-						// The canonical definition is left intact.
-						if ref.note != _|_ {
-							note: ref.note
-						}
-						if ref.note == _|_ && base.note != _|_ {
-							note: base.note
-						}
-						if ref.examples != _|_ {
-							examples: ref.examples
-						}
-						if ref.examples == _|_ && base.examples != _|_ {
-							examples: base.examples
-						}
-						examples?: #ExamplesByType[base.type]
+spanOutput: {
+	for spanType, span in registry.spans {
+		(spanType): {
+			type: spanType
+			for k, v in span if k != "attributes" && k != "requirement_level" {(k): v}
+			requirement_level: *"recommended" | #SignalRequirement
+			for k, v in span if k == "requirement_level" {(k): v}
+			attributes: {
+				for key, use in span.attributes {
+					(key): {
+						(#ResolveAttribute & {
+							base: registry.attributes[key]
+							ref: {for k, v in use if k != "sampling_relevant" {(k): v}}
+						}).value
+						for k, v in use if k == "sampling_relevant" {(k): v}
 					}
 				}
 			}

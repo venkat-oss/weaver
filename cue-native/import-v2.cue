@@ -25,10 +25,29 @@ import "list"
 	attributes: *[] | [...#SourceReference]
 }
 
+#SourceSpanAttribute: {
+	ref:                string & !=""
+	requirement_level:  *"recommended" | #Requirement
+	note?:              string
+	examples?:          #ScalarExamples
+	sampling_relevant?: bool
+}
+#SourceSpan: {
+	type: string & !=""
+	kind: #SpanKind
+	name: close({note: string & !=""})
+	stability:          "stable" | "development"
+	brief:              string & !=""
+	note?:              string
+	requirement_level?: #SignalRequirement
+	attributes: *[] | [...#SourceSpanAttribute]
+}
+
 source: close({
 	file_format: "definition/2"
 	attributes: *[] | [...#SourceAttribute]
-	metrics: [...#SourceMetric]
+	metrics: *[] | [...#SourceMetric]
+	spans: *[] | [...#SourceSpan]
 })
 
 _attributeKeys: [for a in source.attributes {a.key}] & list.UniqueItems()
@@ -36,6 +55,13 @@ _metricNames: [for m in source.metrics {m.name}] & list.UniqueItems()
 _refKeys: {
 	for i, m in source.metrics {
 		("\(i)"): [for a in m.attributes {a.ref}] & list.UniqueItems()
+	}
+}
+
+_spanTypes: [for span in source.spans {span.type}] & list.UniqueItems()
+_spanRefs: {
+	for i, span in source.spans {
+		("\(i)"): [for a in span.attributes {a.ref}] & list.UniqueItems()
 	}
 }
 
@@ -74,4 +100,19 @@ registry: {
 			}
 		}
 	}
+	spans: {
+		for i, spanType in _spanTypes {
+			let span = source.spans[i]
+			(spanType): {
+				for k, v in span if k != "type" && k != "attributes" {(k): v}
+				attributes: {
+					for j, key in _spanRefs["\(i)"] {
+						(key): {for k, v in span.attributes[j] if k != "ref" {(k): v}}
+					}
+				}
+			}
+		}
+	}
 }
+
+importedSignals: {metrics: output, spans: spanOutput}
