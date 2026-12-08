@@ -288,8 +288,38 @@ Weaver, verifies a same-key local declaration does not capture the imported
 reference, and re-imports the resulting package with stock Weaver.
 
 This scope requires exact pins, scalar attributes and a single local chain.
-It does not resolve multi-branch graphs, remote packages, entity associations
-on imported metrics, or compatible-version upgrades.
+It does not resolve remote packages, entity associations on imported
+metrics, or compatible-version upgrades.
+
+## Import one exact metric through two branches
+
+For a diamond with two direct providers that re-export the same leaf metric,
+add `peer_schema_url` to the same `registry.metric_import` pin. Generate two
+companion files with the same exact metric name and leaf package:
+
+```sh
+./cue-native/read-metric-provider.sh ./left-package ./leaf-package demo.hits > ./left.cue
+./cue-native/read-metric-provider.sh --peer ./right-package ./leaf-package demo.hits > ./right.cue
+weaver registry package --v2 --skip-policies=true \
+    --cue-file cue-native/testdata/diamond/registry.cue \
+    --cue-file ./left.cue --cue-file ./right.cue --cue-file ./publication.cue \
+    --resolved-registry-uri resolved.yaml -o ./diamond-package
+```
+
+Both branch exports must match the exact pin and have one original owner
+and the same payload. Re-exporting one metric through two branches emits it
+once. A same-named metric with a different original owner fails before
+publication. The manifest still lists both direct branches, and the resolved
+package has one leaf provenance index. `./cue-native/test-diamond.sh` checks
+the success and rival-owner cases against stock Weaver and proves companion
+order does not change output.
+
+This covers one exact name on both branches, not general graph traversal or
+glob selection. When adding glob or multi-selector imports, match each
+selector independently before deduplication. Use the pinned native
+[`test_parity_unmatched_imports`](../crates/weaver_resolver/tests/v2_parity.rs)
+as a warning oracle: an unmatched selector is distinct from a rival definition,
+and overlapping selectors for one output must not generate false warnings.
 
 ## Remaining migration boundaries
 

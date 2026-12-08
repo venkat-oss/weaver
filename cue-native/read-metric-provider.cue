@@ -4,7 +4,8 @@ package registry
 
 import "list"
 
-requestedMetric: string & !="" @tag(metric)
+requestedMetric: string & !=""                   @tag(metric)
+companionField:  "metricProvider" | "metricPeer" @tag(companion)
 
 middleManifest: {
 	file_format:           "manifest/2.0"
@@ -32,7 +33,11 @@ leafResolved: {
 	file_format: "resolved/2.0"
 	schema_url:  leafManifest.schema_url
 	dependencies: []
-	registry: {attributes: [...(int & >=0)] & list.UniqueItems(), ...}
+	registry: {
+		attributes: [...(int & >=0)] & list.UniqueItems()
+		metrics: [...{name: string, ...}]
+		...
+	}
 	attribute_catalog: [...{key: string, ...}]
 	...
 }
@@ -44,6 +49,7 @@ leafResolved: {
 	stability:          "stable" | "development"
 	brief:              string & !=""
 	requirement_level?: #SignalRequirement
+	provenance?: {source: int & >=0}
 	attributes: *[] | [...{base: int & >=0, requirement_level: #Requirement}]
 }
 #ProviderRow: {
@@ -55,6 +61,24 @@ leafResolved: {
 _selectedMetric: [for m in middleResolved.registry.metrics if m.name == requestedMetric {m}]
 _selectedMetric: [#ProviderMetric]
 _leafRows: [for i in leafResolved.registry.attributes {leafResolved.attribute_catalog[i]}]
+_metricOriginFields: [for k, v in _selectedMetric[0] if k == "provenance" {v}]
+_metricOwner: *middleManifest.schema_url | #SchemaURL
+for origin in _metricOriginFields {
+	_metricOwner: middleResolved.dependencies[origin.source]
+}
+metricOriginChecks: [
+	for _ in _metricOriginFields {
+		// A same-named but excluded (or otherwise unsupported) leaf export
+		// must not authorize the old re-export.
+		let allowed = ["name", "instrument", "unit", "stability", "brief", "requirement_level", "attributes"]
+		let owned = [
+			for m in leafResolved.registry.metrics
+			if m.name == requestedMetric
+			if len([for field, _ in m if !list.Contains(allowed, field) {field}]) == 0 {m.name},
+		]
+		1 & len(owned)
+	},
+]
 
 _metricUses: [
 	for use in _selectedMetric[0].attributes {
@@ -92,12 +116,13 @@ leafBindingChecks: [
 ]
 
 metricProviderProjection: {
-	dependencyInputs: metricProvider: {
-		schema_url:      middleManifest.schema_url
-		leaf_schema_url: leafManifest.schema_url
-		name:            requestedMetric
+	dependencyInputs: (companionField): {
+		schema_url:        middleManifest.schema_url
+		leaf_schema_url:   leafManifest.schema_url
+		name:              requestedMetric
+		origin_schema_url: _metricOwner
 		metric: {
-			for k, v in _selectedMetric[0] if k != "name" && k != "attributes" {(k): v}
+			for k, v in _selectedMetric[0] if k != "name" && k != "attributes" && k != "provenance" {(k): v}
 			attributes: {
 				for i, k in _metricUseKeys {(k): _metricUses[i].attribute}
 			}

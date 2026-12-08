@@ -2,8 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 
 set -eu
+companion=metricProvider
+if [ "${1:-}" = "--peer" ]; then
+    companion=metricPeer
+    shift
+fi
 if [ "$#" -ne 3 ]; then
-    printf 'Usage: %s MIDDLE_PACKAGE_DIR LEAF_PACKAGE_DIR METRIC_NAME\n' "$0" >&2
+    printf 'Usage: %s [--peer] MIDDLE_PACKAGE_DIR LEAF_PACKAGE_DIR METRIC_NAME\n' "$0" >&2
     exit 2
 fi
 module=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
@@ -23,9 +28,10 @@ done
 evaluate() {
     "$cue" export "$module/registry.cue" "$module/read-metric-provider.cue" \
         "$tmp/middleManifest.cue" "$tmp/middleResolved.cue" "$tmp/leafManifest.cue" "$tmp/leafResolved.cue" \
-        -t "metric=$metric" "$@"
+        -t "metric=$metric" -t "companion=$companion" "$@"
 }
 metric=$1
 evaluate -e leafBindingChecks >/dev/null
+evaluate -e metricOriginChecks >/dev/null
 projection=$(evaluate -e metricProviderProjection --out cue)
 printf 'package registry\n\n%s\n' "$projection"
