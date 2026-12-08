@@ -34,7 +34,7 @@ _manifest: {
 	stability: string
 	brief:     string
 	note?:     string
-	examples?: [...(string | int)]
+	examples?: #ScalarExamples
 }
 
 _baseRows: {

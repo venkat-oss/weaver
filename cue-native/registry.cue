@@ -8,23 +8,30 @@ import "struct"
 	conditionally_required: string & !=""
 }
 
+#ScalarType:   "string" | "int" | "boolean" | "double"
+#Int64:        int & >=-9223372036854775808 & <=9223372036854775807
+#FiniteDouble: number & >=-1.7976931348623157e308 & <=1.7976931348623157e308
+#ScalarExamples: (string | bool | number) | [...(string | bool | number)]
+
+#ExamplesByType: {
+	string: string | [...string]
+	int: #Int64 | [...#Int64]
+	boolean: bool | [...bool]
+	double: #FiniteDouble | [...#FiniteDouble]
+}
+
 #Attribute: {
+	type:      #ScalarType
 	stability: "stable" | "development"
 	brief:     string & !=""
 	note?:     string
-	{
-		type: "string"
-		examples?: [...string]
-	} | {
-		type: "int"
-		examples?: [...int]
-	}
+	examples?: #ExamplesByType[type]
 }
 
 #Reference: {
 	requirement_level: #Requirement
 	note?:             string
-	examples?: [...(string | int)]
+	examples?:         #ScalarExamples
 }
 
 #Instrument:        "counter" | "updowncounter" | "gauge" | "histogram"
@@ -81,12 +88,7 @@ output: {
 						if ref.examples == _|_ && base.examples != _|_ {
 							examples: base.examples
 						}
-						if type == "string" {
-							examples?: [...string]
-						}
-						if type == "int" {
-							examples?: [...int]
-						}
+						examples?: #ExamplesByType[base.type]
 					}
 				}
 			}

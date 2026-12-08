@@ -44,11 +44,13 @@ oracle and consumer in the test, never in the CUE packaging path.
 
 CUE authoring, v2 import, packaging, and text stats support all four metric
 instruments: counter, up-down counter, gauge, and histogram. The package path
-is dependency-free, with string/int attributes, local refinements, and a
-versioned publication URL. Missing metric requirement levels mean recommended
+is dependency-free, with string, signed 64-bit integer, boolean, and finite
+double scalar attributes. A scalar example or a list of scalar examples is
+supported, including typed use-site overrides. Packages support local
+refinements and a versioned publication URL. Missing metric requirement levels mean recommended
 in the materialized view, but remain absent in publication artifacts, as in
-stock Weaver. Other signal kinds, richer attributes, and remote dependencies
-are not included.
+stock Weaver. Other signal kinds, array/enum/template/any attributes, and remote
+dependencies are not included.
 
 The fork's CLI exposes the same scope through an explicit CUE entry point,
 without requiring the shell adapter or a source checkout at runtime:
