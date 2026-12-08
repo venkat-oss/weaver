@@ -8,7 +8,7 @@ import (
 	"list"
 )
 
-// Publication accepts exact versioned schema URLs and up to one pinned local provider.
+// Publication records the exact versioned URLs selected from local inputs.
 publication: {
 	schema_url:   #SchemaURL
 	stability:    "stable" | "development"
@@ -210,7 +210,7 @@ _resolvedEntities: [
 // attribute projection does not claim the provider's graph is known here.
 dependencyGraph: {
 	(publication.schema_url): _directDependencyURLs
-	for provider in _metricBranches {
+	for provider in _effectiveMetricBranches {
 		(provider.schema_url): [provider.leaf_schema_url]
 		(provider.leaf_schema_url): []
 	}

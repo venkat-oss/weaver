@@ -379,3 +379,31 @@ Weaver's warning diagnostic and do not stop publication; malformed patterns
 stop before any artifacts are written. Same-name local collisions are still
 refused on this bounded path. Use the CLI for selector input: direct
 `cue export` does not provide the host matcher.
+
+### Rebind metric attributes to a newer compatible provider
+
+For a single metric branch and two staged attribute-only provider versions,
+set `registry.metric_attribute_upgrade` to the newer provider's schema URL.
+Give the CLI the branch's original catalog and a companion produced with:
+
+```sh
+cue-native/read-metric-provider.sh --catalog BRANCH_PACKAGE ORIGINAL_PACKAGE > branch.cue
+cue-native/read-attribute-upgrade.sh ORIGINAL_PACKAGE SELECTED_PACKAGE > upgrade.cue
+weaver registry package --v2 --skip-policies --cue-file root.cue \
+  --cue-file branch.cue --cue-file upgrade.cue --resolved-registry-uri resolved.yaml \
+  -o published
+```
+
+The two providers must be stable numeric releases of the same registry and
+major version, and the selected version must be newer. The root publishes
+the branch and newer provider, not the superseded dependency. A metric
+remains owned by its branch; only uses bound to the original provider move.
+The new provider supplies type and stability. Brief, note, and examples
+update independently when they equal the original provider's values. A
+distinct use-site value and the requirement level remain intact.
+
+An absent or excluded attribute in the newer provider is an error. The
+original package is required: this path matches stock Weaver when it has the
+original definition, not stock's fallback when that baseline is unavailable.
+This slice does not discover versions, upgrade metric owners, or upgrade
+entity associations, deprecations, or arbitrary annotations.

@@ -4,6 +4,8 @@ package registry
 
 import (
 	"list"
+	"strconv"
+	"strings"
 	"struct"
 )
 
@@ -132,6 +134,18 @@ _declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
 	#MetricImport
 	peer_schema_url?: #SchemaURL
 }
+#UpgradePackage: {
+	schema_url: #SchemaURL
+	attributes: {[string & !=""]: {visible: bool, definition: #Attribute}}
+}
+#ReleaseURL: {
+	url: #SchemaURL
+	let parts = strings.Split(url, "/")
+	family: strings.Join(list.Take(parts, len(parts)-1), "/")
+	let version = strings.Split(parts[len(parts)-1], ".")
+	numbers: [for part in version {strconv.Atoi(part & =~"^(0|[1-9][0-9]*)$") & >=0 & <=18446744073709551615}]
+	numbers: [int, int, int]
+}
 #ImportedMetricAttribute: {
 	#Attribute
 	requirement_level: #Requirement
@@ -163,8 +177,9 @@ registry: close({
 	events: {[string & !=""]: #Event}
 	entities: {[string & !=""]: #Entity}
 	event_refinements: {[string & !=""]: #EventRefinement}
-	attribute_dependency?: #SchemaURL
-	metric_import?:        #MetricImportRequest
+	attribute_dependency?:     #SchemaURL
+	metric_attribute_upgrade?: #SchemaURL
+	metric_import?:            #MetricImportRequest
 	metric_selectors?: {
 		providers: [#SchemaURL, ...#SchemaURL] & list.UniqueItems()
 		patterns: [string & !="", ...string & !=""]
@@ -181,6 +196,7 @@ dependencyInputs: close({
 	metricProvider?: #MetricProvider
 	metricPeer?:     #MetricProvider
 	metricCatalogs: {[string & !=""]: #MetricBranch}
+	attributeUpgrade?: {original: #UpgradePackage, selected: #UpgradePackage}
 })
 _providerInputs: [for k, provider in dependencyInputs if k == "attributeProvider" {provider}]
 _metricProviderInputs: [
@@ -250,6 +266,39 @@ _metricBranches: [
 	for provider in _metricProviderInputs {{schema_url: provider.schema_url, leaf_schema_url: provider.leaf_schema_url}},
 	for _, branch in dependencyInputs.metricCatalogs {{schema_url: branch.schema_url, leaf_schema_url: branch.leaf_schema_url}},
 ]
+// One already-staged compatible version pair on a single observed branch.
+// The root requests the newer URL directly; the branch pinned the original.
+let upgrades = [for k, v in dependencyInputs if k == "attributeUpgrade" {v}]
+let expectedUpgrades = [for k, v in registry if k == "metric_attribute_upgrade" {v}]
+let selectedUpgradeURLs = [for u in upgrades {u.selected.schema_url}]
+_upgradePinsMatch: true & (selectedUpgradeURLs == expectedUpgrades)
+_upgradeTopology: [
+	for u in upgrades {
+		{
+			let original = (#ReleaseURL & {url: u.original.schema_url})
+			let selected = (#ReleaseURL & {url: u.selected.schema_url})
+			branchCount:    1 & len(_metricBranches)
+			catalogCount:   1 & len(selections)
+			originalLeaf:   u.original.schema_url & _metricBranches[0].leaf_schema_url
+			distinctBranch: false & (_metricBranches[0].schema_url == selected.url)
+			sameFamily:     original.family & selected.family
+			sameMajor:      original.numbers[0] & selected.numbers[0]
+			higherVersion:  true & (
+					selected.numbers[1] > original.numbers[1] ||
+				(selected.numbers[1] == original.numbers[1] && selected.numbers[2] > original.numbers[2]))
+		}
+	},
+]
+_effectiveMetricBranches: [
+	for branch in _metricBranches {
+		{
+			schema_url: branch.schema_url
+			if len(upgrades) == 0 {leaf_schema_url: branch.leaf_schema_url}
+			for u in upgrades {leaf_schema_url: u.selected.schema_url}
+		}
+	},
+]
+
 _importChecks: [
 	for provider in _metricProviderInputs {
 		{
@@ -266,10 +315,10 @@ _importChecks: [
 		}
 	},
 ]
-_directDependencyURLs: list.SortStrings(list.Concat([_providerURLs, _expectedProviderURLs, catalogURLs]))
+_directDependencyURLs: list.SortStrings(list.Concat([_providerURLs, _expectedProviderURLs, catalogURLs, selectedUpgradeURLs]))
 _dependencyURLSet: {
 	for url in _directDependencyURLs {(url): true}
-	for provider in _metricBranches {(provider.leaf_schema_url): true}
+	for provider in _effectiveMetricBranches {(provider.leaf_schema_url): true}
 }
 _dependencyURLs: list.SortStrings([for url, _ in _dependencyURLSet {url}])
 
@@ -315,6 +364,74 @@ _catalogNoLocalCollision: {
 		(name): false & list.Contains([for local, _ in registry.metrics {local}], name)
 	}
 }
+
+// Compare optional metadata as objects, so omission is never confused with
+// an explicit empty value. An explicit copy of the old value is inheritance.
+#RebindMetricAttribute: {
+	key:      string
+	use:      #ImportedMetricAttribute
+	original: #UpgradePackage
+	selected: #UpgradePackage
+	let originalEntry = original.attributes[key]
+	let selectedEntry = selected.attributes[key]
+	let inherited = originalEntry.definition
+	let replacement = selectedEntry.definition
+	value: #ImportedMetricAttribute & {
+		type:              replacement.type
+		stability:         replacement.stability
+		requirement_level: use.requirement_level
+		provenance: source: selected.schema_url
+		for field in ["brief", "note", "examples"] {
+			let originalField = {for k, v in inherited if k == field {(k): v}}
+			let useField = {for k, v in use if k == field {(k): v}}
+			if originalField != useField {useField}
+			if originalField == useField {
+				for k, v in replacement if k == field {(k): v}
+			}
+		}
+	}
+}
+
+// Validate visibility explicitly: projecting just the definition can leave
+// an unrelated failing field unevaluated.
+_upgradeAttributeVisibility: {
+	for u in upgrades for metric in _importedMetrics
+	for attrKey, attr in metric.metric.attributes if attr.provenance.source == u.original.schema_url {
+		(u.original.schema_url): (u.selected.schema_url): (attrKey): {
+			original: true & u.original.attributes[attrKey].visible
+			selected: true & u.selected.attributes[attrKey].visible
+		}
+	}
+}
+_upgradeMetricOwner: [
+	for u in upgrades for metric in _importedMetrics {
+		false & (metric.origin == u.original.schema_url)
+	},
+]
+_effectiveImportedMetrics: [
+	for row in _importedMetrics {
+		{
+			name:   row.name
+			origin: row.origin
+			metric: {
+				for k, value in row.metric if k != "attributes" {(k): value}
+				attributes: {
+					for attrKey, attr in row.metric.attributes {
+						if len(upgrades) == 0 {(attrKey): attr}
+						for u in upgrades {
+							if attr.provenance.source != u.original.schema_url {(attrKey): attr}
+							if attr.provenance.source == u.original.schema_url {
+								(attrKey): (#RebindMetricAttribute & {
+									key: attrKey, use: attr, original: u.original, selected: u.selected
+								}).value
+							}
+						}
+					}
+				}
+			}
+		}
+	},
+]
 
 _metricSourceRequirements: {
 	for name, metric in registry.metrics {
@@ -416,7 +533,7 @@ _eventRefinementRefs: {
 }
 
 output: {
-	for provider in _importedMetrics {
+	for provider in _effectiveImportedMetrics {
 		(provider.name): {
 			name: provider.name
 			provenance: source: provider.origin

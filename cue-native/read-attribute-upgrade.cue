@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package registry
+
+import "list"
+
+#AttributeOnlyPackage: {
+	manifest: {
+		file_format:           "manifest/2.0"
+		schema_url:            #SchemaURL
+		resolved_registry_uri: "resolved.yaml"
+		dependencies: []
+		...
+	}
+	resolved: {
+		file_format: "resolved/2.0"
+		schema_url:  manifest.schema_url
+		dependencies: []
+		registry: {
+			attributes: [...(int & >=0)] & list.UniqueItems()
+			attribute_groups: []
+			metrics: []
+			spans: []
+			events: []
+			entities: []
+			...
+		}
+		refinements: {metrics: [], spans: [], events: [], entities: []}
+		attribute_catalog: [...{key: string & !="", ...}]
+		...
+	}
+	#ExportedRow: {
+		#Attribute
+		key: string & !=""
+		annotations?: {dependency_resolution: {exclude: bool}}
+	}
+	let Rows = [for i in resolved.registry.attributes {resolved.attribute_catalog[i] & #ExportedRow}]
+	snapshot: #UpgradePackage & {
+		schema_url: manifest.schema_url
+		attributes: {
+			let keys = [for row in Rows {row.key}] & list.UniqueItems()
+			for i, k in keys {
+				let row = Rows[i]
+				(k): {
+					visible: *true | bool
+					for field, ann in row if field == "annotations" {
+						visible: !ann.dependency_resolution.exclude
+					}
+					definition: {for field, value in row if !list.Contains(["key", "annotations"], field) {(field): value}}
+				}
+			}
+		}
+	}
+}
+original_manifest: _
+original_resolved: _
+selected_manifest: _
+selected_resolved: _
+
+let originalPackage = #AttributeOnlyPackage & {manifest: original_manifest, resolved: original_resolved}
+let selectedPackage = #AttributeOnlyPackage & {manifest: selected_manifest, resolved: selected_resolved}
+
+// Force package shape and manifest/wire identity checks independently
+// of the projected fields, which may not otherwise depend on them.
+attributeUpgradePackageChecks: [
+	for snapshot in [originalPackage, selectedPackage] {
+		{manifest: snapshot.manifest, resolved: snapshot.resolved}
+	},
+]
+attributeUpgradeProjection: dependencyInputs: attributeUpgrade: {
+	original: originalPackage.snapshot
+	selected: selectedPackage.snapshot
+}
