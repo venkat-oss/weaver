@@ -151,6 +151,36 @@ _declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
 	requirement_level: #Requirement
 	provenance: {source: #SchemaURL}
 }
+
+// Provider-resolved association leaves carry their owner and the exact
+// identity found there. This is evidence for an existing binding, not a
+// declaration visible to new references authored in the root.
+#BoundEntityLeaf: {
+	type: string & !=""
+	provenance: {source: #SchemaURL}
+	identity: [{#Attribute, key: string & !=""}, ...{#Attribute, key: string & !=""}]
+}
+#BoundEntityAssociation: #BoundEntityLeaf |
+	{one_of: [#BoundEntityAssociation, ...#BoundEntityAssociation]} |
+	{all_of: [#BoundEntityAssociation, ...#BoundEntityAssociation]}
+#ProjectBoundAssociation: {
+	input: #BoundEntityAssociation
+	value: {
+		if input.type != _|_ {
+			type:       input.type
+			provenance: input.provenance
+		}
+		for op, children in input if op == "one_of" || op == "all_of" {
+			(op): [for child in children {(#ProjectBoundAssociation & {input: child}).value}]
+		}
+	}
+	leaves: list.Concat([
+		[for field, _ in input if field == "type" {input & #BoundEntityLeaf}],
+		for op, children in input if op == "one_of" || op == "all_of" {
+			list.Concat([for child in children {(#ProjectBoundAssociation & {input: child}).leaves}])
+		},
+	])
+}
 #ImportedMetric: {
 	instrument:         #Instrument
 	unit:               string & !=""
@@ -158,6 +188,7 @@ _declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
 	brief:              string & !=""
 	requirement_level?: #SignalRequirement
 	attributes: [string & !=""]: #ImportedMetricAttribute
+	entity_associations?: [...#BoundEntityAssociation]
 }
 #MetricBranch: {
 	schema_url:      #SchemaURL
@@ -325,7 +356,8 @@ _dependencyURLs: list.SortStrings([for url, _ in _dependencyURLSet {url}])
 _metricCandidates: [
 	for provider in _metricProviderInputs {
 		{
-			name:   provider.name
+			name: provider.name
+			allowed_origins: [provider.schema_url, provider.leaf_schema_url]
 			origin: *provider.schema_url | #SchemaURL
 			for k, url in provider if k == "origin_schema_url" {origin: url}
 			metric: provider.metric
@@ -334,7 +366,7 @@ _metricCandidates: [
 	for _, branch in dependencyInputs.metricCatalogs
 	for metricName, candidate in branch.candidates
 	if list.Contains([for selected, _ in _selectedMetricNames {selected}], metricName) {
-		{name: metricName, origin: candidate.origin, metric: candidate.metric}
+		{name: metricName, origin: candidate.origin, metric: candidate.metric, allowed_origins: [branch.schema_url, branch.leaf_schema_url]}
 	},
 ]
 // Group by canonical name only after accounting for each selector. Two paths
@@ -408,6 +440,37 @@ _upgradeMetricOwner: [
 		false & (metric.origin == u.original.schema_url)
 	},
 ]
+_upgradeEntityAssociations: [
+	for _ in upgrades for metric in _importedMetrics
+	for field, refs in metric.metric if field == "entity_associations" {
+		0 & len(refs)
+	},
+]
+_metricAssociationLeaves: {
+	for metric in _importedMetrics {
+		(metric.name): list.Concat([
+			for field, refs in metric.metric if field == "entity_associations" {
+				list.Concat([for ref in refs {(#ProjectBoundAssociation & {input: ref}).leaves}])
+			},
+		])
+	}
+}
+_importedAssociationOriginChecks: [
+	for provider in _metricCandidates
+	for field, refs in provider.metric if field == "entity_associations"
+	for ref in refs for leaf in (#ProjectBoundAssociation & {input: ref}).leaves {
+		true & list.Contains(provider.allowed_origins, leaf.provenance.source)
+	},
+]
+
+// Lookups are indexed by the leaf's resolved identity, not by the root's
+// entity type. No fallback to a local entity or to a re-export is implied.
+metricAssociationTargets: {
+	for _, leaves in _metricAssociationLeaves for leaf in leaves {
+		(leaf.provenance.source): (leaf.type): {type: leaf.type, identity: leaf.identity}
+	}
+}
+
 _effectiveImportedMetrics: [
 	for row in _importedMetrics {
 		{
@@ -538,7 +601,10 @@ output: {
 			name: provider.name
 			provenance: source: provider.origin
 			requirement_level: *"recommended" | #SignalRequirement
-			provider.metric
+			for k, v in provider.metric if k != "entity_associations" {(k): v}
+			for k, refs in provider.metric if k == "entity_associations" {
+				entity_associations: [for ref in refs {(#ProjectBoundAssociation & {input: ref}).value}]
+			}
 		}
 	}
 	for metricName, metric in registry.metrics {

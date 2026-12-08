@@ -42,6 +42,85 @@ leafResolved: {
 	...
 }
 
+#WireEntityAssociation: {type: string & !="", provenance?: {source: int & >=0}} |
+	{one_of: [#WireEntityAssociation, ...#WireEntityAssociation]} |
+	{all_of: [#WireEntityAssociation, ...#WireEntityAssociation]}
+#OwnedEntity: {
+	type: string & !=""
+	identity: [int & >=0, ...(int & >=0)] & list.UniqueItems()
+	description?: [...{base: int & >=0, requirement_level: #Requirement}]
+	stability:          "stable" | "development"
+	brief:              string & !=""
+	note?:              string
+	requirement_level?: #SignalRequirement
+}
+
+// Look up only records authored by the exact owner. This bounded reader
+// requires both local packages and does not infer ownership from a re-export.
+#ReadEntityIdentity: {
+	entityType: string
+	registryData: {attributes: [...(int & >=0)], entities: [...{type: string, ...}], ...}
+	catalog: [...{key: string, ...}]
+	let allowed = ["type", "identity", "description", "stability", "brief", "note", "requirement_level"]
+	let candidates = [
+		for e in registryData.entities if e.type == entityType
+		if len([for k, _ in e if !list.Contains(allowed, k) {k}]) == 0 {e},
+	]
+	check: 1 & len(candidates)
+	value: [
+		for idx in (candidates & [#OwnedEntity])[0].identity {
+			let row = catalog[idx] & {#Attribute, key: string & !=""}
+
+			// Only canonical rows can supply an identity.
+			row & {
+				if !list.Contains(registryData.attributes, idx) {key: _|_}
+			}
+		},
+	]
+}
+#ReadAssociation: {
+	input: #WireEntityAssociation
+	// Each leaf is resolved against the actual owning package. The middle
+	// catalog uses its own dependency index, never the root's future index.
+	let bound = [
+		for k, name in input if k == "type" {
+			{
+				entityType: name
+				if input.provenance == _|_ {
+					source:       middleManifest.schema_url
+					registryData: middleResolved.registry
+					catalog:      middleResolved.attribute_catalog
+				}
+				for k, owner in input if k == "provenance" {
+					source:       middleResolved.dependencies[owner.source]
+					registryData: leafResolved.registry
+					catalog:      leafResolved.attribute_catalog
+				}
+			}
+		},
+	]
+	let bindings = [for entry in bound {#ReadEntityIdentity & {entityType: entry.entityType, registryData: entry.registryData, catalog: entry.catalog}}]
+	let children = {
+		for k, items in input if k == "one_of" || k == "all_of" {
+			(k): [for item in items {#ReadAssociation & {input: item}}]
+		}
+	}
+	checks: list.Concat([
+		[for binding in bindings {binding.check}],
+		for _, group in children {list.Concat([for child in group {child.checks}])},
+	])
+	value: #BoundEntityAssociation & {
+		for i, entry in bound {
+			type: entry.entityType
+			provenance: source: entry.source
+			identity: bindings[i].value
+		}
+		for k, group in children {
+			(k): [for child in group {child.value}]
+		}
+	}
+}
+
 #ProviderMetric: {
 	name:               string & !=""
 	instrument:         #Instrument
@@ -51,6 +130,7 @@ leafResolved: {
 	requirement_level?: #SignalRequirement
 	provenance?: {source: int & >=0}
 	attributes: *[] | [...{base: int & >=0, requirement_level: #Requirement}]
+	entity_associations?: [...#WireEntityAssociation]
 }
 #ProviderRow: {
 	#Attribute
@@ -116,9 +196,19 @@ leafResolved: {
 		},
 	]
 
+	let associations = list.Concat([
+		for field, refs in row if field == "entity_associations" {
+			[for ref in refs {#ReadAssociation & {input: ref}}]
+		},
+	])
+	entityBindingChecks: [for association in associations {association.checks}]
+
 	origin: _metricOwner
 	payload: #ImportedMetric & {
-		for k, v in row if k != "name" && k != "attributes" && k != "provenance" {(k): v}
+		for k, v in row if k != "name" && k != "attributes" && k != "provenance" && k != "entity_associations" {(k): v}
+		for k, _ in row if k == "entity_associations" {
+			entity_associations: [for association in associations {association.value}]
+		}
 		attributes: {for i, k in _metricUseKeys {(k): _metricUses[i].attribute}}
 	}
 }
@@ -134,6 +224,7 @@ _decodedRows: [
 	},
 ]
 leafBindingChecks: [for row in _decodedRows {row.leafBindingChecks}]
+entityBindingChecks: [for row in _decodedRows {row.entityBindingChecks}]
 metricOriginChecks: [for row in _decodedRows {row.metricOriginChecks}]
 metricProviderProjection: dependencyInputs: {
 	if companionField == "metricCatalogs" {

@@ -34,6 +34,7 @@ evaluate() {
 }
 metric=${1:-}
 evaluate -e leafBindingChecks >/dev/null
+evaluate -e entityBindingChecks >/dev/null
 evaluate -e metricOriginChecks >/dev/null
 projection=$(evaluate -e metricProviderProjection --out cue)
 printf 'package registry\n\n%s\n' "$projection"

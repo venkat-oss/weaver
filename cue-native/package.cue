@@ -90,6 +90,18 @@ _catalogKeys: list.SortStrings([for k, _ in _entries {k}])
 _index: {for i, k in _catalogKeys {(k): i}}
 _baseKeys: list.SortStrings([for k, _ in _baseRows {k}])
 _metricKeys: list.SortStrings([for k, _ in output {k}])
+// Materialization carries schema URLs; protobuf/YAML catalogs index their
+// own dependency list. Translate here, not when matching an entity name.
+#WireAssociation: {
+	input: {...}
+	value: {
+		for k, v in input if k == "type" {type: v}
+		for k, v in input if k == "provenance" {provenance: source: _dependencyIndices[v.source]}
+		for k, v in input if k == "one_of" || k == "all_of" {
+			(k): [for child in v {(#WireAssociation & {input: child}).value}]
+		}
+	}
+}
 _resolvedMetrics: [
 	for n in _metricKeys {
 		let m = output[n]
@@ -106,7 +118,9 @@ _resolvedMetrics: [
 			for k, value in m if k == "provenance" {
 				provenance: source: _dependencyIndices[value.source]
 			}
-			for k, refs in m if k == "entity_associations" && len(refs) > 0 {(k): refs}
+			for k, refs in m if k == "entity_associations" && len(refs) > 0 {
+				entity_associations: [for ref in refs {(#WireAssociation & {input: ref}).value}]
+			}
 			let keys = list.SortStrings([for k, _ in m.attributes {k}])
 			if len(keys) > 0 {
 				attributes: [

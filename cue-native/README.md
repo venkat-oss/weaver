@@ -407,3 +407,19 @@ original package is required: this path matches stock Weaver when it has the
 original definition, not stock's fallback when that baseline is unavailable.
 This slice does not discover versions, upgrade metric owners, or upgrade
 entity associations, deprecations, or arbitrary annotations.
+
+### Preserve entity bindings on imported metrics
+
+The existing pinned metric reader also handles associations that are already
+bound to entities owned by either of the two supplied packages. It preserves
+the owner on every leaf of a nested `all_of` or `one_of` expression. The registry
+output carries schema URLs; publication encodes those URLs against its own
+dependency order. A same-named entity in the root cannot capture the binding.
+
+For local inspection, `metricAssociationTargets[ownerURL][entityType]` gives
+the verified canonical identity attributes. It does not publish or import
+those entities and cannot authorize newly authored local associations. This
+path requires both original packages and local scalar identity declarations;
+it does not yet use a re-export when the original package is unavailable.
+Combining this with a provider-version upgrade is refused until entity
+upgrade semantics are implemented.
