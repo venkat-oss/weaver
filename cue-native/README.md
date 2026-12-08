@@ -64,3 +64,29 @@ The importer emits the same metric descriptor as native CUE authoring. It
 rejects unsupported shapes instead of silently accepting them. It does not
 implement manifests, multi-file dependencies, inheritance, or mixed v1/v2
 resolution. The test compares rejection behavior to Weaver 0.29.0.
+
+## Check a post-resolution policy in CUE
+
+The first policy reports each metric that uses a forbidden attribute key.
+Declaring that key without referencing it is allowed. The command prints a JSON
+report and exits nonzero on a policy finding. The test compares both cases and
+the normalized finding against Weaver 0.29.0 running its existing Rego rule.
+
+```sh
+./cue-native/check-policy.sh cue-native/testdata/http/*.cue cue-native/testdata/policy/definition.cue
+./cue-native/test-policy.sh
+```
+
+## Remaining migration boundaries
+
+| Upstream capability | What must pass before retirement |
+| --- | --- |
+| Registry check, resolve and package | Broaden the native contract to all supported v2 signals and attribute types, dependency graphs, refinements, provenance and diagnostics; explicitly handle or retire legacy v1/mixed input. Wire the tested CUE path into the upstream CLI. |
+| Comparison and diff | Match added, removed and changed definitions, deprecation and compatibility policies, and structured diff output. |
+| Generate, update-markdown, diagnostics and stats | Port one output at a time, compare emitted artifacts, and remove MiniJinja/jq only when all retained consumers no longer need them. |
+| Live-check | Port rules and finding/report data; retain the OTLP receiver, decoding, stream lifecycle and bounded aggregation in the host. |
+| Emit, infer, search, MCP and serve | Keep existing transport and effects; qualify any CUE-backed registry/config changes at each public entry point before removing the old path. |
+
+No global dependency has been removed by these slices. The narrow validation,
+resolution, packaging and policy paths do not require Rego, MiniJinja, jq or a
+Rust build; the upstream product still uses its existing engines elsewhere.
