@@ -151,6 +151,25 @@
       "description": "Generate artifacts from a semantic convention registry using Jinja templates.",
       "type": "object",
       "properties": {
+        "cue_file": {
+          "description": "Standalone registry source for the cue-metric-markdown target. Can be repeated.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
+        "cue_policy_file": {
+          "description": "CUE policy for the cue-metric-markdown target, instead of Rego.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
         "output": {
           "description": "Path to the directory where the generated artifacts will be saved.\nDefault is the `output` directory.",
           "type": "string",

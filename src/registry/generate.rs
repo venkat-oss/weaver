@@ -2,7 +2,10 @@
 
 //! Generate artifacts for a semantic convention registry.
 
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 use clap::Args;
 use log::info;
@@ -14,6 +17,7 @@ use weaver_forge::config::{Params, WeaverConfig};
 use weaver_forge::file_loader::{FileLoader, FileSystemFileLoader};
 use weaver_forge::{OutputProcessor, OutputTarget};
 
+use crate::registry::cue::{cue_error, guard_cue_registry, CueRegistry};
 use crate::registry::{load_config, Error, PolicyArgs, RegistryArgs};
 use crate::weaver::WeaverEngine;
 use crate::{DiagnosticArgs, ExitDirectives};
@@ -43,7 +47,7 @@ pub struct RegistryGenerateArgs {
     /// List of `weaver.yaml` configuration files to use. When there is a conflict, the last one
     /// will override the previous ones for the keys that are defined in both.
     #[arg(short = 'c', long)]
-    pub config: Option<Vec<PathBuf>>,
+    pub template_config: Option<Vec<PathBuf>>,
 
     /// Parameters key=value, defined in the command line, to pass to the templates.
     /// The value must be a valid YAML value.
@@ -58,6 +62,16 @@ pub struct RegistryGenerateArgs {
     #[command(flatten)]
     #[shared(registry)]
     registry: RegistryArgs,
+
+    /// Standalone registry source for the cue-metric-markdown target. Can be repeated.
+    #[arg(long, conflicts_with = "registry")]
+    #[config]
+    cue_file: Option<Vec<PathBuf>>,
+
+    /// CUE policy for the cue-metric-markdown target, instead of Rego.
+    #[arg(long)]
+    #[config]
+    cue_policy_file: Option<PathBuf>,
 
     /// Policy parameters
     #[command(flatten)]
@@ -88,6 +102,64 @@ pub(crate) fn parse_key_val(s: &str) -> Result<(String, Value), Error> {
     Ok((s[..pos].to_string(), value))
 }
 
+#[expect(
+    clippy::create_dir,
+    reason = "reserve fresh output without overwriting"
+)]
+fn generate_cue_metric_markdown(
+    files: &[PathBuf],
+    policy: Option<&Path>,
+    output: &Path,
+) -> Result<ExitDirectives, DiagnosticMessages> {
+    let cue = CueRegistry::snapshot(
+        files,
+        policy,
+        &[(
+            "metric_markdown.cue",
+            include_str!("../../cue-native/metric-markdown.cue"),
+        )],
+    )?;
+    cue.validate()?;
+    let pages: BTreeMap<String, String> = cue.export("metricMarkdown")?;
+    // Treat the projection's keys as data, not arbitrary output paths.
+    if pages.is_empty()
+        || pages.keys().any(|key| {
+            !key.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+                || !key
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
+    {
+        return Err(cue_error(
+            "expected non-empty Markdown with safe metric namespace names",
+        ));
+    }
+    let write_error = |path: &Path, error: std::io::Error| Error::OutputWrite {
+        path: path.to_path_buf(),
+        error: error.to_string(),
+    };
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent).map_err(|e| write_error(parent, e))?;
+    }
+    fs::create_dir(output).map_err(|e| write_error(output, e))?;
+    let metrics = output.join("metrics");
+    fs::create_dir(&metrics).map_err(|e| write_error(&metrics, e))?;
+    for (namespace, content) in pages {
+        let path = metrics.join(format!("{namespace}.md"));
+        fs::File::create_new(&path)
+            .and_then(|mut file| file.write_all(content.as_bytes()))
+            .map_err(|e| write_error(&path, e))?;
+    }
+    log_success(format!(
+        "Metric Markdown generated in `{}`",
+        output.display()
+    ));
+    Ok(ExitDirectives {
+        exit_code: 0,
+        warnings: None,
+    })
+}
+
 /// Generate artifacts from a semantic convention registry.
 pub(crate) fn command(
     args: &RegistryGenerateArgs,
@@ -95,6 +167,39 @@ pub(crate) fn command(
     vdir_loader: &VirtualDirectoryLoader,
 ) -> Result<ExitDirectives, DiagnosticMessages> {
     let cmd_config = load_config(args, cfg)?;
+    let config = &cmd_config.config;
+    if config.target == "cue-metric-markdown" {
+        let Some(files) = &config.cue_file else {
+            return Err(cue_error("cue-metric-markdown requires --cue-file"));
+        };
+        if config.templates != "templates"
+            || args.template_config.is_some()
+            || args.param.is_some()
+            || args.params.is_some()
+            || args.future
+            || cfg.is_some_and(|c| c.template != Default::default())
+        {
+            return Err(cue_error(
+                "cue-metric-markdown does not accept Jinja templates, parameters, or --future",
+            ));
+        }
+        let cue_policy = config.cue_policy_file.as_deref();
+        guard_cue_registry(
+            files,
+            cue_policy,
+            cmd_config.registry.v2,
+            &cmd_config.policy,
+            &args.registry,
+            &args.policy,
+            cfg,
+        )?;
+        return generate_cue_metric_markdown(files, cue_policy, &config.output);
+    }
+    if config.cue_file.is_some() || config.cue_policy_file.is_some() {
+        return Err(cue_error(
+            "CUE inputs require the cue-metric-markdown target",
+        ));
+    }
     info!(
         "Generating artifacts for the registry `{}`",
         cmd_config.registry.registry
@@ -128,7 +233,7 @@ pub(crate) fn command(
             error: e.to_string(),
         })?;
     let loader = FileSystemFileLoader::try_new(resolve_templates_root(&templates_dir), &target)?;
-    let mut config = if let Some(paths) = &args.config {
+    let mut config = if let Some(paths) = &args.template_config {
         WeaverConfig::try_from_config_files(paths)
     } else {
         WeaverConfig::try_from_path(loader.root())
@@ -190,7 +295,7 @@ pub(crate) fn generate_params_shared(
 ) -> Result<Params, Error> {
     // Load the parameters from the YAML file or if not provided, use the default parameters.
     let mut params = if let Some(params_file) = file {
-        let file = std::fs::File::open(params_file).map_err(|e| Error::InvalidParams {
+        let file = fs::File::open(params_file).map_err(|e| Error::InvalidParams {
             params_file: params_file.clone(),
             error: e.to_string(),
         })?;
@@ -250,9 +355,11 @@ mod tests {
                     target: Some("rust".to_owned()),
                     output: Some(temp_output.clone()),
                     templates: Some("crates/weaver_codegen_test/templates/".to_owned()),
-                    config: None,
+                    template_config: None,
                     param: None,
                     params: None,
+                    cue_file: None,
+                    cue_policy_file: None,
                     registry: RegistryArgs {
                         registry: Some(VirtualDirectoryPath::LocalFolder {
                             path: "crates/weaver_codegen_test/semconv_registry/".to_owned(),
@@ -328,9 +435,11 @@ mod tests {
                     target: Some("rust".to_owned()),
                     output: Some(temp_output.clone()),
                     templates: Some("crates/weaver_codegen_test/templates/".to_owned()),
-                    config: None,
+                    template_config: None,
                     param: None,
                     params: None,
+                    cue_file: None,
+                    cue_policy_file: None,
                     registry: RegistryArgs {
                         registry: Some(VirtualDirectoryPath::LocalFolder {
                             path: "crates/weaver_codegen_test/semconv_registry/".to_owned(),
@@ -369,7 +478,7 @@ mod tests {
                     target: Some("rust".to_owned()),
                     output: Some(temp_output.clone()),
                     templates: Some("crates/weaver_codegen_test/templates/".to_owned()),
-                    config: Some(vec![
+                    template_config: Some(vec![
                         PathBuf::from(
                             "crates/weaver_codegen_test/templates/registry/alt_weaver.yaml",
                         ),
@@ -379,6 +488,8 @@ mod tests {
                     ]),
                     param: None,
                     params: None,
+                    cue_file: None,
+                    cue_policy_file: None,
                     registry: RegistryArgs {
                         registry: Some(VirtualDirectoryPath::LocalFolder {
                             path: "crates/weaver_codegen_test/semconv_registry/".to_owned(),
@@ -484,9 +595,11 @@ mod tests {
                         target: Some("rust".to_owned()),
                         output: Some(temp_output.clone()),
                         templates: Some("crates/weaver_codegen_test/templates/".to_owned()),
-                        config: None,
+                        template_config: None,
                         param: None,
                         params: None,
+                        cue_file: None,
+                        cue_policy_file: None,
                         registry: RegistryArgs {
                             registry: Some(VirtualDirectoryPath::LocalFolder {
                                 path: "data/symbolic_test/".to_owned(),
@@ -561,9 +674,11 @@ mod tests {
                     target: Some("markdown".to_owned()),
                     output: Some(temp_output.to_path_buf()),
                     templates: Some("tests/v2_forge/templates/".to_owned()),
-                    config: None,
+                    template_config: None,
                     param: None,
                     params: None,
+                    cue_file: None,
+                    cue_policy_file: None,
                     registry: RegistryArgs {
                         registry: Some(VirtualDirectoryPath::LocalFolder {
                             path: "tests/v2_forge/model/".to_owned(),

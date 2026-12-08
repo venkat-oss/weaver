@@ -5,17 +5,16 @@
 use std::fs;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use clap::Args;
 use log::info;
-use weaver_checker::PolicyFinding;
 use weaver_common::log_success;
 
 use weaver_common::diagnostic::{DiagnosticMessage, DiagnosticMessages};
 use weaver_semconv::registry_repo::RegistryRepo;
 use weaver_semconv::v2::manifest::{PublicationRegistryManifest, RegistryManifest};
 
+use crate::registry::cue::{cue_error, guard_cue_registry, CueRegistry};
 use crate::registry::{load_config, Error, PolicyArgs, RegistryArgs};
 use crate::weaver::WeaverEngine;
 use crate::{DiagnosticArgs, ExitDirectives};
@@ -85,13 +84,6 @@ struct CuePackage {
     resolved: String,
 }
 
-fn cue_error(error: impl std::fmt::Display) -> DiagnosticMessages {
-    Error::Config {
-        error: format!("CUE registry packaging: {error}"),
-    }
-    .into()
-}
-
 #[expect(
     clippy::create_dir,
     reason = "reserve a fresh output without overwriting"
@@ -102,101 +94,18 @@ fn package_cue(
     resolved_registry_uri: &str,
     output: &Path,
 ) -> Result<ExitDirectives, DiagnosticMessages> {
-    let staging = tempfile::tempdir().map_err(cue_error)?;
-    let registry = staging.path().join("registry.cue");
-    let package = staging.path().join("package.cue");
-    let uri = staging.path().join("publication_uri.cue");
-    fs::write(&registry, include_str!("../../cue-native/registry.cue")).map_err(cue_error)?;
-    fs::write(&package, include_str!("../../cue-native/package.cue")).map_err(cue_error)?;
     let encoded_uri = serde_json::to_string(resolved_registry_uri).map_err(cue_error)?;
-    fs::write(
-        &uri,
-        format!("package registry\n_resolvedRegistryURI: {encoded_uri}\n"),
-    )
-    .map_err(cue_error)?;
-
-    let mut contract = vec![registry, package, uri];
-    if policy.is_some() {
-        for (name, source) in [
-            (
-                "materialized.cue",
-                include_str!("../../cue-native/materialized.cue"),
-            ),
-            (
-                "package_policy.cue",
-                include_str!("../../cue-native/package-policy.cue"),
-            ),
-        ] {
-            let path = staging.path().join(name);
-            fs::write(&path, source).map_err(cue_error)?;
-            contract.push(path);
-        }
-    }
-
-    // All CUE invocations read the same snapshot of the standalone inputs.
-    let inputs = files
-        .iter()
-        .map(PathBuf::as_path)
-        .chain(policy)
-        .enumerate()
-        .map(|(index, path)| {
-            if path.extension().is_none_or(|ext| ext != "cue") {
-                return Err(cue_error(format!(
-                    "expected a CUE file: {}",
-                    path.display()
-                )));
-            }
-            let meta = fs::metadata(path)
-                .map_err(|e| cue_error(format!("could not read {}: {e}", path.display())))?;
-            if !meta.is_file() {
-                return Err(cue_error(format!(
-                    "expected a regular CUE file: {}",
-                    path.display()
-                )));
-            }
-            let input = staging.path().join(format!("input_{index}.cue"));
-            let _ = fs::copy(path, &input)
-                .map_err(|e| cue_error(format!("could not read {}: {e}", path.display())))?;
-            Ok(input)
-        })
-        .collect::<Result<Vec<_>, DiagnosticMessages>>()?;
-    let run_cue = |args: &[&str]| -> Result<Vec<u8>, DiagnosticMessages> {
-        let result = Command::new("cue")
-            .args(args)
-            .args(&contract)
-            .args(&inputs)
-            .output()
-            .map_err(|e| cue_error(format!("could not run cue on PATH: {e}")))?;
-        if !result.status.success() {
-            return Err(cue_error(format!(
-                "cue {} failed ({}): {}",
-                args[0],
-                result.status,
-                String::from_utf8_lossy(&result.stderr).trim()
-            )));
-        }
-        Ok(result.stdout)
-    };
-    let _ = run_cue(&["vet", "-c"])?;
-    if let Some(policy) = policy {
-        let report = run_cue(&["export", "-e", "packageFindings", "--out", "json"])?;
-        let findings: Vec<PolicyFinding> = serde_json::from_slice(&report).map_err(cue_error)?;
-        if !findings.is_empty() {
-            return Err(DiagnosticMessages::new(
-                findings
-                    .into_iter()
-                    .map(|finding| {
-                        DiagnosticMessage::new(weaver_checker::Error::PolicyViolation {
-                            provenance: policy.display().to_string(),
-                            violation: Box::new(finding),
-                        })
-                    })
-                    .collect(),
-            ));
-        }
-    }
-    let rendered = run_cue(&["export", "-e", "publicationWire", "--out", "json"])?;
-    let rendered: CuePackage = serde_json::from_slice(&rendered).map_err(cue_error)?;
+    let uri = format!("package registry\n_resolvedRegistryURI: {encoded_uri}\n");
+    let cue = CueRegistry::snapshot(
+        files,
+        policy,
+        &[
+            ("package.cue", include_str!("../../cue-native/package.cue")),
+            ("publication_uri.cue", &uri),
+        ],
+    )?;
+    cue.validate()?;
+    let rendered: CuePackage = cue.export("publicationWire")?;
 
     if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent).map_err(|e| Error::OutputWrite {
@@ -259,39 +168,16 @@ pub(crate) fn command(
     }
 
     if let Some(files) = cmd_config.config.cue_file {
-        if files.is_empty() {
-            return Err(cue_error("at least one CUE file is required"));
-        }
-        if args.registry.registry.is_some() || cfg.is_some_and(|c| c.registry.path.is_some()) {
-            return Err(cue_error(
-                "CUE files and a registry path are mutually exclusive",
-            ));
-        }
         let cue_policy = cmd_config.config.cue_policy_file.as_deref();
-        if cue_policy.is_some() {
-            if cmd_config.policy.skip_policies {
-                return Err(cue_error(
-                    "cannot combine a CUE policy with policy skipping",
-                ));
-            }
-            if args.policy.policies.is_some()
-                || args.policy.policy_timeout.is_some()
-                || cmd_config.policy.display_policy_coverage
-                || cfg.is_some_and(|c| {
-                    c.policy.paths.is_some()
-                        || c.policy.timeout.is_some()
-                        || c.policy.finding_filters.is_some()
-                })
-            {
-                return Err(cue_error(
-                    "CUE package policies do not support Weaver's Rego policy paths, timeout, coverage, or finding filters",
-                ));
-            }
-        } else if !cmd_config.policy.skip_policies {
-            return Err(cue_error(
-                "the CUE backend cannot enforce Weaver policies; select --cue-policy-file, use a YAML registry, or explicitly disable policies with --skip-policies=true",
-            ));
-        }
+        guard_cue_registry(
+            &files,
+            cue_policy,
+            cmd_config.registry.v2,
+            &cmd_config.policy,
+            &args.registry,
+            &args.policy,
+            cfg,
+        )?;
         return package_cue(&files, cue_policy, &resolved_registry_uri, &output);
     }
 

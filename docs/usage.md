@@ -145,7 +145,7 @@ The process exits with a code of 0 if the generation is successful.
 ###### **Options:**
 
 * `-t`, `--templates <TEMPLATES>` — Path to the directory where the templates are located. Default is the `templates` directory. [default: templates]
-* `-c`, `--config <CONFIG>` — List of `weaver.yaml` configuration files to use. When there is a conflict, the last one will override the previous ones for the keys that are defined in both
+* `-c`, `--template-config <TEMPLATE_CONFIG>` — List of `weaver.yaml` configuration files to use. When there is a conflict, the last one will override the previous ones for the keys that are defined in both
 * `-D`, `--param <PARAM>` — Parameters key=value, defined in the command line, to pass to the templates. The value must be a valid YAML value
 * `--params <PARAMS>` — Parameters, defined in a YAML file, to pass to the templates
 * `-r`, `--registry <REGISTRY>` — Local folder, Git repo URL, or Git archive URL of the semantic convention registry. For Git URLs, a reference can be specified using the `@refspec` syntax and a sub-folder can be specified using the `[sub-folder]` syntax after the URL. [default: `https://github.com/open-telemetry/semantic-conventions.git[model]`]
@@ -161,6 +161,8 @@ The process exits with a code of 0 if the generation is successful.
 
   Possible values: `true`, `false`
 
+* `--cue-file <CUE_FILE>` — Standalone registry source for the cue-metric-markdown target. Can be repeated
+* `--cue-policy-file <CUE_POLICY_FILE>` — CUE policy for the cue-metric-markdown target, instead of Rego
 * `-p`, `--policy <POLICIES>` — Optional list of policy files or directories to check against the files of the semantic convention registry.  If a directory is provided all `.rego` files in the directory will be loaded
 * `--skip-policies <SKIP_POLICIES>` — Skip the policy checks. A bare `--skip-policies` means `true`; use the `=` form (e.g. `--skip-policies=false`) to override a `.weaver.toml` value from the CLI. [default: false]
 
