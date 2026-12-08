@@ -104,6 +104,17 @@ compare_denials() {
     cue export "$fixtures/oracle.cue" "$tmp/native.cue" "$tmp/stock.cue" "$tmp/want.cue" -e parity >/dev/null
 }
 
+check() {
+    bin=$1
+    cfg=$2
+    shift 2
+    "$bin" --quiet --config "$cfg" registry check --v2 \
+        --diagnostic-format json --diagnostic-stdout "$@"
+}
+check_native() {
+    check "$weaver" "$tmp/default.toml" --cue-file "$fixtures/registry.cue" \
+        --cue-policy-file "$fixtures/policy.cue" "$@"
+}
 model required >"$tmp/registry/model.yaml"
 denied "$tmp/reference-denied" "$tmp/stock.json" package "$reference" "$tmp/default.toml" "$tmp/reference-denied" -r "$tmp/registry"
 denied "$tmp/native-denied" "$tmp/native.json" native "$tmp/default.toml" "$tmp/native-denied" --cue-file "$fixtures/violations.cue"
@@ -123,7 +134,19 @@ denied "$tmp/native-missing-policy" "$tmp/missing.json" package "$weaver" "$tmp/
     --cue-policy-file "$fixtures/frontend-exception.cue"
 grep -F 'forbidden_required_metric_attributes' "$tmp/missing.json" >/dev/null
 
+# The same policy is usable through check, with the same scope and diagnostics.
+denied "$tmp/no-package" "$tmp/stock.json" check "$reference" "$tmp/exclude.toml" -r "$tmp/registry"
+denied "$tmp/no-package" "$tmp/native.json" check_native --cue-file "$fixtures/violations.cue" \
+    --cue-file "$fixtures/frontend-exception.cue"
+compare_denials '["demo.backend.duration"]'
+denied "$tmp/no-package" "$tmp/unsupported.json" check_native --baseline-registry "$tmp/registry"
+grep -F 'does not support baseline comparison' "$tmp/unsupported.json" >/dev/null
+denied "$tmp/no-package" "$tmp/unsupported.json" check "$weaver" "$tmp/default.toml" --cue-file "$fixtures/registry.cue"
+grep -F 'cannot enforce Weaver policies' "$tmp/unsupported.json" >/dev/null
+
 model recommended >"$tmp/registry/model.yaml"
+check_native
+check "$reference" "$tmp/default.toml" -r "$tmp/registry" >"$tmp/check.log"
 package "$reference" "$tmp/default.toml" "$tmp/reference" -r "$tmp/registry" >"$tmp/reference.log"
 native "$tmp/default.toml" "$tmp/native"
 for artifact in manifest resolved; do

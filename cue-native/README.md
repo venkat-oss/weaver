@@ -129,6 +129,21 @@ and signal name; they are not glob-based. The compatibility route still
 handles Rego. Run `./cue-native/test-package-policy.sh` to compare the
 findings, scoped exclusion, and accepted artifacts with stock Weaver 0.29.0.
 
+### Check without publishing
+
+Use the same optional policy and source files with `registry check` when you
+want validation without writing either artifact:
+
+```sh
+weaver registry check --v2 \
+    --cue-file cue-native/testdata/package-policy/registry.cue \
+    --cue-policy-file cue-native/testdata/package-policy/policy.cue
+```
+
+CUE check and package share the same validation path. Baseline comparisons
+remain on the legacy path. The CUE path refuses a baseline rather than
+pretending a single-registry check covered it.
+
 ## Generate metric documentation without templates
 
 The `cue-metric-markdown` target generates the same metric namespace pages

@@ -2,11 +2,13 @@
 
 //! Check a semantic convention registry.
 
+use crate::registry::cue::{cue_error, guard_cue_registry, CueRegistry};
 use crate::registry::{load_config, PolicyArgs, RegistryArgs};
 use crate::weaver::WeaverEngine;
 use crate::{DiagnosticArgs, ExitDirectives};
 use clap::Args;
 use log::info;
+use std::path::PathBuf;
 use weaver_common::diagnostic::DiagnosticMessages;
 use weaver_common::vdir::{VirtualDirectoryLoader, VirtualDirectoryPath};
 use weaver_config::{WeaverCommand, WeaverConfig};
@@ -26,6 +28,16 @@ pub struct RegistryCheckArgs {
     #[arg(long)]
     baseline_registry: Option<VirtualDirectoryPath>,
 
+    /// Standalone CUE registry source (repeat for multiple files).
+    #[arg(long, conflicts_with = "registry")]
+    #[config]
+    cue_file: Option<Vec<PathBuf>>,
+
+    /// CUE policy to enforce after materializing the registry.
+    #[arg(long)]
+    #[config]
+    cue_policy_file: Option<PathBuf>,
+
     /// Policy parameters
     #[command(flatten)]
     #[shared(policy)]
@@ -44,6 +56,29 @@ pub(crate) fn command(
     vdir_loader: &VirtualDirectoryLoader,
 ) -> Result<ExitDirectives, DiagnosticMessages> {
     let cmd_config = load_config(args, cfg)?;
+    if let Some(files) = &cmd_config.config.cue_file {
+        if args.baseline_registry.is_some() {
+            return Err(cue_error("CUE check does not support baseline comparison"));
+        }
+        let cue_policy = cmd_config.config.cue_policy_file.as_deref();
+        guard_cue_registry(
+            files,
+            cue_policy,
+            cmd_config.registry.v2,
+            &cmd_config.policy,
+            &args.registry,
+            &args.policy,
+            cfg,
+        )?;
+        CueRegistry::snapshot(files, cue_policy, &[])?.validate()?;
+        return Ok(ExitDirectives {
+            exit_code: 0,
+            warnings: None,
+        });
+    }
+    if cmd_config.config.cue_policy_file.is_some() {
+        return Err(cue_error("--cue-policy-file requires CUE registry files"));
+    }
     let mut diag_msgs = DiagnosticMessages::empty();
     info!("Weaver Registry Check");
     info!("Checking registry `{}`", cmd_config.registry.registry);
@@ -186,6 +221,8 @@ mod tests {
                         ..Default::default()
                     },
                     baseline_registry: None,
+                    cue_file: None,
+                    cue_policy_file: None,
                     policy: PolicyArgs {
                         skip_policies: Some(true),
                         ..Default::default()
@@ -217,6 +254,8 @@ mod tests {
                         ..Default::default()
                     },
                     baseline_registry: None,
+                    cue_file: None,
+                    cue_policy_file: None,
                     policy: PolicyArgs {
                         ..Default::default()
                     },
@@ -241,6 +280,8 @@ mod tests {
                     ..Default::default()
                 },
                 baseline_registry: None,
+                cue_file: None,
+                cue_policy_file: None,
                 policy: PolicyArgs {
                     ..Default::default()
                 },
@@ -277,6 +318,8 @@ mod tests {
                     ..Default::default()
                 },
                 baseline_registry: None,
+                cue_file: None,
+                cue_policy_file: None,
                 policy: PolicyArgs {
                     display_policy_coverage: Some(true),
                     ..Default::default()
@@ -317,6 +360,8 @@ mod tests {
                     ..Default::default()
                 },
                 baseline_registry: None,
+                cue_file: None,
+                cue_policy_file: None,
                 policy: PolicyArgs {
                     ..Default::default()
                 },
@@ -356,6 +401,8 @@ mod tests {
                     v2: Some(true),
                     ..Default::default()
                 },
+                cue_file: None,
+                cue_policy_file: None,
                 baseline_registry: Some(VirtualDirectoryPath::LocalFolder {
                     path: "tests/v2_check_baseline/base".to_owned(),
                 }),
@@ -396,6 +443,8 @@ mod tests {
                     ..Default::default()
                 },
                 baseline_registry: None,
+                cue_file: None,
+                cue_policy_file: None,
                 policy: PolicyArgs {
                     ..Default::default()
                 },
@@ -432,6 +481,8 @@ mod tests {
                     ..Default::default()
                 },
                 baseline_registry: None,
+                cue_file: None,
+                cue_policy_file: None,
                 policy: PolicyArgs {
                     ..Default::default()
                 },

@@ -72,7 +72,28 @@
     },
     "check": {
       "description": "Validate a semantic convention registry against policies and schema rules.",
-      "type": "object"
+      "type": "object",
+      "properties": {
+        "cue_file": {
+          "description": "Standalone CUE registry source (repeat for multiple files).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
+        "cue_policy_file": {
+          "description": "CUE policy to enforce after materializing the registry.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      }
     },
     "diagnostics": {
       "description": "Diagnostic output configuration.",
