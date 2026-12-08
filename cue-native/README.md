@@ -22,17 +22,27 @@ unknown metric field, or a missing metric fails the check. The test compares
 both resolved attributes and the histogram contract with upstream's v2 HTTP
 fixture under `crates/weaver_resolver/data/registry-test-v2-1-everything`.
 
-## Migration order
+## Package a local v2 registry
 
-1. **This slice:** CUE input -> contract validation -> local reference resolution
-   -> one usable JSON descriptor (histogram, string/int attributes).
-2. **Next:** Expand to a named registry consumer and the full v2 resolved format.
-   Compare catalogs, requirements, refinements, and dependency behavior against
-   upstream fixtures before changing how the existing CLI resolves registries.
-3. **Then:** Move one real policy and one artifact generator at a time, verifying
-   both output and diagnostics. Remove a legacy dependency only after its last
-   supported consumer has migrated or been explicitly retired.
+The same CUE input can produce a Weaver publication manifest and resolved
+registry. Pass a fresh destination whose parent directory already exists. The
+filesystem adapter uses GNU coreutils and stages both files before publishing
+the directory. It will not overwrite an existing package.
 
-The upstream CLI, other signal kinds, file/archive dependency loading, Rego
-policies, report/code templates, and the OTLP receiver are unchanged. The CUE
-evaluator does not replace network I/O; keep those concerns separate.
+```sh
+./cue-native/package.sh ./http-package cue-native/testdata/http/*.cue \
+    cue-native/testdata/package/publication.cue
+./cue-native/test-package.sh
+```
+
+The output contains `manifest.yaml` and `resolved.yaml`; YAML is the existing
+wire format, not the authoring format. CUE generates the catalog indices,
+use-site refinements, and publication metadata. The test requires Weaver
+0.29.0 to compare both parsed artifacts and to package a downstream registry
+that references an attribute from the CUE package. Weaver runs only as an
+oracle and consumer in the test, never in the CUE packaging path.
+
+The supported package scope is dependency-free registries with the same
+histogram, string/int attribute, and local refinement scope as the descriptor,
+plus a versioned publication URL. Other instrument types, signals, remote
+dependencies, policy engines, templates, and the upstream CLI are unchanged.

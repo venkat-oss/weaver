@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package registry
+
+import (
+	"encoding/json"
+	"list"
+)
+
+// This slice uses a local, dependency-free registry. This deliberately accepts
+// only an HTTP(S) versioned URL subset and a sibling resolved.yaml artifact.
+publication: {
+	schema_url:   string & =~"^https?://[^/?#[:space:]]+/([^/?#[:space:]]+/)*[0-9]+\\.[0-9]+\\.[0-9]+$"
+	stability:    "stable" | "development"
+	description?: string
+}
+
+_manifest: {
+	file_format:           "manifest/2.0"
+	schema_url:            publication.schema_url
+	stability:             publication.stability
+	resolved_registry_uri: "resolved.yaml"
+	if publication.description != _|_ {
+		description: publication.description
+	}
+}
+
+#CatalogRow: {
+	key:       string
+	type:      string
+	stability: string
+	brief:     string
+	note?:     string
+	examples?: [...(string | int)]
+}
+
+_baseRows: {
+	for k, v in registry.attributes {
+		(k): #CatalogRow & {key: k, v}
+	}
+}
+_useRows: {
+	for metricName, metric in output {
+		(metricName): {
+			for k, attr in metric.attributes {
+				(k): #CatalogRow & {
+					key:       k
+					type:      attr.type
+					stability: attr.stability
+					brief:     attr.brief
+					if attr.note != _|_ {note: attr.note}
+					if attr.examples != _|_ {examples: attr.examples}
+				}
+			}
+		}
+	}
+}
+
+// Index by complete attribute value: a use-site refinement can share the
+// canonical key but require a separate catalog row.
+_entries: {
+	for _, a in _baseRows {(json.Marshal(a)): a}
+	for _, rows in _useRows {
+		for _, a in rows {(json.Marshal(a)): a}
+	}
+}
+_catalogKeys: list.SortStrings([for k, _ in _entries {k}])
+_index: {for i, k in _catalogKeys {(k): i}}
+_baseKeys: list.SortStrings([for k, _ in _baseRows {k}])
+_metricKeys: list.SortStrings([for k, _ in output {k}])
+_resolvedMetrics: [
+	for n in _metricKeys {
+		let m = output[n]
+		{
+			name:              m.name
+			instrument:        m.instrument
+			unit:              m.unit
+			stability:         m.stability
+			brief:             m.brief
+			requirement_level: m.requirement_level
+			let keys = list.SortStrings([for k, _ in m.attributes {k}])
+			if len(keys) > 0 {
+				attributes: [
+					for k in keys {
+						{
+							base:              _index[json.Marshal(_useRows[n][k])]
+							requirement_level: m.attributes[k].requirement_level
+						}
+					},
+				]
+			}
+		}
+	},
+]
+
+publicationArtifacts: {
+	manifest: _manifest
+	resolved: {
+		file_format: "resolved/2.0"
+		schema_url:  publication.schema_url
+		attribute_catalog: [for k in _catalogKeys {_entries[k]}]
+		registry: {
+			attributes: [for k in _baseKeys {_index[json.Marshal(_baseRows[k])]}]
+			attribute_groups: []
+			spans: []
+			metrics: _resolvedMetrics
+			events: []
+			entities: []
+		}
+		refinements: {
+			spans: []
+			metrics: [for m in _resolvedMetrics {m & {id: m.name}}]
+			events: []
+			entities: []
+		}
+	}
+}
