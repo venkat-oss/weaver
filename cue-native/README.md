@@ -90,3 +90,19 @@ the normalized finding against Weaver 0.29.0 running its existing Rego rule.
 No global dependency has been removed by these slices. The narrow validation,
 resolution, packaging and policy paths do not require Rego, MiniJinja, jq or a
 Rust build; the upstream product still uses its existing engines elsewhere.
+
+## Render the text stats report without MiniJinja
+
+For the supported registry subset, CUE computes the type, stability and unit
+breakdowns and renders the existing text stats layout. No Jinja interpreter or
+template files are needed on this path.
+
+```sh
+cue vet -c cue-native/registry.cue cue-native/stats.cue cue-native/testdata/http/*.cue
+cue export cue-native/registry.cue cue-native/stats.cue cue-native/testdata/http/*.cue -e statsText --out text
+./cue-native/test-stats.sh
+```
+
+The test compares exact bytes for one native histogram fixture and one
+imported two-histogram fixture with distinct units and attribute types. This
+covers text stats only, not other formats or registry kinds.
