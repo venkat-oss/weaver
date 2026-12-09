@@ -75,6 +75,9 @@ _metricRefinementSignals: {
 _metricRefinementUseRows: (#SignalCatalogRows & {signals: _metricRefinementSignals}).rows
 _useRows: (#SignalCatalogRows & {signals: resolvedRegistry.metrics}).rows
 _spanUseRows: (#SignalCatalogRows & {signals: resolvedRegistry.spans}).rows
+_publicationSpanRefinements: json.Unmarshal(json.Marshal(resolvedRegistry.refinements.spans))
+_spanRefinementSignals: {for id, ref in _publicationSpanRefinements {(id): ref.resolved}}
+_spanRefinementUseRows: (#SignalCatalogRows & {signals: _spanRefinementSignals}).rows
 _eventUseRows: (#SignalCatalogRows & {signals: resolvedRegistry.events}).rows
 _entityDescriptionInputs: {
 	for id, entity in resolvedRegistry.entities {(id): attributes: entity.description}
@@ -106,7 +109,7 @@ _entityUseRows: (#SignalCatalogRows & {signals: _entityDescriptionInputs}).rows
 // canonical key but require a separate catalog row.
 _entries: {
 	for _, a in _baseRows {((#CatalogKey & {row: a}).key): a}
-	for groups in [_useRows, _spanUseRows, _eventUseRows, _entityUseRows, _groupUseRows, _metricRefinementUseRows] for _, rows in groups {
+	for groups in [_useRows, _spanUseRows, _spanRefinementUseRows, _eventUseRows, _entityUseRows, _groupUseRows, _metricRefinementUseRows] for _, rows in groups {
 		for _, a in rows {((#CatalogKey & {row: a}).key): a}
 	}
 }
@@ -188,37 +191,48 @@ _metricRefinementWire: {
 	}
 }
 
+#SpanWireProjection: {
+	input: #ResolvedSpan
+	requirement: {requirement_level?: #SignalRequirement}
+	rows: {...}
+	value: {
+		for k, v in input if !list.Contains(["attributes", "requirement_level", "entity_associations"], k) {(k): v}
+		for k, v in requirement if k == "requirement_level" {(k): v}
+		for k, refs in input if k == "entity_associations" && len(refs) > 0 {
+			(k): [for association in refs {(#WireAssociation & {input: association}).value}]
+		}
+		let keys = list.SortStrings([for k, _ in input.attributes {k}])
+		if len(keys) > 0 {
+			attributes: [
+				for key in keys {
+					base: _index[(#CatalogKey & {row: rows[key]}).key]
+					for k, v in input.attributes[key] if k == "requirement_level" || k == "sampling_relevant" {(k): v}
+				},
+			]
+		}
+	}
+}
 _spanKeys: list.SortStrings([for k, _ in resolvedRegistry.spans {k}])
 _resolvedSpans: [
 	for n in _spanKeys {
-		let span = resolvedRegistry.spans[n]
-		{
-			for k, v in span if k != "attributes" && k != "requirement_level" && k != "entity_associations" {(k): v}
-			for k, v in resolvedRegistry.explicit_requirements.spans[n] if k == "requirement_level" {(k): v}
-			for k, refs in span if k == "entity_associations" && len(refs) > 0 {(k): refs}
-			let keys = list.SortStrings([for k, _ in span.attributes {k}])
-			if len(keys) > 0 {
-				attributes: [
-					for key in keys {
-						{
-							base: _index[(#CatalogKey & {row: _spanUseRows[n][key]}).key]
-							for k, v in span.attributes[key] if k == "requirement_level" || k == "sampling_relevant" {(k): v}
-						}
-					},
-				]
-			}
-		}
+		(#SpanWireProjection & {
+			input:       resolvedRegistry.spans[n]
+			requirement: resolvedRegistry.explicit_requirements.spans[n]
+			rows:        _spanUseRows[n]
+		}).value
 	},
 ]
 
-_spanWireByName: {for span in _resolvedSpans {(span.type): span}}
 _spanRefinementWire: {
 	for span in _resolvedSpans {(span.type): span & {id: span.type}}
-	for refinementID, refinement in resolvedRegistry.refinements.spans {
+	for refinementID, refinement in _publicationSpanRefinements {
 		(refinementID): {
 			id: refinementID
-			for field, value in _spanWireByName[refinement.parent] if field != "annotations" {(field): value}
-			for field, value in refinement.resolved if field == "annotations" {(field): value}
+			(#SpanWireProjection & {
+				input:       refinement.resolved
+				requirement: resolvedRegistry.explicit_requirements.spans[refinement.parent]
+				rows:        _spanRefinementUseRows[refinementID]
+			}).value
 		}
 	}
 }

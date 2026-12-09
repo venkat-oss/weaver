@@ -27,7 +27,7 @@ CUE declarations   definition/2 importer   pinned dependency facts
 | Definitions and uses | `attributes.local` contains declarations in this registry. `attributes.visible` adds specifically imported definitions with their owner URLs. Signal uses contain effective constraints and metadata, including use-site overrides; these do not mutate canonical definitions. |
 | Signals | Metrics, spans, events, and entities have typed maps with kind-specific keys tied to their identities. Effective defaults are present. `explicit_requirements` preserves whether a requirement was declared so a wire adapter can reproduce omission. |
 | Associations | Ordered `all_of` / `one_of` trees carry bound entity identities. An imported leaf records its original schema URL, and the target lives in `external_entities[owner][type]`, outside local name lookup. No wire index is an identity. |
-| Refinements | Entries record the actual parent and effective result. For event fields, omitted means inherit; an explicitly empty association list clears it. Span annotations merge by namespace. Refined IDs are distinct from their inherited base signal name. |
+| Refinements | Entries record the actual parent and effective result. For event fields, omitted means inherit; an explicitly empty association list clears it. Span names are validated against the final binding set; policy annotations merge by namespace. Refined IDs are distinct from their inherited base signal name. |
 | Dependencies | `direct` records declared direct selections; `closure` includes owners needed to resolve bindings; `observed` is the known adjacency, not a guess. An omitted adjacency is unknown, not proof of a leaf. |
 
 A local binding is scoped to this snapshot; an external binding is scoped to
@@ -162,6 +162,26 @@ independent of entry order. Publication uses the parent's authored
 requirement presence, not its effective default. Refinement-to-refinement parents, external parents, and runtime matching
 are outside the native scope of this slice.
 
+
+## Local span names and refinements
+
+The authored name specification (including template order and optional
+parsed input) is separate from the resolved form. CUE derives the ordered
+literal and attribute parts from each string and verifies any supplied
+parts and attribute list. Repeated placeholders remain repeated in the
+parts and contribute just one key to the required-attribute list.
+
+A local span refinement keeps its authored declaration and its resolved
+parent type. It uses the same attribute overlay and removal rules as
+metric refinements, and preserves an explicit `sampling_relevant: false`.
+An omitted name inherits; a supplied name replaces the whole specification.
+The effective name is validated after removals, group inclusions, and
+inline overrides. A removed optional key can therefore invalidate the
+inherited template, and a new group binding can satisfy a replacement
+template. Packaging indexes the refinement's own effective rows rather
+than copying its parent's indices. The stock-package oracle covers both positive and
+negative cases. Dependency-sourced parents, span
+links, and additional refinement metadata remain outside this scope.
 
 ## Pinned external public groups
 

@@ -4,6 +4,7 @@ package registry
 
 import (
 	"list"
+	"regexp"
 	"strconv"
 	"strings"
 	"struct"
@@ -179,8 +180,13 @@ _declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
 
 // A published group provides a definition for a new slot and a separate
 // requirement patch for an inherited slot.
-#ExpandedGroupAttribute: {
+#SpanGroupAttributeRef: {
 	#GroupAttributeRef
+	sampling_relevant?: bool
+}
+#SpanGroupEntries: [...(#GroupRef | #SpanGroupAttributeRef)]
+#ExpandedGroupAttribute: {
+	#SpanGroupAttributeRef
 	provider_base?: #ResolvedAttributeUse
 }
 #GroupDependency: {
@@ -225,7 +231,9 @@ _declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
 	if attribute_entries != _|_ {attributes: close({})}
 }
 
-#MetricRefinementEntries: [...(#GroupRef | #GroupAttributeRef | {unref: string & !=""})]
+#AttributeRemoval: {unref: string & !=""}
+#MetricRefinementEntries: [...(#GroupRef | #GroupAttributeRef | #AttributeRemoval)]
+#SpanRefinementEntries: [...(#GroupRef | #SpanGroupAttributeRef | #AttributeRemoval)]
 #MetricRefinement: {
 	ref: string & !=""
 	attributes: *[] | #MetricRefinementEntries
@@ -251,15 +259,85 @@ _declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
 
 #SpanRefinement: {
 	ref:          string & !=""
+	name?:        #SpanName
+	attributes?:  #SpanRefinementEntries
 	annotations?: #SpanPolicyAnnotations
+}
+
+// Keep authored patterns distinct from the parsed name that consumers see.
+#SpanName: {
+	note?: string
+	templates?: [...#SpanTemplateInput]
+}
+#SpanTemplatePart: {type: "literal", value: string & !=""} |
+	{type: "attribute", attribute: string & !=""}
+#SpanTemplateInput: string | {
+	pattern: string
+	attributes?: [...string]
+	parts?: [...#SpanTemplatePart]
+}
+#ParsedSpanTemplate: {
+	pattern: string
+	attributes: [...string]
+	parts: [...#SpanTemplatePart]
+}
+#ResolvedSpanName: {
+	note?: string
+	templates?: [#ParsedSpanTemplate, ...#ParsedSpanTemplate]
+}
+#ParseSpanTemplate: {
+	input: #SpanTemplateInput
+	let candidate = {
+		if (input & string) != _|_ {input & string}
+		if (input & string) == _|_ {input.pattern}
+	}
+	let matches = regexp.FindAllSubmatch(#"([^{}]+)|\{([A-Za-z0-9._]+)\}"#, candidate, -1)
+	let keys = [for part in matches if part[2] != "" {part[2]}]
+	value: #ParsedSpanTemplate & {
+		if strings.TrimSpace(candidate) == "" || strings.Join([for part in matches {part[0]}], "") != candidate {
+			error("invalid span name template \(candidate)")
+		}
+		pattern: candidate
+		attributes: [for i, key in keys if !list.Contains(list.Take(keys, i), key) {key}]
+		parts: [
+			for part in matches {
+				if part[1] != "" {type: "literal", value: part[1]}
+				if part[2] != "" {type: "attribute", attribute: part[2]}
+			},
+		]
+		if (input & string) == _|_ {
+			for k, v in input if k == "parts" || k == "attributes" {(k): v}
+		}
+	}
+}
+#ResolveSpanName: {
+	authored: #SpanName
+	value: #ResolvedSpanName & {
+		for k, v in authored if k == "note" {(k): v}
+		for k, patterns in authored if k == "templates" && len(patterns) > 0 {
+			templates: [for patternInput in patterns {(#ParseSpanTemplate & {input: patternInput}).value}]
+		}
+	}
+}
+#SpanNameBindings: {
+	name: #ResolvedSpanName
+	bindings: {...}
+	consumer: string
+	value: name & {
+		let keys = [for key, _ in bindings {key}]
+		for k, templates in name if k == "templates"
+		for template in templates for key in template.attributes if !list.Contains(keys, key) {
+			error("span \(consumer) name references attribute \(key) which is not bound on the span")
+		}
+	}
 }
 
 #Span: {
 	deprecated?:  #V2Deprecation
 	annotations?: #SpanPolicyAnnotations
 	#HasAssociations
-	kind: #SpanKind
-	name: {note: string & !=""}
+	kind:               #SpanKind
+	name:               #SpanName
 	stability:          "stable" | "development"
 	brief:              string & !=""
 	note?:              string
@@ -859,7 +937,7 @@ _availableGroupIDs: list.Concat([_declaredGroupIDs, [for id, _ in _externalGroup
 		for key, setting in annotation if key == "dependency_resolution" && setting.exclude {true}]) > 0
 }
 #EntryTargets: {
-	entries: #GroupEntries
+	entries: #SpanGroupEntries
 	value: [for entry in entries for field, target in entry if field == "ref_group" {target}]
 }
 
@@ -867,7 +945,7 @@ _availableGroupIDs: list.Concat([_declaredGroupIDs, [for id, _ in _externalGroup
 	consumer:     string
 	public:       bool
 	selfExcluded: bool
-	entries:      #GroupEntries
+	entries:      #SpanGroupEntries
 	available: {...}
 	_ready: [for id, _ in available {id}]
 	let rawEntries = entries
@@ -961,9 +1039,10 @@ _availableGroupIDs: list.Concat([_declaredGroupIDs, [for id, _ in _externalGroup
 				if item.provider_base == _|_ && list.Contains(_declaredAttributeKeys, attrKey) {
 					let binding = #Reference & {
 						requirement_level: *"recommended" | #Requirement
-						for field, val in item if field != "ref" {(field): val}
+						for field, val in item if field != "ref" && field != "sampling_relevant" {(field): val}
 					}
 					(#ResolveAttribute & {base: _effectiveAttributes[attrKey], key: attrKey, ref: binding}).value
+					for field, val in item if field == "sampling_relevant" {(field): val}
 				}
 			}
 		}
@@ -1083,9 +1162,9 @@ _semanticMetrics: {
 		examples?: (#TypedAttributeExamples & {kind: original.type}).value
 	}
 }
-#RefineMetricAttributes: {
+#RefineSignalAttributes: {
 	parent: {...}
-	instructions: #MetricRefinementEntries
+	instructions: #SpanRefinementEntries
 	consumer:     string
 	excluded:     bool
 	// Partition before checking: an unref cannot be used to order-dependent
@@ -1177,7 +1256,7 @@ _semanticMetricRefinements: {
 						for field, val in decl if field == "annotations" {val}
 					}
 					if len(_annotations) > 0 {annotations: _annotations}
-					attributes: (#RefineMetricAttributes & {
+					attributes: (#RefineSignalAttributes & {
 						parent:       parentMetric.attributes
 						instructions: decl.attributes
 						consumer:     "metric.\(id)"
@@ -1193,13 +1272,13 @@ _semanticSpans: {
 	for spanType, span in registry.spans {
 		(spanType): {
 			type: spanType
-			for k, v in span if !list.Contains(["attributes", "requirement_level", "entity_associations"], k) {(k): v}
+			for k, v in span if !list.Contains(["name", "attributes", "requirement_level", "entity_associations"], k) {(k): v}
 			requirement_level: *"recommended" | #SignalRequirement
 			for k, v in span if k == "requirement_level" {(k): v}
 			for k, refs in span if k == "entity_associations" {
 				entity_associations: (#ResolveAssociations & {input: refs}).value
 			}
-			attributes: {
+			let bound = {
 				for attributeKey, use in span.attributes {
 					(attributeKey): {
 						(#ResolveAttribute & {
@@ -1211,6 +1290,12 @@ _semanticSpans: {
 					}
 				}
 			}
+			attributes: bound
+			name: (#SpanNameBindings & {
+				name: (#ResolveSpanName & {authored: span.name}).value
+				bindings: bound
+				consumer: spanType
+			}).value
 		}
 	}
 }
@@ -1273,25 +1358,56 @@ _semanticEventRefinements: {
 	}
 }
 
-// Local annotation-only refinements inherit the span and replace only the
-// explicitly supplied policy-exception lists, per annotation namespace.
-_normalizedSpanRefinements: {
-	for raw, refinement in registry.span_refinements {
+// Local base parent only. Resolve bindings before validating the selected
+// name so removed attributes cannot survive via templates and new group
+// bindings are visible to a replacement name.
+_localSpanTypes: [for name, _ in registry.spans {name}]
+_semanticSpanRefinements: {
+	for raw, decl in registry.span_refinements {
 		let id = strings.TrimPrefix(raw, "span.")
+		let parentName = {
+			if list.Contains(_localSpanTypes, decl.ref) {decl.ref}
+			if !list.Contains(_localSpanTypes, decl.ref) {strings.TrimPrefix(decl.ref, "span.")}
+		}
 		(id): {
-			sourceID:  raw
-			_nonEmpty: id & !=""
-			parent:    string
-			let names = [for name, _ in registry.spans {name}]
-			if list.Contains(names, refinement.ref) {parent: refinement.ref}
-			if !list.Contains(names, refinement.ref) {parent: strings.TrimPrefix(refinement.ref, "span.")}
-			_parentExists: true & list.Contains(names, parent)
-			_distinct:     false & list.Contains(names, id)
-			let base = _semanticSpans[parent]
-			let annotationNames = [for field, value in refinement if field == "annotations" for k, _ in value {k}]
-			annotations: {
-				for field, value in base if field == "annotations" for k, v in value if !list.Contains(annotationNames, k) {(k): v}
-				for field, value in refinement if field == "annotations" for k, v in value {(k): v}
+			if id == "" || list.Contains(_localSpanTypes, id) {
+				error("invalid or conflicting span refinement id \(raw)")
+			}
+			if !list.Contains(_localSpanTypes, parentName) {
+				error("span refinement \(raw) requires a local base parent: \(decl.ref)")
+			}
+			if list.Contains(_localSpanTypes, parentName) {
+				let base = _semanticSpans[parentName]
+				let annotationNames = [for field, value in decl if field == "annotations" for key, _ in value {key}]
+				let mergedAnnotations = {
+					for field, value in base if field == "annotations"
+					for k, v in value if !list.Contains(annotationNames, k) {(k): v}
+					for field, value in decl if field == "annotations" {value}
+				}
+				let bound = {
+					if decl.attributes == _|_ {base.attributes}
+					if decl.attributes != _|_ {
+						(#RefineSignalAttributes & {
+							parent:       base.attributes
+							instructions: decl.attributes
+							consumer:     "span.\(id)"
+							excluded:     false
+						}).value
+					}
+				}
+				let selectedName = {
+					if decl.name == _|_ {(#ResolveSpanName & {authored: registry.spans[parentName].name}).value}
+					if decl.name != _|_ {(#ResolveSpanName & {authored: decl.name}).value}
+				}
+				sourceID:    raw
+				parent:      parentName
+				declaration: decl
+				resolved: {
+					for k, v in base if !list.Contains(["annotations", "name", "attributes"], k) {(k): v}
+					if len(mergedAnnotations) > 0 {annotations: mergedAnnotations}
+					attributes: bound
+					name: (#SpanNameBindings & {name: selectedName, bindings: bound, consumer: raw}).value
+				}
 			}
 		}
 	}
@@ -1339,9 +1455,9 @@ listBaselineSpanTypes: list.SortStrings([for name, _ in resolvedRegistry.spans {
 
 #ResolvedSpan: {
 	#ResolvedSignal
-	type: string & !=""
-	kind: #SpanKind
-	name: {note: string & !=""}
+	type:         string & !=""
+	kind:         #SpanKind
+	name:         #ResolvedSpanName
 	note?:        string
 	annotations?: #SpanPolicyAnnotations
 	entity_associations?: [...#ResolvedAssociation]
@@ -1422,9 +1538,10 @@ publication?: #Publication
 			resolved: #ResolvedMetric
 		}
 		spans: [string]: {
-			sourceID: string
-			parent:   string
-			resolved: #ResolvedSpan
+			sourceID:    string
+			parent:      string
+			declaration: #SpanRefinement
+			resolved:    #ResolvedSpan
 		}
 		events: [string]: {
 			parent: string
@@ -1526,18 +1643,7 @@ resolvedRegistry: #ResolvedRegistry & {
 	}
 	refinements: {
 		if len(_metricRefinementIDs) > 0 {metrics: _semanticMetricRefinements}
-		spans: {
-			for id, ref in _normalizedSpanRefinements {
-				(id): {
-					sourceID: ref.sourceID
-					parent:   ref.parent
-					resolved: {
-						for field, value in _semanticSpans[ref.parent] if field != "annotations" {(field): value}
-						if len(ref.annotations) > 0 {annotations: ref.annotations}
-					}
-				}
-			}
-		}
+		spans: _semanticSpanRefinements
 		events: {
 			for id, decl in registry.event_refinements {
 				(id): {

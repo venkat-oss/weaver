@@ -39,9 +39,9 @@ import "list"
 	deprecated?:  #V2Deprecation
 	annotations?: #SpanPolicyAnnotations
 	#HasAssociations
-	type: string & !=""
-	kind: #SpanKind
-	name: close({note: string & !=""})
+	type:               string & !=""
+	kind:               #SpanKind
+	name:               #SpanName
 	stability:          "stable" | "development"
 	brief:              string & !=""
 	note?:              string

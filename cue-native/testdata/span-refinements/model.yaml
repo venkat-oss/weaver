@@ -1,0 +1,62 @@
+file_format: definition/2
+attributes:
+  - key: lab.route
+    type: string
+    brief: Route.
+    stability: stable
+    examples: [root]
+  - key: lab.method
+    type: string
+    brief: Method.
+    stability: stable
+    examples: [GET]
+  - key: lab.service
+    type: string
+    brief: Service.
+    stability: stable
+attribute_groups:
+  - id: lab.http
+    visibility: public
+    brief: HTTP attributes.
+    stability: stable
+    attributes:
+      - ref: lab.method
+        requirement_level: required
+spans:
+  - type: lab.request
+    kind: server
+    name:
+      note: Base note.
+      templates: ["GET {lab.route}/{lab.route} π", "Fallback"]
+    stability: stable
+    brief: A request.
+    attributes:
+      - ref: lab.route
+        requirement_level: opt_in
+      - ref: lab.service
+        requirement_level: required
+        sampling_relevant: true
+span_refinements:
+  - id: lab.note_only
+    ref: span.lab.request
+    name: {note: Replacement note.}
+    attributes:
+      - unref: lab.route
+  - id: span.lab.group_name
+    ref: lab.request
+    name:
+      templates:
+        - pattern: "{lab.method}"
+          attributes: [lab.method]
+          parts: [{type: attribute, attribute: lab.method}]
+    attributes:
+      - unref: lab.route
+      - ref_group: lab.http
+      - ref: lab.method
+        sampling_relevant: true
+        note: Group member override.
+      - ref: lab.service
+        sampling_relevant: false
+  - id: lab.inherit
+    ref: lab.request
+    annotations: {compatibility: {policy_exceptions: [span_missing]}}

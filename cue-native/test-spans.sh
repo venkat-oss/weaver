@@ -105,7 +105,7 @@ test "$(cue export "$tmp/span-only/resolved.yaml" -e 'registry.spans[0].type' --
 for invalid in kind template dangling duplicate; do
     case $invalid in
         kind) sed 's/kind: server/kind: invalid/' "$fixture/model.yaml" ;;
-        template) sed 's/note: HTTP request./templates: ["{app.cached}"]/' "$fixture/model.yaml" ;;
+        template) sed 's/note: HTTP request./templates: ["{app.unbound}"]/' "$fixture/model.yaml" ;;
         dangling) sed '/^spans:/,$ s/ref: app.ratio/ref: unknown.ratio/' "$fixture/model.yaml" ;;
         duplicate) sed 's/type: internal.task/type: http.example/' "$fixture/model.yaml" ;;
     esac >"$tmp/invalid.yaml"
