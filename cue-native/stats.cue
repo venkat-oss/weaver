@@ -11,7 +11,7 @@ import (
 
 // Stats group enums by cardinality, not member names.
 #AttributeTypeLabel: {
-	input: #PrimitiveAttributeType
+	input: #NamedAttributeType
 	value: input
 } | {
 	input: #EnumType

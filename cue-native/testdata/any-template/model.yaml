@@ -1,0 +1,74 @@
+file_format: definition/2
+attributes:
+  - key: test.any
+    type: any
+    examples: ["zero", 1, 2.0, true]
+    brief: any attribute
+    note: |
+      any attribute.
+    stability: stable
+  - key: test.template.any
+    type: template[any]
+    examples: ['test.template.any.my-custom-metadata-attribute=["zero", 1, 2.0, true]']
+    brief: template[any] attribute
+    note: |
+      template[any] attribute.
+    stability: stable
+  - key: test.any.nested
+    type: any
+    examples: [[9007199254740992], [], [9007199254740993]]
+    brief: Homogeneous nested arrays.
+    stability: stable
+  - key: test.template.int
+    type: template[int]
+    examples: 123
+    brief: Template examples.
+    stability: stable
+  - key: test.template.double
+    type: template[double]
+    examples: 2.0
+    brief: Template examples.
+    stability: stable
+  - key: test.template.boolean
+    type: template[boolean]
+    examples: false
+    brief: Template examples.
+    stability: stable
+  - key: test.template.string
+    type: template[string]
+    examples: ""
+    brief: Template examples.
+    stability: stable
+  - key: test.template.int.array
+    type: template[int[]]
+    examples: [[0], [1]]
+    brief: Template examples.
+    stability: stable
+  - key: test.template.double.array
+    type: template[double[]]
+    examples: [[1.0], [2.0]]
+    brief: Template examples.
+    stability: stable
+  - key: test.template.boolean.array
+    type: template[boolean[]]
+    examples: [[false], [true]]
+    brief: Template examples.
+    stability: stable
+  - key: test.template.string.array
+    type: template[string[]]
+    examples: [["one"], ["two"]]
+    brief: Template examples.
+    stability: stable
+metrics:
+  - name: test.count
+    brief: Counts events.
+    stability: stable
+    instrument: counter
+    unit: "{event}"
+    attributes:
+      - ref: test.any
+        requirement_level: recommended
+        examples: [false, 0, 0.0, ""]
+      - ref: test.template.any
+        requirement_level: recommended
+        examples: 'test.template.any.other=["one", 2, 3.0, false]'

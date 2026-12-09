@@ -15,10 +15,13 @@ import (
 
 #ScalarType:             "string" | "int" | "boolean" | "double"
 #ArrayType:              "string[]" | "int[]" | "boolean[]" | "double[]"
-#PrimitiveAttributeType: #ScalarType | #ArrayType
-#Int64:                  int & >=-9223372036854775808 & <=9223372036854775807
-#FiniteDouble:           number & >=-1.7976931348623157e308 & <=1.7976931348623157e308
-#ExampleAtom:            string | bool | #FiniteDouble
+#PrimitiveAttributeType: #ScalarType | #ArrayType | "any"
+#TemplateAttributeType:  "template[string]" | "template[int]" | "template[boolean]" | "template[double]" |
+			"template[string[]]" | "template[int[]]" | "template[boolean[]]" | "template[double[]]" | "template[any]"
+#NamedAttributeType: #PrimitiveAttributeType | #TemplateAttributeType
+#Int64:              int & >=-9223372036854775808 & <=9223372036854775807
+#FiniteDouble:       number & >=-1.7976931348623157e308 & <=1.7976931348623157e308
+#ExampleAtom:        string | bool | #FiniteDouble
 
 // References defer the element constraint until binding selects the attribute.
 #Examples: #ExampleAtom | [...#ExampleAtom] | [...[...#ExampleAtom]]
@@ -34,6 +37,15 @@ import (
 	"double[]": [...#FiniteDouble] | [...[...#FiniteDouble]]
 }
 
+#ExactScalarValue: string | bool | #Int64 | (float & #FiniteDouble)
+
+// These registry examples are not recursive OTLP AnyValues. Mixed int/float
+// numeric-only lists are decoded by stock as all doubles. Templates carry
+// their parameter type in the tag; assignment strings are opaque examples.
+#WireExample: #ExactScalarValue | [...string] | [...bool] | [...#Int64] | [...(float & #FiniteDouble)] |
+	[...[...string]] | [...[...bool]] | [...[...#Int64]] | [...[...(float & #FiniteDouble)]] |
+	([...#ExactScalarValue] & list.MatchN(>=1, string | bool))
+
 // Match the resolved v2 default note for renames before comparing metadata.
 #V2Deprecation: {
 	reason:     "renamed"
@@ -45,7 +57,7 @@ import (
 }
 
 // Enum value domains are open: examples need not name a member.
-#EnumValue: string | bool | #Int64 | (float & #FiniteDouble)
+#EnumValue: #ExactScalarValue
 #EnumMember: {
 	id:          string & !=""
 	value?:      #EnumValue
@@ -58,21 +70,24 @@ import (
 	members: [...#EnumMember]
 	_memberIDs: [for member in members {member.id}] & list.UniqueItems()
 }
-#AttributeType: #PrimitiveAttributeType | #EnumType
+#AttributeType: #NamedAttributeType | #EnumType
 
 #TypedAttributeExamples: {
-	kind:  #PrimitiveAttributeType
+	kind:  #ScalarType | #ArrayType
 	value: #ExamplesByType[kind]
+} | {
+	kind:  "any" | #TemplateAttributeType
+	value: #WireExample
 } | {
 	kind: #EnumType
 	value: #EnumValue | [...#EnumValue]
 }
-#ConcreteAttributeType: #PrimitiveAttributeType | {
+#ConcreteAttributeType: #NamedAttributeType | {
 	#EnumType
 	members: [...{#EnumMember, value: #EnumValue}]
 }
 #ResolveAttributeType: {
-	input: #PrimitiveAttributeType
+	input: #NamedAttributeType
 	value: input
 } | {
 	input: #EnumType

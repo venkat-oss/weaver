@@ -100,7 +100,7 @@ and the actual resolver as the oracle for behavior, not only for shape.
 
 | Extension | Data and acceptance boundary |
 | --- | --- |
-| Rich attributes | Scalar and array-valued examples are validated, including a list of array examples. Enums preserve member order, typed effective values and deprecation. Authored presence is recorded separately from the stock wire format, which cannot distinguish omitted from explicit equal-to-ID values. Model template parameterization separately from value shape. Keep v2 `any` separate from both arbitrary annotations and OTLP's runtime value envelope. |
+| Rich attributes | Scalar and array-valued examples are validated, including a list of array examples. Enums preserve member order, typed effective values and deprecation. Authored presence is recorded separately from the stock wire format, which cannot distinguish omitted from explicit equal-to-ID values. The nine template tags preserve parameter types independently of examples, including opaque assignment strings. The v2 `any` and template example domain is distinct from annotations and the recursive OTLP runtime envelope. |
 | Attribute groups | Preserve public vs internal and group edges at declaration time. Resolve uses with source provenance and per-use requirements. An internal group may contribute resolved uses without becoming a published group. Test nested reuse, unresolved or cyclic references, and publication filtering. |
 | Imports | Retain direct dependencies, observed adjacency, and visibility as different facts. Generalize owner-qualified targets across kinds, not by flattening imported definitions by name. Test same-name owners, diamond paths and unavailable required evidence. |
 | Refinements | Resolve a kind-qualified parent, explicit field operations, and an effective result. Preserve omit, override, clear, and remove where the upstream type permits them. Generate base refinements at the wire boundary; do not treat them as independently authored refinements or telemetry-observable identities. |
@@ -126,3 +126,12 @@ cue export cue-native/registry.cue cue-native/testdata/entities/registry.cue \
 `test-resolved-model.sh` checks resolved data and its wire projection.
 `test-imported-entity-associations.sh` checks the original owner in the
 shared model and stock package parity for the same-name entity case.
+
+## Example representability
+
+The v2 `any` and template examples support scalar values, flat lists, and
+homogeneous nested scalar arrays. A stock reader promotes mixed numeric-only
+lists to doubles and treats explicit `null` as absence. The CUE model rejects
+those cases as well as maps and mixed-type nested arrays. Template assignment
+strings stay opaque. Parity tests cover representative binary64 values, not
+arbitrary-decimal or signed-zero fidelity. This is not OTLP runtime support.
