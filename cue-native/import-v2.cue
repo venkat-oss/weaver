@@ -31,7 +31,7 @@ import "list"
 	ref:                string & !=""
 	requirement_level:  *"recommended" | #Requirement
 	note?:              string
-	examples?:          #ScalarExamples
+	examples?:          #Examples
 	sampling_relevant?: bool
 }
 #SourceSpan: {
@@ -60,7 +60,7 @@ import "list"
 		ref:               string & !=""
 		requirement_level: *"recommended" | #Requirement
 		note?:             string
-		examples?:         #ScalarExamples
+		examples?:         #Examples
 	}]
 }
 
@@ -76,7 +76,7 @@ import "list"
 		ref:               string & !=""
 		requirement_level: *"recommended" | #Requirement
 		note?:             string
-		examples?:         #ScalarExamples
+		examples?:         #Examples
 	}]
 }
 

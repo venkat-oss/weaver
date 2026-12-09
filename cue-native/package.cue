@@ -30,13 +30,8 @@ _manifest: {
 }
 
 #CatalogRow: {
-	key:         string
-	type:        string
-	stability:   string
-	brief:       string
-	note?:       string
-	examples?:   #ScalarExamples
-	deprecated?: #V2Deprecation
+	#LocalAttribute
+	key: string
 	provenance?: {source: int & >=0}
 }
 

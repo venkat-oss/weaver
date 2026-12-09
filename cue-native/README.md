@@ -46,13 +46,14 @@ that references an attribute from the CUE package. Weaver runs only as an
 oracle and consumer in the test, never in the CUE packaging path.
 
 CUE authoring, v2 import, packaging, and text stats support all four metric
-instruments: counter, up-down counter, gauge, and histogram. The package path supports local registries and the pinned-provider workflow
-below, with string, signed 64-bit integer, boolean, and finite
-double scalar attributes. A scalar example or a list of scalar examples is
-supported, including typed use-site overrides. Packages support local
-refinements and a versioned publication URL. Missing metric requirement levels mean recommended
-in the materialized view, but remain absent in publication artifacts, as in
-stock Weaver. Array/enum/template/any attributes are not included.
+instruments: counter, up-down counter, gauge, and histogram. The package
+path supports local registries and the pinned-provider workflow below.
+String, signed 64-bit integer, boolean, and finite double attributes support
+scalar and array examples, including typed use-site overrides. Packages
+support local refinements and a versioned publication URL. Missing metric
+requirement levels mean recommended in the materialized view but remain
+absent in publication artifacts, as in stock Weaver. Enum, template, and
+`any` attributes are not included.
 
 The fork's CLI exposes the same scope through an explicit CUE entry point,
 without requiring the shell adapter or a source checkout at runtime:
@@ -260,6 +261,16 @@ Run `test-span-baseline.sh` for the local policy and published-refinement
 checks, and `qualify-span-baseline-oracle.sh` with the pinned OpenTelemetry
 Weaver Packages checkout for exact external finding parity.
 
+### Author array-valued attributes
+
+The shared model supports `boolean[]`, `double[]`, `int[]`, and `string[]`.
+For an `int[]` attribute, `examples: [1, 2]` is one array sample;
+`examples: [[1, 2], [3]]` is a list of array samples. Both preserve order and
+duplicates. A scalar, a mixed scalar/nested list, and an element of the wrong
+type fail validation, including when supplied at a use site. Array examples
+are preserved when importing definition YAML, exporting the resolved model,
+or publishing the supported v2 package.
+
 ### Generate a v2 JSON or Markdown diff from two CUE registries
 
 Provide a versioned `publication.schema_url` in each snapshot:
@@ -269,7 +280,7 @@ weaver registry diff --v2 --format json \
     --cue-file head.cue --cue-baseline-file baseline.cue
 ```
 
-This compares the resolved, local scalar-attribute and signal model. The JSON
+This compares the resolved local attribute and signal model. The JSON
 uses the stock CLI categories (including `resources` for entities) and version
 envelope. A newly deprecated retained signal can be renamed while its
 replacement is added. Deleting the signal instead reports removal; it does not

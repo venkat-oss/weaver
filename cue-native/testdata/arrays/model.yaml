@@ -1,0 +1,42 @@
+file_format: definition/2
+attributes:
+  - key: app.bools
+    type: boolean[]
+    stability: stable
+    brief: Boolean flags.
+    examples: [true, false]
+  - key: app.doubles
+    type: double[]
+    stability: stable
+    brief: Ratios.
+    examples: [[0.625, -0.25], [1.125]]
+  - key: app.ints
+    type: int[]
+    stability: stable
+    brief: Integer values.
+    examples: [[-9223372036854775808, 9223372036854775807], [1, 1]]
+  - key: app.strings
+    type: string[]
+    stability: stable
+    brief: String values.
+    examples: ["one", "two"]
+metrics:
+  - name: app.samples
+    instrument: counter
+    unit: "{sample}"
+    stability: stable
+    brief: Recorded samples.
+    requirement_level: recommended
+    attributes:
+      - ref: app.bools
+        requirement_level: required
+        examples: [[false, true], [true]]
+      - ref: app.doubles
+        requirement_level: required
+        examples: [0.5, -0.125]
+      - ref: app.ints
+        requirement_level: required
+        examples: [4, 4, 2]
+      - ref: app.strings
+        requirement_level: recommended
+        examples: [["", "two"], ["one"]]

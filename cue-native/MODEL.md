@@ -71,13 +71,21 @@ and the actual resolver as the oracle for behavior, not only for shape.
 
 | Extension | Data and acceptance boundary |
 | --- | --- |
-| Rich attributes | Separate a scalar from one array-valued example and a list of array examples. Keep enums as ordered, typed members; retain member IDs, effective omitted values, and deprecation. Model template parameterization separately from value shape. Keep v2 `any` separate from both arbitrary annotations and OTLP's runtime value envelope. |
+| Rich attributes | Scalar and array-valued examples are validated, including a list of array examples. Next, keep enums as ordered, typed members; retain member IDs, effective omitted values, and deprecation. Model template parameterization separately from value shape. Keep v2 `any` separate from both arbitrary annotations and OTLP's runtime value envelope. |
 | Attribute groups | Preserve public vs internal and group edges at declaration time. Resolve uses with source provenance and per-use requirements. An internal group may contribute resolved uses without becoming a published group. Test nested reuse, unresolved or cyclic references, and publication filtering. |
 | Imports | Retain direct dependencies, observed adjacency, and visibility as different facts. Generalize owner-qualified targets across kinds, not by flattening imported definitions by name. Test same-name owners, diamond paths and unavailable required evidence. |
 | Refinements | Resolve a kind-qualified parent, explicit field operations, and an effective result. Preserve omit, override, clear, and remove where the upstream type permits them. Generate base refinements at the wire boundary; do not treat them as independently authored refinements or telemetry-observable identities. |
 | Runtime and compatibility | Use versioned projections from the same model. Keep telemetry observations, compatibility findings and rendering options outside the registry. Prove one bound attribute and its effective requirement mean the same thing in the package, report, and live consumer before retiring the old resolver. |
 
-`MIGRATION.md` tracks the remaining release gates.
+For evolution, record a typed, versioned mapping and its representable
+domain. Array support is an example of asymmetric reader compatibility:
+the new reader can still represent old scalar data, but the old scalar-only
+reader cannot represent newly written arrays. Do not flatten or drop those
+arrays to simulate rollback. Reader compatibility is separate from whether a
+registry's evolution policy permits changing an existing scalar attribute
+to an array. Require two round trips for a reversible mapping; for
+forward-only cutover, require validation and a checkpoint for recovery, not
+a pretend inverse. `MIGRATION.md` tracks the remaining release gates.
 
 Inspect a local snapshot with:
 

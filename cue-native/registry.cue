@@ -13,16 +13,25 @@ import (
 	conditionally_required: string & !=""
 }
 
-#ScalarType:   "string" | "int" | "boolean" | "double"
-#Int64:        int & >=-9223372036854775808 & <=9223372036854775807
-#FiniteDouble: number & >=-1.7976931348623157e308 & <=1.7976931348623157e308
-#ScalarExamples: (string | bool | number) | [...(string | bool | number)]
+#ScalarType:    "string" | "int" | "boolean" | "double"
+#ArrayType:     "string[]" | "int[]" | "boolean[]" | "double[]"
+#AttributeType: #ScalarType | #ArrayType
+#Int64:         int & >=-9223372036854775808 & <=9223372036854775807
+#FiniteDouble:  number & >=-1.7976931348623157e308 & <=1.7976931348623157e308
+#ExampleAtom:   string | bool | #FiniteDouble
+
+// References defer the element constraint until binding selects the attribute.
+#Examples: #ExampleAtom | [...#ExampleAtom] | [...[...#ExampleAtom]]
 
 #ExamplesByType: {
 	string: string | [...string]
 	int: #Int64 | [...#Int64]
 	boolean: bool | [...bool]
 	double: #FiniteDouble | [...#FiniteDouble]
+	"string[]": [...string] | [...[...string]]
+	"int[]": [...#Int64] | [...[...#Int64]]
+	"boolean[]": [...bool] | [...[...bool]]
+	"double[]": [...#FiniteDouble] | [...[...#FiniteDouble]]
 }
 
 // Match the resolved v2 default note for renames before comparing metadata.
@@ -36,7 +45,7 @@ import (
 }
 
 #Attribute: {
-	type:      #ScalarType
+	type:      #AttributeType
 	stability: "stable" | "development"
 	brief:     string & !=""
 	note?:     string
@@ -51,7 +60,7 @@ import (
 #Reference: {
 	requirement_level: #Requirement
 	note?:             string
-	examples?:         #ScalarExamples
+	examples?:         #Examples
 }
 
 #Instrument:        "counter" | "updowncounter" | "gauge" | "histogram"
