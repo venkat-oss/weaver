@@ -9,27 +9,23 @@ import (
 )
 
 // Publication records the exact versioned URLs selected from local inputs.
-publication: {
-	schema_url:   #SchemaURL
-	stability:    "stable" | "development"
-	description?: string
-}
+publication: stability: "stable" | "development"
 
 _resolvedRegistryURI: *"resolved.yaml" | (string & !="")
 
-_dependencyIndices: {for i, url in _dependencyURLs {(url): i}}
-_distinctDependency: false & list.Contains(_dependencyURLs, publication.schema_url)
+_dependencyIndices: {for i, url in resolvedRegistry.dependencies.closure {(url): i}}
+_distinctDependency: false & list.Contains(resolvedRegistry.dependencies.closure, resolvedRegistry.publication.schema_url)
 
 _manifest: {
 	file_format:           "manifest/2.0"
-	schema_url:            publication.schema_url
-	stability:             publication.stability
+	schema_url:            resolvedRegistry.publication.schema_url
+	stability:             resolvedRegistry.publication.stability
 	resolved_registry_uri: _resolvedRegistryURI
-	if len(_directDependencyURLs) > 0 {
-		dependencies: [for url in _directDependencyURLs {{schema_url: url}}]
+	if len(resolvedRegistry.dependencies.direct) > 0 {
+		dependencies: [for url in resolvedRegistry.dependencies.direct {{schema_url: url}}]
 	}
-	if publication.description != _|_ {
-		description: publication.description
+	if resolvedRegistry.publication.description != _|_ {
+		description: resolvedRegistry.publication.description
 	}
 }
 
@@ -45,7 +41,7 @@ _manifest: {
 }
 
 _baseRows: {
-	for k, v in registry.attributes {
+	for k, v in resolvedRegistry.attributes.local {
 		(k): #CatalogRow & {key: k, v}
 	}
 }
@@ -71,11 +67,11 @@ _baseRows: {
 
 }
 
-_useRows: (#SignalCatalogRows & {signals: output}).rows
-_spanUseRows: (#SignalCatalogRows & {signals: spanOutput}).rows
-_eventUseRows: (#SignalCatalogRows & {signals: eventOutput}).rows
+_useRows: (#SignalCatalogRows & {signals: resolvedRegistry.metrics}).rows
+_spanUseRows: (#SignalCatalogRows & {signals: resolvedRegistry.spans}).rows
+_eventUseRows: (#SignalCatalogRows & {signals: resolvedRegistry.events}).rows
 _entityDescriptionInputs: {
-	for id, entity in entityOutput {(id): attributes: entity.description}
+	for id, entity in resolvedRegistry.entities {(id): attributes: entity.description}
 }
 _entityUseRows: (#SignalCatalogRows & {signals: _entityDescriptionInputs}).rows
 
@@ -111,7 +107,7 @@ _entries: {
 _catalogKeys: list.SortStrings([for k, _ in _entries {k}])
 _index: {for i, k in _catalogKeys {(k): i}}
 _baseKeys: list.SortStrings([for k, _ in _baseRows {k}])
-_metricKeys: list.SortStrings([for k, _ in output {k}])
+_metricKeys: list.SortStrings([for k, _ in resolvedRegistry.metrics {k}])
 // Materialization carries schema URLs; protobuf/YAML catalogs index their
 // own dependency list. Translate here, not when matching an entity name.
 #WireAssociation: {
@@ -126,7 +122,7 @@ _metricKeys: list.SortStrings([for k, _ in output {k}])
 }
 _resolvedMetrics: [
 	for n in _metricKeys {
-		let m = output[n]
+		let m = resolvedRegistry.metrics[n]
 		{
 			name:       m.name
 			instrument: m.instrument
@@ -136,7 +132,7 @@ _resolvedMetrics: [
 			for k, v in m if k == "deprecated" {(k): v}
 
 			// A missing source requirement defaults at use time but is omitted on wire.
-			for field, value in _metricSourceRequirements[n] if field == "requirement_level" {
+			for field, value in resolvedRegistry.explicit_requirements.metrics[n] if field == "requirement_level" {
 				(field): value
 			}
 			for k, value in m if k == "provenance" {
@@ -160,13 +156,13 @@ _resolvedMetrics: [
 	},
 ]
 
-_spanKeys: list.SortStrings([for k, _ in spanOutput {k}])
+_spanKeys: list.SortStrings([for k, _ in resolvedRegistry.spans {k}])
 _resolvedSpans: [
 	for n in _spanKeys {
-		let span = spanOutput[n]
+		let span = resolvedRegistry.spans[n]
 		{
 			for k, v in span if k != "attributes" && k != "requirement_level" && k != "entity_associations" {(k): v}
-			for k, v in registry.spans[n] if k == "requirement_level" {(k): v}
+			for k, v in resolvedRegistry.explicit_requirements.spans[n] if k == "requirement_level" {(k): v}
 			for k, refs in span if k == "entity_associations" && len(refs) > 0 {(k): refs}
 			let keys = list.SortStrings([for k, _ in span.attributes {k}])
 			if len(keys) > 0 {
@@ -186,22 +182,22 @@ _resolvedSpans: [
 _spanWireByName: {for span in _resolvedSpans {(span.type): span}}
 _spanRefinementWire: {
 	for span in _resolvedSpans {(span.type): span & {id: span.type}}
-	for refinementID, refinement in normalizedSpanRefinements {
+	for refinementID, refinement in resolvedRegistry.refinements.spans {
 		(refinementID): {
 			id: refinementID
 			for field, value in _spanWireByName[refinement.parent] if field != "annotations" {(field): value}
-			if len(refinement.annotations) > 0 {annotations: refinement.annotations}
+			for field, value in refinement.resolved if field == "annotations" {(field): value}
 		}
 	}
 }
 
-_eventKeys: list.SortStrings([for k, _ in eventOutput {k}])
+_eventKeys: list.SortStrings([for k, _ in resolvedRegistry.events {k}])
 _resolvedEvents: [
 	for n in _eventKeys {
-		let event = eventOutput[n]
+		let event = resolvedRegistry.events[n]
 		{
 			for k, v in event if k != "attributes" && k != "requirement_level" && k != "entity_associations" {(k): v}
-			for k, v in registry.events[n] if k == "requirement_level" {(k): v}
+			for k, v in resolvedRegistry.explicit_requirements.events[n] if k == "requirement_level" {(k): v}
 			for k, refs in event if k == "entity_associations" && len(refs) > 0 {(k): refs}
 			let keys = list.SortStrings([for k, _ in event.attributes {k}])
 			if len(keys) > 0 {
@@ -221,10 +217,10 @@ _resolvedEvents: [
 _eventWireByName: {for e in _resolvedEvents {(e.name): e}}
 _eventRefinementWire: {
 	for e in _resolvedEvents {(e.name): e & {id: e.name}}
-	for refinementID, ref in registry.event_refinements {
-		let parent = _eventWireByName[ref.ref]
-		let overrides = [for k, _ in ref {k}]
-		let refined = eventRefinementOutput[refinementID]
+	for refinementID, ref in resolvedRegistry.refinements.events {
+		let parent = _eventWireByName[ref.parent]
+		let overrides = ref.overrides
+		let refined = ref.resolved
 		(refinementID): {
 			id: refinementID
 			for k, v in parent if !list.Contains(overrides, k) {(k): v}
@@ -233,14 +229,14 @@ _eventRefinementWire: {
 		}
 	}
 }
-_entityKeys: list.SortStrings([for k, _ in entityOutput {k}])
+_entityKeys: list.SortStrings([for k, _ in resolvedRegistry.entities {k}])
 _resolvedEntities: [
 	for n in _entityKeys {
-		let entity = entityOutput[n]
+		let entity = resolvedRegistry.entities[n]
 		{
 			for k, v in entity if !list.Contains(["identity", "description", "requirement_level"], k) {(k): v}
-			for k, v in registry.entities[n] if k == "requirement_level" {(k): v}
-			identity: [for key in list.SortStrings(registry.entities[n].identity) {_index[(#CatalogKey & {row: _baseRows[key]}).key]}]
+			for k, v in resolvedRegistry.explicit_requirements.entities[n] if k == "requirement_level" {(k): v}
+			identity: [for component in entity.identity let key = component.key {_index[(#CatalogKey & {row: _baseRows[key]}).key]}]
 			let keys = list.SortStrings([for k, _ in entity.description {k}])
 			if len(keys) > 0 {
 				description: [
@@ -258,20 +254,14 @@ _resolvedEntities: [
 
 // Only emit an adjacency when known from supplied package facts. A direct
 // attribute projection does not claim the provider's graph is known here.
-dependencyGraph: {
-	(publication.schema_url): _directDependencyURLs
-	for provider in _effectiveMetricBranches {
-		(provider.schema_url): [provider.leaf_schema_url]
-		if provider.leaf_observed {(provider.leaf_schema_url): []}
-	}
-}
+dependencyGraph: resolvedRegistry.dependencies.observed
 
 publicationArtifacts: {
 	manifest: _manifest
 	resolved: {
 		file_format: "resolved/2.0"
-		schema_url:  publication.schema_url
-		if len(_dependencyURLs) > 0 {dependencies: _dependencyURLs}
+		schema_url:  resolvedRegistry.publication.schema_url
+		if len(resolvedRegistry.dependencies.closure) > 0 {dependencies: resolvedRegistry.dependencies.closure}
 		attribute_catalog: [for k in _catalogKeys {_entries[k]}]
 		registry: {
 			attributes: [for k in _baseKeys {_index[(#CatalogKey & {row: _baseRows[k]}).key]}]

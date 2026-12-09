@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 set -eu
-expression=output
+expression=resolvedRegistry.metrics
 if [ "${1:-}" = "--signals" ]; then
     expression=importedSignals
     shift

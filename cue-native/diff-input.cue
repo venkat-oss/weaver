@@ -5,7 +5,7 @@ package registry
 import "strings"
 
 publication: schema_url: #SchemaURL
-_diffRequiresLocalRegistry: [] & _directDependencyURLs
+_diffRequiresLocalRegistry: [] & resolvedRegistry.dependencies.direct
 
 #DiffSubjects: [string]: {
 	deprecated?: #V2Deprecation
@@ -25,15 +25,15 @@ _diffRequiresLocalRegistry: [] & _directDependencyURLs
 
 diffInput: #DiffSide & {
 	version: {
-		let parts = strings.Split(publication.schema_url, "/")
+		let parts = strings.Split(resolvedRegistry.publication.schema_url, "/")
 		parts[len(parts)-1]
 	}
 	categories: {
-		registry_attributes: {for name, item in registry.attributes {(name): {for k, v in item if k == "deprecated" {(k): v}}}}
+		registry_attributes: {for name, item in resolvedRegistry.attributes.local {(name): {for k, v in item if k == "deprecated" {(k): v}}}}
 		attribute_groups: {}
-		metrics: {for name, item in output {(name): {for k, v in item if k == "deprecated" {(k): v}}}}
-		events: {for name, item in eventOutput {(name): {for k, v in item if k == "deprecated" {(k): v}}}}
-		spans: {for name, item in spanOutput {(name): {for k, v in item if k == "deprecated" {(k): v}}}}
-		resources: {for name, item in entityOutput {(name): {for k, v in item if k == "deprecated" {(k): v}}}}
+		metrics: {for name, item in resolvedRegistry.metrics {(name): {for k, v in item if k == "deprecated" {(k): v}}}}
+		events: {for name, item in resolvedRegistry.events {(name): {for k, v in item if k == "deprecated" {(k): v}}}}
+		spans: {for name, item in resolvedRegistry.spans {(name): {for k, v in item if k == "deprecated" {(k): v}}}}
+		resources: {for name, item in resolvedRegistry.entities {(name): {for k, v in item if k == "deprecated" {(k): v}}}}
 	}
 }

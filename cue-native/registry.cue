@@ -509,7 +509,7 @@ _importedAssociationOriginChecks: [
 
 // Lookups are indexed by the leaf's resolved identity, not by the root's
 // entity type. No fallback to a local entity or to a re-export is implied.
-metricAssociationTargets: {
+_externalEntityTargets: {
 	for _, leaves in _metricAssociationLeaves for leaf in leaves {
 		(leaf.provenance.source): (leaf.type): {type: leaf.type, identity: leaf.identity}
 	}
@@ -640,7 +640,7 @@ _eventRefinementRefs: {
 	}
 }
 
-output: {
+_semanticMetrics: {
 	for provider in _effectiveImportedMetrics {
 		(provider.name): {
 			name: provider.name
@@ -678,7 +678,7 @@ output: {
 	}
 }
 
-spanOutput: {
+_semanticSpans: {
 	for spanType, span in registry.spans {
 		(spanType): {
 			type: spanType
@@ -704,7 +704,7 @@ spanOutput: {
 	}
 }
 
-eventOutput: {
+_semanticEvents: {
 	for eventName, event in registry.events {
 		(eventName): {
 			name: eventName
@@ -723,7 +723,7 @@ eventOutput: {
 	}
 }
 
-entityOutput: {
+_semanticEntities: {
 	for entityType, entity in registry.entities {
 		(entityType): {
 			type: entityType
@@ -756,15 +756,15 @@ entityOutput: {
 	}
 }
 
-eventRefinementOutput: {
+_semanticEventRefinements: {
 	for id, refinement in registry.event_refinements {
-		(id): (#EventRefinementProjection & {base: eventOutput[refinement.ref], input: refinement}).value
+		(id): (#EventRefinementProjection & {base: _semanticEvents[refinement.ref], input: refinement}).value
 	}
 }
 
 // Local annotation-only refinements inherit the span and replace only the
 // explicitly supplied policy-exception lists, per annotation namespace.
-normalizedSpanRefinements: {
+_normalizedSpanRefinements: {
 	for raw, refinement in registry.span_refinements {
 		let id = strings.TrimPrefix(raw, "span.")
 		(id): {
@@ -776,7 +776,7 @@ normalizedSpanRefinements: {
 			if !list.Contains(names, refinement.ref) {parent: strings.TrimPrefix(refinement.ref, "span.")}
 			_parentExists: true & list.Contains(names, parent)
 			_distinct:     false & list.Contains(names, id)
-			let base = spanOutput[parent]
+			let base = _semanticSpans[parent]
 			let annotationNames = [for field, value in refinement if field == "annotations" for k, _ in value {k}]
 			annotations: {
 				for field, value in base if field == "annotations" for k, v in value if !list.Contains(annotationNames, k) {(k): v}
@@ -786,4 +786,197 @@ normalizedSpanRefinements: {
 	}
 }
 
-listBaselineSpanTypes: list.SortStrings([for name, _ in spanOutput {name}])
+listBaselineSpanTypes: list.SortStrings([for name, _ in resolvedRegistry.spans {name}])
+
+// Shared semantic contract. Source references above resolve once into
+// this graph; wire indices, template contexts and diagnostics are projections.
+#ResolvedAssociation: {
+	type: string & !=""
+	provenance?: {source: #SchemaURL}
+} | {one_of: [#ResolvedAssociation, ...#ResolvedAssociation]} |
+	{all_of: [#ResolvedAssociation, ...#ResolvedAssociation]}
+
+#ResolvedAttributeUse: {
+	#LocalAttribute
+	requirement_level: #Requirement
+	provenance?: {source: #SchemaURL}
+}
+
+#ResolvedIdentityComponent: {
+	#LocalAttribute
+	key: string & !=""
+}
+
+#ResolvedSignal: {
+	stability:         "stable" | "development"
+	brief:             string & !=""
+	requirement_level: #SignalRequirement
+	deprecated?:       #V2Deprecation
+}
+
+#ResolvedMetric: {
+	#ResolvedSignal
+	name:       string
+	instrument: #Instrument
+	unit:       string & !=""
+	provenance?: {source: #SchemaURL}
+	entity_associations?: [...#ResolvedAssociation]
+	attributes: [string]: #ResolvedAttributeUse
+}
+
+#ResolvedSpan: {
+	#ResolvedSignal
+	type: string & !=""
+	kind: #SpanKind
+	name: {note: string & !=""}
+	note?:        string
+	annotations?: #SpanPolicyAnnotations
+	entity_associations?: [...#ResolvedAssociation]
+	attributes: [string]: {
+		#ResolvedAttributeUse
+		sampling_relevant?: bool
+	}
+}
+
+#ResolvedEvent: {
+	#ResolvedSignal
+	name:  string & !=""
+	note?: string
+	entity_associations?: [...#ResolvedAssociation]
+	attributes: [string]: #ResolvedAttributeUse
+}
+
+#ResolvedEntity: {
+	#ResolvedSignal
+	type:  string & !=""
+	note?: string
+	identity: [#ResolvedIdentityComponent, ...#ResolvedIdentityComponent]
+	description: [string]: #ResolvedAttributeUse
+}
+
+#Publication: {
+	schema_url:   #SchemaURL
+	stability?:   "stable" | "development"
+	description?: string
+}
+publication?: #Publication
+
+#ResolvedRegistry: {
+	model_version: "weaver.cue/resolved/1"
+	publication?:  #Publication
+	dependencies: {
+		direct: [...#SchemaURL] & list.UniqueItems()
+		closure: [...#SchemaURL] & list.UniqueItems()
+		observed: [#SchemaURL]: [...#SchemaURL] & list.UniqueItems()
+	}
+	attributes: {
+		local: [string]: #LocalAttribute
+		visible: [string]: {
+			#LocalAttribute
+			provenance?: {source: #SchemaURL}
+		}
+	}
+	metrics: [ID=string]: {#ResolvedMetric, name: ID}
+	spans: [ID=string]: {#ResolvedSpan, type: ID}
+	events: [ID=string]: {#ResolvedEvent, name: ID}
+	entities: [ID=string]: {#ResolvedEntity, type: ID}
+	external_entities: [#SchemaURL]: [ID=string]: {
+		type: ID
+		identity: [#ResolvedIdentityComponent, ...#ResolvedIdentityComponent]
+	}
+	// Presence is distinct from the effective (possibly defaulted) policy input.
+	explicit_requirements: {
+		metrics: [string]: {requirement_level?: #SignalRequirement}
+		spans: [string]: {requirement_level?: #SignalRequirement}
+		events: [string]: {requirement_level?: #SignalRequirement}
+		entities: [string]: {requirement_level?: #SignalRequirement}
+	}
+	refinements: {
+		spans: [string]: {
+			sourceID: string
+			parent:   string
+			resolved: #ResolvedSpan
+		}
+		events: [string]: {
+			parent: string
+			overrides: [...("brief" | "entity_associations")] & list.UniqueItems()
+			resolved: #ResolvedEvent
+		}
+	}
+}
+
+let sourcePublication = publication
+
+resolvedRegistry: #ResolvedRegistry & {
+	if sourcePublication != _|_ {
+		publication: sourcePublication
+	}
+	dependencies: {
+		direct:  _directDependencyURLs
+		closure: _dependencyURLs
+		observed: {
+			if sourcePublication != _|_ {
+				(sourcePublication.schema_url): _directDependencyURLs
+			}
+			for provider in _effectiveMetricBranches {
+				(provider.schema_url): [provider.leaf_schema_url]
+				if provider.leaf_observed {(provider.leaf_schema_url): []}
+			}
+		}
+	}
+	attributes: {
+		local: registry.attributes
+		visible: {
+			for key, attr in _effectiveAttributes {
+				(key): {
+					attr
+					if _attributeOrigins[key] != _|_ {
+						provenance: source: _attributeOrigins[key]
+					}
+				}
+			}
+		}
+	}
+	metrics:           _semanticMetrics
+	spans:             _semanticSpans
+	events:            _semanticEvents
+	entities:          _semanticEntities
+	external_entities: _externalEntityTargets
+	explicit_requirements: {
+		metrics: _metricSourceRequirements
+		spans: {for id, item in registry.spans {(id): {for k, v in item if k == "requirement_level" {(k): v}}}}
+		events: {for id, item in registry.events {(id): {for k, v in item if k == "requirement_level" {(k): v}}}}
+		entities: {for id, item in registry.entities {(id): {for k, v in item if k == "requirement_level" {(k): v}}}}
+	}
+	refinements: {
+		spans: {
+			for id, ref in _normalizedSpanRefinements {
+				(id): {
+					sourceID: ref.sourceID
+					parent:   ref.parent
+					resolved: {
+						for field, value in _semanticSpans[ref.parent] if field != "annotations" {(field): value}
+						if len(ref.annotations) > 0 {annotations: ref.annotations}
+					}
+				}
+			}
+		}
+		events: {
+			for id, decl in registry.event_refinements {
+				(id): {
+					parent: decl.ref
+					overrides: list.SortStrings([for k, _ in decl if k != "ref" {k}])
+					resolved: _semanticEventRefinements[id]
+				}
+			}
+		}
+	}
+}
+
+// Compatibility expressions for existing direct CUE callers.
+output:       resolvedRegistry.metrics
+spanOutput:   resolvedRegistry.spans
+eventOutput:  resolvedRegistry.events
+entityOutput: resolvedRegistry.entities
+eventRefinementOutput: {for id, ref in resolvedRegistry.refinements.events {(id): ref.resolved}}
+metricAssociationTargets: resolvedRegistry.external_entities

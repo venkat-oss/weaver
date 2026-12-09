@@ -1,0 +1,91 @@
+# Weaver's shared CUE registry model
+
+`#ResolvedRegistry` is the semantic contract. `resolvedRegistry` is its
+concrete value for one validated snapshot. Authoring data, stock wire formats,
+template contexts, policy reports, and observed telemetry are not alternate
+sources of registry truth.
+
+```text
+CUE declarations   definition/2 importer   pinned dependency facts
+        └───────────────────┬───────────────────┘
+                            v
+              validate, bind, refine in CUE
+                            v
+        #ResolvedRegistry  (weaver.cue/resolved/1)
+                            |
+      +--------------+---------------+-------------------+
+      |              |               |                   |
+ package + stats  docs + policy  diff / baseline   future adapters
+                                                  (live + services)
+```
+
+## What the contract represents
+
+| Area | Contract |
+| --- | --- |
+| Snapshot | Optional versioned publication metadata. A local editing or live validation workflow need not pretend it has published a schema. Publication and diff require their metadata at the boundary where needed. |
+| Definitions and uses | `attributes.local` contains declarations in this registry. `attributes.visible` adds specifically imported definitions with their owner URLs. Signal uses contain effective constraints and metadata, including use-site overrides; these do not mutate canonical definitions. |
+| Signals | Metrics, spans, events, and entities have typed maps with kind-specific keys tied to their identities. Effective defaults are present. `explicit_requirements` preserves whether a requirement was declared so a wire adapter can reproduce omission. |
+| Associations | Ordered `all_of` / `one_of` trees carry bound entity identities. An imported leaf records its original schema URL, and the target lives in `external_entities[owner][type]`, outside local name lookup. No wire index is an identity. |
+| Refinements | Entries record the actual parent and effective result. For event fields, omitted means inherit; an explicitly empty association list clears it. Span annotations merge by namespace. Refined IDs are distinct from their inherited base signal name. |
+| Dependencies | `direct` records declared direct selections; `closure` includes owners needed to resolve bindings; `observed` is the known adjacency, not a guess. An omitted adjacency is unknown, not proof of a leaf. |
+
+A local binding is scoped to this snapshot; an external binding is scoped to
+its exact versioned schema URL. Stable external identity is **schema URL,
+kind, identifier**. Look up by name only within the correct scope. For example,
+a root `host` with `top.host.uid` cannot capture an imported metric's bound
+`host` with `host.id`. Dependency resolution determines visibility; rendering
+and packaging must not resolve names again from a flattened map.
+
+## Boundaries
+
+- CUE source and YAML import converge on the same declarations. The importer
+  keeps occurrences long enough to reject duplicate IDs before indexing.
+  Provider readers decode the external arrays and catalog indices into
+  owner-qualified facts before CUE sees them.
+- Packaging projects wire catalog indices and source-level optionality. Stats
+  count the appropriate local or resolved view; materialized arrays for
+  policy and docs project from the typed maps. Comparison evaluates two
+  independent snapshots. It does not merge baseline constraints into head.
+- Rust provides file, process, and protocol effects. Future live commands
+  should consume a validated projection of this same model. OTLP samples,
+  inferred suggestions, and diagnostics are separate data; they cannot
+  rewrite semantic definitions while being checked.
+- `resolvedRegistry` is a versioned **internal** contract, not a new public
+  format or a replacement for Weaver's publication schema. Historical direct
+  CUE expressions such as `output` remain compatibility projections. Do not
+  introduce an alternate Rust, template, or policy-owned registry model.
+
+## Extending the foundation
+
+Add new semantics to the source types and the resolved contract together,
+with a positive fixture, a failure case, and parity at the consuming
+boundary. Preserve owner, field presence, and effective value as separate
+facts where they matter. Keep unsupported data explicit rather than adding
+untyped fields or inferring semantics from a renderer.
+
+The initial contract covers the semantics already implemented, not all
+upstream input. The following are foundation extensions, not new renderer or
+CLI implementations. Use the pinned v2 types in `crates/weaver_semconv/src/v2`
+and the actual resolver as the oracle for behavior, not only for shape.
+
+| Extension | Data and acceptance boundary |
+| --- | --- |
+| Rich attributes | Separate a scalar from one array-valued example and a list of array examples. Keep enums as ordered, typed members; retain member IDs, effective omitted values, and deprecation. Model template parameterization separately from value shape. Keep v2 `any` separate from both arbitrary annotations and OTLP's runtime value envelope. |
+| Attribute groups | Preserve public vs internal and group edges at declaration time. Resolve uses with source provenance and per-use requirements. An internal group may contribute resolved uses without becoming a published group. Test nested reuse, unresolved or cyclic references, and publication filtering. |
+| Imports | Retain direct dependencies, observed adjacency, and visibility as different facts. Generalize owner-qualified targets across kinds, not by flattening imported definitions by name. Test same-name owners, diamond paths and unavailable required evidence. |
+| Refinements | Resolve a kind-qualified parent, explicit field operations, and an effective result. Preserve omit, override, clear, and remove where the upstream type permits them. Generate base refinements at the wire boundary; do not treat them as independently authored refinements or telemetry-observable identities. |
+| Runtime and compatibility | Use versioned projections from the same model. Keep telemetry observations, compatibility findings and rendering options outside the registry. Prove one bound attribute and its effective requirement mean the same thing in the package, report, and live consumer before retiring the old resolver. |
+
+`MIGRATION.md` tracks the remaining release gates.
+
+Inspect a local snapshot with:
+
+```sh
+cue export cue-native/registry.cue cue-native/testdata/entities/registry.cue \
+  -e resolvedRegistry
+```
+
+`test-resolved-model.sh` checks resolved data and its wire projection.
+`test-imported-entity-associations.sh` checks the original owner in the
+shared model and stock package parity for the same-name entity case.

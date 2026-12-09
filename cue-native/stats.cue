@@ -10,75 +10,75 @@ import (
 )
 
 _attrTypes: {
-	for _, a in registry.attributes {
-		(a.type): len([for _, b in registry.attributes if a.type == b.type {1}])
+	for _, a in resolvedRegistry.attributes.local {
+		(a.type): len([for _, b in resolvedRegistry.attributes.local if a.type == b.type {1}])
 	}
 }
 _attrStability: {
-	for _, a in registry.attributes {
-		(a.stability): len([for _, b in registry.attributes if a.stability == b.stability {1}])
+	for _, a in resolvedRegistry.attributes.local {
+		(a.stability): len([for _, b in resolvedRegistry.attributes.local if a.stability == b.stability {1}])
 	}
 }
 _metricStability: {
-	for _, m in output {
-		(m.stability): len([for _, n in output if m.stability == n.stability {1}])
+	for _, m in resolvedRegistry.metrics {
+		(m.stability): len([for _, n in resolvedRegistry.metrics if m.stability == n.stability {1}])
 	}
 }
 _instruments: {
-	for _, m in output {
-		(m.instrument): len([for _, n in output if m.instrument == n.instrument {1}])
+	for _, m in resolvedRegistry.metrics {
+		(m.instrument): len([for _, n in resolvedRegistry.metrics if m.instrument == n.instrument {1}])
 	}
 }
 _units: {
-	for _, m in output {
-		(m.unit): len([for _, n in output if m.unit == n.unit {1}])
+	for _, m in resolvedRegistry.metrics {
+		(m.unit): len([for _, n in resolvedRegistry.metrics if m.unit == n.unit {1}])
 	}
 }
-_metricCount: len([for _, m in output {m}])
-_attrCount: len([for _, a in registry.attributes {a}])
+_metricCount: len([for _, m in resolvedRegistry.metrics {m}])
+_attrCount: len([for _, a in resolvedRegistry.attributes.local {a}])
 
 _spanStability: {
-	for _, span in registry.spans {
-		(span.stability): len([for _, other in registry.spans if span.stability == other.stability {1}])
+	for _, span in resolvedRegistry.spans {
+		(span.stability): len([for _, other in resolvedRegistry.spans if span.stability == other.stability {1}])
 	}
 }
 _spanKinds: {
-	for _, span in registry.spans {
-		(span.kind): len([for _, other in registry.spans if span.kind == other.kind {1}])
+	for _, span in resolvedRegistry.spans {
+		(span.kind): len([for _, other in resolvedRegistry.spans if span.kind == other.kind {1}])
 	}
 }
 _spanTextKinds: {
 	for kind, count in _spanKinds {(strings.ToUpper(strings.SliceRunes(kind, 0, 1)) + strings.SliceRunes(kind, 1, len(kind))): count}
 }
 _spanCommon: {
-	count: len([for _, span in registry.spans {span}])
+	count: len([for _, span in resolvedRegistry.spans {span}])
 	stability_breakdown: _spanStability
 	deprecated_count:    0
-	total_with_note: len([for _, span in registry.spans for k, _ in span if k == "note" {1}])
+	total_with_note: len([for _, span in resolvedRegistry.spans for k, _ in span if k == "note" {1}])
 }
 
 _eventStability: {
-	for _, event in registry.events {
-		(event.stability): len([for _, other in registry.events if event.stability == other.stability {1}])
+	for _, event in resolvedRegistry.events {
+		(event.stability): len([for _, other in resolvedRegistry.events if event.stability == other.stability {1}])
 	}
 }
-_eventNames: list.SortStrings([for name, _ in registry.events {name}])
+_eventNames: list.SortStrings([for name, _ in resolvedRegistry.events {name}])
 _eventCommon: {
 	count:               len(_eventNames)
 	stability_breakdown: _eventStability
 	deprecated_count:    0
-	total_with_note: len([for _, event in registry.events for k, _ in event if k == "note" {1}])
+	total_with_note: len([for _, event in resolvedRegistry.events for k, _ in event if k == "note" {1}])
 }
 
-_entityTypesForStats: list.SortStrings([for name, _ in registry.entities {name}])
+_entityTypesForStats: list.SortStrings([for name, _ in resolvedRegistry.entities {name}])
 _entityStability: {
-	for _, entity in registry.entities {
-		(entity.stability): len([for _, other in registry.entities if entity.stability == other.stability {1}])
+	for _, entity in resolvedRegistry.entities {
+		(entity.stability): len([for _, other in resolvedRegistry.entities if entity.stability == other.stability {1}])
 	}
 }
 _entityLengthCounts: {
-	for _, entity in registry.entities {
-		("\(len(entity.identity))"): len([for _, other in registry.entities if len(entity.identity) == len(other.identity) {1}])
+	for _, entity in resolvedRegistry.entities {
+		("\(len(entity.identity))"): len([for _, other in resolvedRegistry.entities if len(entity.identity) == len(other.identity) {1}])
 	}
 }
 _entityLengthLabels: [for size in list.Sort([for key, _ in _entityLengthCounts {strconv.Atoi(key)}], list.Ascending) {"\(size)"}]
@@ -86,7 +86,7 @@ _entityCommon: {
 	count:               len(_entityTypesForStats)
 	stability_breakdown: _entityStability
 	deprecated_count:    0
-	total_with_note: len([for _, entity in registry.entities for k, _ in entity if k == "note" {1}])
+	total_with_note: len([for _, entity in resolvedRegistry.entities for k, _ in entity if k == "note" {1}])
 }
 
 #Lines: {
@@ -146,7 +146,7 @@ _emptyCommon: {
 	total_with_note:  0
 }
 
-_statsMetricNames: list.SortStrings([for name, _ in output {name}])
+_statsMetricNames: list.SortStrings([for name, _ in resolvedRegistry.metrics {name}])
 
 statsStructured: {
 	version: "v2"

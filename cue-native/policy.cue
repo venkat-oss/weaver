@@ -10,13 +10,13 @@ policy: close({
 	forbidden_metric_attributes: [string]: true
 })
 
-_metrics: list.SortStrings([for n, _ in output {n}])
+_metrics: list.SortStrings([for n, _ in resolvedRegistry.metrics {n}])
 _forbidden: list.SortStrings([for k, _ in policy.forbidden_metric_attributes {k}])
 policyReport: {
 	findings: [
 		for n in _metrics
 		for k in _forbidden
-		if output[n].attributes[k] != _|_ {
+		if resolvedRegistry.metrics[n].attributes[k] != _|_ {
 			{
 				id:       "invalid_metric_attr"
 				type:     "semconv_attribute"

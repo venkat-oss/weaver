@@ -5,7 +5,7 @@ package registry
 // The bounded signal view for policies and generators, not the publication wire schema.
 materialized: {
 	metrics: [
-		for metricName, m in output {
+		for metricName, m in resolvedRegistry.metrics {
 			{
 				name:              metricName
 				instrument:        m.instrument
@@ -19,7 +19,7 @@ materialized: {
 		},
 	]
 	spans: [
-		for _, span in spanOutput {
+		for _, span in resolvedRegistry.spans {
 			{
 				for k, v in span if k != "attributes" {(k): v}
 				attributes: [for attributeKey, a in span.attributes {{key: attributeKey, a}}]
@@ -27,7 +27,7 @@ materialized: {
 		},
 	]
 	events: [
-		for _, event in eventOutput {
+		for _, event in resolvedRegistry.events {
 			{
 				for k, v in event if k != "attributes" {(k): v}
 				attributes: [for attributeKey, a in event.attributes {{key: attributeKey, a}}]
@@ -35,7 +35,7 @@ materialized: {
 		},
 	]
 	entities: [
-		for _, entity in entityOutput {
+		for _, entity in resolvedRegistry.entities {
 			{
 				for k, v in entity if k != "description" {(k): v}
 				description: [for attributeKey, a in entity.description {{key: attributeKey, a}}]
@@ -43,7 +43,7 @@ materialized: {
 		},
 	]
 	event_refinements: [
-		for refinementID, event in eventRefinementOutput {
+		for refinementID, refinement in resolvedRegistry.refinements.events let event = refinement.resolved {
 			{
 				id: refinementID
 				for k, v in event if k != "attributes" {(k): v}

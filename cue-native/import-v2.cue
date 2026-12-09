@@ -223,7 +223,12 @@ registry: {
 	}
 }
 
-importedSignals: {metrics: output, spans: spanOutput, events: eventOutput
-	if len(_entityTypes) > 0 {entities: entityOutput}
-	if len(_eventRefinementIDs) > 0 {event_refinements: eventRefinementOutput}
+importedSignals: {
+	metrics: resolvedRegistry.metrics
+	spans:   resolvedRegistry.spans
+	events:  resolvedRegistry.events
+	if len(_entityTypes) > 0 {entities: resolvedRegistry.entities}
+	if len(_eventRefinementIDs) > 0 {
+		event_refinements: {for id, ref in resolvedRegistry.refinements.events {(id): ref.resolved}}
+	}
 }

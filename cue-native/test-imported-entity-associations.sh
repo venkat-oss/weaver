@@ -81,12 +81,15 @@ package registry
 
 let m = materialized.metrics[0]
 let leaf = m.entity_associations[0]
-let bound = metricAssociationTargets[leaf.provenance.source][leaf.type]
+let bound = resolvedRegistry.external_entities[leaf.provenance.source][leaf.type]
 parity: true &
     (m.provenance.source == "$middle") &
     (leaf.provenance.source == "$leaf") &
     (leaf.type == "host") &
     (bound.identity[0].key == "host.id") &
+    (resolvedRegistry.entities.host.identity[0].key == "top.host.uid") &
+    (resolvedRegistry.dependencies.direct == ["$middle"]) &
+    (resolvedRegistry.dependencies.observed["$middle"] == ["$leaf"]) &
     (materialized.entities[0].identity[0].key == "top.host.uid") &
     (len(materialized.entities) == 1)
 CUE
@@ -126,7 +129,7 @@ package registry
 let leaves = materialized.metrics[0].entity_associations[0].all_of
 nestedParity: true &
     ([for leaf in leaves {leaf.provenance.source}] == ["$middle", "$leaf"]) &
-    ([for leaf in leaves {metricAssociationTargets[leaf.provenance.source][leaf.type].identity[0].key}] == ["service.name", "host.id"])
+    ([for leaf in leaves {resolvedRegistry.external_entities[leaf.provenance.source][leaf.type].identity[0].key}] == ["service.name", "host.id"])
 CUE
 "$cue" export cue-native/registry.cue cue-native/materialized.cue "$tmp/top.cue" "$tmp/nested.cue" "$tmp/nested-assert.cue" -e nestedParity >/dev/null
 

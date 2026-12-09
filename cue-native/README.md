@@ -1,5 +1,8 @@
 # CUE-native Weaver registry
 
+[Shared CUE registry model](MODEL.md): the resolved contract behind
+publication, docs, checks, stats, and comparisons.
+
 Author a metric and reusable attribute definitions directly in CUE, check them,
 and emit instrumentation-oriented JSON with the CUE CLI:
 

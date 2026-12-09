@@ -38,14 +38,14 @@ _rawPackageFindings: [
 	},
 ]
 _spanRemovalExceptions: [
-	for id, r in normalizedSpanRefinements
-	if r.annotations.compatibility != _|_
-	if list.Contains(r.annotations.compatibility.policy_exceptions, "span_missing") {id},
+	for id, r in resolvedRegistry.refinements.spans
+	if r.resolved.annotations.compatibility != _|_
+	if list.Contains(r.resolved.annotations.compatibility.policy_exceptions, "span_missing") {id},
 ]
 _spanRemovalFindings: [
 	if packagePolicy.span_removals
 	for span in baselineSpanTypes
-	if !list.Contains([for name, _ in spanOutput {name}], span)
+	if !list.Contains([for name, _ in resolvedRegistry.spans {name}], span)
 	if !list.Contains(_spanRemovalExceptions, span)
 	if !list.Contains(_spanRemovalExceptions, "span."+span) {
 		id: "compatibility_span_missing"

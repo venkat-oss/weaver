@@ -29,6 +29,13 @@ their semantic-convention decisions to CUE where they actually consume them.
 | `weaver completion` | Rust host | Regenerate and verify against the final command surface. |
 | `weaver serve` | Experimental Rust service, legacy input | Verify the CUE data path for registry browse/query/generation or document any intentional scope change. |
 
+## Shared model foundation
+
+[The resolved CUE contract](MODEL.md) is shared by existing native workflows.
+Extend it for rich attributes, groups, broader dependency graphs, and
+refinements before using those features in downstream commands. Keep telemetry
+observations and public schema formats as separate boundary types.
+
 ## Release gates
 
 1. Keep this inventory aligned with generated CLI help. Give legacy formats,

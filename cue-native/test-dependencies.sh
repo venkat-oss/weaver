@@ -55,6 +55,8 @@ native stats --v2 --cue-file "$cue_root" --cue-file "$tmp/provider.cue" >"$tmp/n
 cmp "$tmp/stock.txt" "$tmp/native.txt"
 test "$(cue export cue-native/registry.cue cue-native/materialized.cue "$cue_root" "$tmp/provider.cue" \
     -e 'materialized.metrics[0].attributes[0].provenance.source' --out text)" = "$provider_url"
+test "$(cue export cue-native/registry.cue "$cue_root" "$tmp/provider.cue" \
+    -e 'resolvedRegistry.attributes.visible["demo.scope"].provenance.source' --out text)" = "$provider_url"
 
 # Stock consumes the CUE output using a local provider override. Verify both
 # the imported signal's owner and the referenced attribute's different owner.

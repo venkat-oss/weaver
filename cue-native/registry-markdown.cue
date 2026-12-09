@@ -8,10 +8,10 @@ import (
 )
 
 #MarkdownAttributeKey: string & =~"^[a-z][a-z0-9]*(\\.[a-z][a-z0-9_]*)*$"
-markdownAttributeKeys: [for key, _ in registry.attributes {key & #MarkdownAttributeKey}]
+markdownAttributeKeys: [for key, _ in resolvedRegistry.attributes.local {key & #MarkdownAttributeKey}]
 
 _markdownAttributeGroups: {
-	for key, attr in registry.attributes {
+	for key, attr in resolvedRegistry.attributes.local {
 		let name = key & #MarkdownAttributeKey
 		let root = strings.Split(name, ".")[0]
 		if markdownLinks == _|_ {(root): (name): "- `\(name)` - \(attr.brief)\n"}
@@ -47,7 +47,7 @@ registryMarkdown: {
 		_appendix: "\n" + _spanBlocks
 	}
 	index: "# Registry\n\n" + strings.Join([
-		(#MarkdownIndexSection & {title: "Attributes", rows: {for key, attr in registry.attributes {(key): attr.brief}}}).text,
+		(#MarkdownIndexSection & {title: "Attributes", rows: {for key, attr in resolvedRegistry.attributes.local {(key): attr.brief}}}).text,
 		(#MarkdownIndexSection & {title: "Attribute Groups", rows: {}}).text,
 		(#MarkdownIndexSection & {title: "Events", rows: {for event in materialized.events {(event.name): event.brief}}}).text,
 		(#MarkdownIndexSection & {title: "Entities", rows: {for entity in materialized.entities {(entity.type): entity.brief}}}).text,
