@@ -178,3 +178,16 @@ a new binding the group's resolved attribute and owner are retained,
 independently of any same-key local definition. This scope permits one
 external group and does not combine with other dependency modes or select
 upgrades for group members.
+
+`test-group-upgrade-oracle.sh` pins the stock v0.29.0 behavior for
+future transitive group support. The published dependency closure contains the
+group and the selected member schema, not the superseded member schema.
+A new slot fails if that selected member is missing or excluded; an existing
+local refinement slot keeps its binding and only takes the group requirement.
+If the bound annotation map equals the old base, stock uses the exact new base
+map. Otherwise it overlays the entire old bound map onto the new base:
+objects merge recursively; arrays and scalar values are replaced. For example,
+one authored owner override can preserve an old inherited region and array
+while adding new keys. This is stock compatibility behavior, not a recovery
+of authored leaf-level intent. The native reader refuses transitive packages
+and arbitrary member annotations in its current scope.
