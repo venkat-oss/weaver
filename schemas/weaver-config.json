@@ -140,6 +140,28 @@
       "description": "Compare two versions of a semantic convention registry and report the differences.",
       "type": "object",
       "properties": {
+        "cue_baseline_file": {
+          "description": "Baseline CUE source for a native v2 JSON diff (repeat for multiple files).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
+        "cue_file": {
+          "description": "Head CUE source for a native v2 JSON diff (repeat for multiple files).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
         "format": {
           "description": "Format used to render the schema changes. Predefined formats are: ansi, json,\nand markdown.\n[default: ansi]",
           "type": "string",

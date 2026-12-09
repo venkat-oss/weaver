@@ -25,12 +25,27 @@ import (
 	double: #FiniteDouble | [...#FiniteDouble]
 }
 
+// Match the resolved v2 default note for renames before comparing metadata.
+#V2Deprecation: {
+	reason:     "renamed"
+	renamed_to: string
+	note:       *"Replaced by `\(renamed_to)`." | string
+} | {
+	reason: "obsoleted" | "uncategorized"
+	note:   string
+}
+
 #Attribute: {
 	type:      #ScalarType
 	stability: "stable" | "development"
 	brief:     string & !=""
 	note?:     string
 	examples?: #ExamplesByType[type]
+}
+
+#LocalAttribute: {
+	#Attribute
+	deprecated?: #V2Deprecation
 }
 
 #Reference: {
@@ -74,6 +89,7 @@ _declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
 }
 
 #Metric: {
+	deprecated?: #V2Deprecation
 	#HasAssociations
 	instrument:         #Instrument
 	unit:               string & !=""
@@ -101,6 +117,7 @@ _declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
 }
 
 #Span: {
+	deprecated?:  #V2Deprecation
 	annotations?: #SpanPolicyAnnotations
 	#HasAssociations
 	kind: #SpanKind
@@ -113,6 +130,7 @@ _declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
 }
 
 #Event: {
+	deprecated?: #V2Deprecation
 	#HasAssociations
 	stability:          "stable" | "development"
 	brief:              string & !=""
@@ -122,6 +140,7 @@ _declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
 }
 
 #Entity: {
+	deprecated?:        #V2Deprecation
 	stability:          "stable" | "development"
 	brief:              string & !=""
 	note?:              string
@@ -214,7 +233,7 @@ _declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
 }
 
 registry: close({
-	attributes: [string]: #Attribute
+	attributes: [string]: #LocalAttribute
 	metrics: {[string]: #Metric}
 	spans: {[string & !=""]: #Span}
 	span_refinements: {[string & !=""]: #SpanRefinement}
@@ -601,7 +620,7 @@ _eventRefinementRefs: {
 }
 
 #ResolveAttribute: {
-	base: #Attribute
+	base: #LocalAttribute
 	key:  string
 	ref:  #Reference
 	value: {
@@ -612,6 +631,7 @@ _eventRefinementRefs: {
 			provenance: source: _attributeOrigins[key]
 		}
 		requirement_level: ref.requirement_level
+		for k, v in base if k == "deprecated" {(k): v}
 		if ref.note != _|_ {note: ref.note}
 		if ref.note == _|_ && base.note != _|_ {note: base.note}
 		if ref.examples != _|_ {examples: ref.examples}
@@ -639,6 +659,7 @@ output: {
 			unit:       metric.unit
 			stability:  metric.stability
 			brief:      metric.brief
+			for k, v in metric if k == "deprecated" {(k): v}
 			for k, refs in metric if k == "entity_associations" {
 				entity_associations: (#ResolveAssociations & {input: refs}).value
 			}

@@ -34,12 +34,13 @@ _manifest: {
 }
 
 #CatalogRow: {
-	key:       string
-	type:      string
-	stability: string
-	brief:     string
-	note?:     string
-	examples?: #ScalarExamples
+	key:         string
+	type:        string
+	stability:   string
+	brief:       string
+	note?:       string
+	examples?:   #ScalarExamples
+	deprecated?: #V2Deprecation
 	provenance?: {source: int & >=0}
 }
 
@@ -78,12 +79,33 @@ _entityDescriptionInputs: {
 }
 _entityUseRows: (#SignalCatalogRows & {signals: _entityDescriptionInputs}).rows
 
+// Catalog identity is independent of the CUE declaration order, including
+// when the same row reaches the catalog through a use-site projection.
+#CatalogKey: {
+	row: #CatalogRow
+	_fields: list.SortStrings([for field, _ in row {field}])
+	key: json.Marshal([
+		row.key,
+		for field in _fields if field == "deprecated" || field == "provenance" {
+			let item = row[field]
+			[field, [
+				for nested in list.SortStrings([for name, _ in item {name}]) {
+					[nested, item[nested]]
+				},
+			]]
+		},
+		for field in _fields if field != "deprecated" && field != "provenance" {
+			[field, row[field]]
+		},
+	])
+}
+
 // Index by complete attribute value: a use-site refinement can share the
 // canonical key but require a separate catalog row.
 _entries: {
-	for _, a in _baseRows {(json.Marshal(a)): a}
+	for _, a in _baseRows {((#CatalogKey & {row: a}).key): a}
 	for groups in [_useRows, _spanUseRows, _eventUseRows, _entityUseRows] for _, rows in groups {
-		for _, a in rows {(json.Marshal(a)): a}
+		for _, a in rows {((#CatalogKey & {row: a}).key): a}
 	}
 }
 _catalogKeys: list.SortStrings([for k, _ in _entries {k}])
@@ -111,6 +133,8 @@ _resolvedMetrics: [
 			unit:       m.unit
 			stability:  m.stability
 			brief:      m.brief
+			for k, v in m if k == "deprecated" {(k): v}
+
 			// A missing source requirement defaults at use time but is omitted on wire.
 			for field, value in _metricSourceRequirements[n] if field == "requirement_level" {
 				(field): value
@@ -126,7 +150,7 @@ _resolvedMetrics: [
 				attributes: [
 					for k in keys {
 						{
-							base:              _index[json.Marshal(_useRows[n][k])]
+							base:              _index[(#CatalogKey & {row: _useRows[n][k]}).key]
 							requirement_level: m.attributes[k].requirement_level
 						}
 					},
@@ -149,7 +173,7 @@ _resolvedSpans: [
 				attributes: [
 					for key in keys {
 						{
-							base: _index[json.Marshal(_spanUseRows[n][key])]
+							base: _index[(#CatalogKey & {row: _spanUseRows[n][key]}).key]
 							for k, v in span.attributes[key] if k == "requirement_level" || k == "sampling_relevant" {(k): v}
 						}
 					},
@@ -184,7 +208,7 @@ _resolvedEvents: [
 				attributes: [
 					for key in keys {
 						{
-							base:              _index[json.Marshal(_eventUseRows[n][key])]
+							base:              _index[(#CatalogKey & {row: _eventUseRows[n][key]}).key]
 							requirement_level: event.attributes[key].requirement_level
 						}
 					},
@@ -216,13 +240,13 @@ _resolvedEntities: [
 		{
 			for k, v in entity if !list.Contains(["identity", "description", "requirement_level"], k) {(k): v}
 			for k, v in registry.entities[n] if k == "requirement_level" {(k): v}
-			identity: [for key in list.SortStrings(registry.entities[n].identity) {_index[json.Marshal(_baseRows[key])]}]
+			identity: [for key in list.SortStrings(registry.entities[n].identity) {_index[(#CatalogKey & {row: _baseRows[key]}).key]}]
 			let keys = list.SortStrings([for k, _ in entity.description {k}])
 			if len(keys) > 0 {
 				description: [
 					for key in keys {
 						{
-							base:              _index[json.Marshal(_entityUseRows[n][key])]
+							base:              _index[(#CatalogKey & {row: _entityUseRows[n][key]}).key]
 							requirement_level: entity.description[key].requirement_level
 						}
 					},
@@ -250,7 +274,7 @@ publicationArtifacts: {
 		if len(_dependencyURLs) > 0 {dependencies: _dependencyURLs}
 		attribute_catalog: [for k in _catalogKeys {_entries[k]}]
 		registry: {
-			attributes: [for k in _baseKeys {_index[json.Marshal(_baseRows[k])]}]
+			attributes: [for k in _baseKeys {_index[(#CatalogKey & {row: _baseRows[k]}).key]}]
 			attribute_groups: []
 			spans:    _resolvedSpans
 			metrics:  _resolvedMetrics

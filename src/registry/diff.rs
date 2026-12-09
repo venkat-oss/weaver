@@ -2,13 +2,16 @@
 
 //! Generate a diff between two versions of a semantic convention registry.
 
-use crate::registry::{load_config, RegistryArgs};
+use crate::registry::cue::{cue_error, guard_cue_inputs, CueRegistry};
+use crate::registry::{load_config, Error, RegistryArgs};
 use crate::weaver::WeaverEngine;
 use crate::{DiagnosticArgs, ExitDirectives};
 use clap::Args;
 use include_dir::{include_dir, Dir};
 use log::info;
-use std::path::PathBuf;
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use weaver_common::diagnostic::DiagnosticMessages;
 use weaver_common::vdir::{VirtualDirectoryLoader, VirtualDirectoryPath};
 use weaver_config::{WeaverCommand, WeaverConfig};
@@ -31,7 +34,17 @@ pub struct RegistryDiffArgs {
 
     /// Parameters to specify the baseline semantic convention registry
     #[arg(long)]
-    baseline_registry: VirtualDirectoryPath,
+    baseline_registry: Option<VirtualDirectoryPath>,
+
+    /// Head CUE source for a native v2 JSON diff (repeat for multiple files).
+    #[arg(long, conflicts_with_all = ["registry", "baseline_registry"])]
+    #[config]
+    cue_file: Option<Vec<PathBuf>>,
+
+    /// Baseline CUE source for a native v2 JSON diff (repeat for multiple files).
+    #[arg(long, conflicts_with = "baseline_registry")]
+    #[config]
+    cue_baseline_file: Option<Vec<PathBuf>>,
 
     /// Format used to render the schema changes. Predefined formats are: ansi, json,
     /// and markdown.
@@ -56,6 +69,52 @@ pub struct RegistryDiffArgs {
     pub(crate) diagnostic: DiagnosticArgs,
 }
 
+fn cue_json_diff(
+    head: &[PathBuf],
+    baseline: &[PathBuf],
+    output: Option<&Path>,
+) -> Result<ExitDirectives, DiagnosticMessages> {
+    let input = (
+        "diff_input.cue",
+        include_str!("../../cue-native/diff-input.cue"),
+    );
+    let baseline = CueRegistry::snapshot(baseline, None, &[input])?;
+    let _ = baseline.validate()?;
+    let baseline_json: serde_json::Value = baseline.export("diffInput")?;
+    let projection = format!("package registry\ndiffBaseline: {baseline_json}\n");
+    let head = CueRegistry::snapshot(
+        head,
+        None,
+        &[
+            input,
+            ("diff_baseline.cue", &projection),
+            (
+                "diff_json.cue",
+                include_str!("../../cue-native/diff-json.cue"),
+            ),
+        ],
+    )?;
+    let warnings = head.validate()?;
+    let data = head.export_raw("diffJSON", "json")?;
+    if let Some(dir) = output {
+        let write_error = |path: &Path, error: io::Error| Error::OutputWrite {
+            path: path.to_path_buf(),
+            error: error.to_string(),
+        };
+        fs::create_dir_all(dir).map_err(|e| write_error(dir, e))?;
+        let path = dir.join("diff.json");
+        fs::File::create_new(&path)
+            .and_then(|mut file| file.write_all(&data))
+            .map_err(|e| write_error(&path, e))?;
+    } else {
+        io::stdout().lock().write_all(&data).map_err(cue_error)?;
+    }
+    Ok(ExitDirectives {
+        exit_code: 0,
+        warnings,
+    })
+}
+
 /// Generate a diff between two versions of a semantic convention registry.
 pub(crate) fn command(
     args: &RegistryDiffArgs,
@@ -63,6 +122,34 @@ pub(crate) fn command(
     vdir_loader: &VirtualDirectoryLoader,
 ) -> Result<ExitDirectives, DiagnosticMessages> {
     let cmd_config = load_config(args, cfg)?;
+    let config = &cmd_config.config;
+    if config.cue_file.is_some() || config.cue_baseline_file.is_some() {
+        let (Some(head), Some(baseline)) = (&config.cue_file, &config.cue_baseline_file) else {
+            return Err(cue_error(
+                "native diff requires --cue-file and --cue-baseline-file",
+            ));
+        };
+        guard_cue_inputs(head, cmd_config.registry.v2, &args.registry, cfg)?;
+        if baseline.is_empty() || args.baseline_registry.is_some() {
+            return Err(cue_error(
+                "native diff requires a separate CUE baseline, not --baseline-registry",
+            ));
+        }
+        if config.format != "json"
+            || args.templates.is_some()
+            || config.templates != Path::new("diff_templates")
+            || cfg.is_some_and(|c| c.template != Default::default())
+        {
+            return Err(cue_error(
+                "native diff supports only --format json without legacy templates",
+            ));
+        }
+        return cue_json_diff(head, baseline, config.output.as_deref());
+    }
+    let baseline = args
+        .baseline_registry
+        .as_ref()
+        .ok_or_else(|| cue_error("--baseline-registry is required for legacy diff"))?;
     let mut diag_msgs = DiagnosticMessages::empty();
     let weaver = WeaverEngine::new(
         &cmd_config.registry,
@@ -78,7 +165,7 @@ pub(crate) fn command(
     let main_registry_repo =
         RegistryRepo::try_new_with_loader(None, &registry_path, &mut vec![], vdir_loader)?;
     let baseline_registry_repo =
-        RegistryRepo::try_new_with_loader(None, &args.baseline_registry, &mut vec![], vdir_loader)?;
+        RegistryRepo::try_new_with_loader(None, baseline, &mut vec![], vdir_loader)?;
 
     let main_resolved = weaver.load_and_resolve_repo(main_registry_repo, &mut diag_msgs)?;
     let baseline_resolved = weaver.load_and_resolve_repo(baseline_registry_repo, &mut diag_msgs)?;
@@ -150,9 +237,11 @@ mod tests {
                         }),
                         ..Default::default()
                     },
-                    baseline_registry: VirtualDirectoryPath::LocalFolder {
+                    baseline_registry: Some(VirtualDirectoryPath::LocalFolder {
                         path: "tests/diff/registry_baseline/".to_owned(),
-                    },
+                    }),
+                    cue_file: None,
+                    cue_baseline_file: None,
                     format: Some("json".to_owned()),
                     templates: None,
                     output: None,
@@ -181,9 +270,11 @@ mod tests {
                     }),
                     ..Default::default()
                 },
-                baseline_registry: VirtualDirectoryPath::LocalFolder {
+                baseline_registry: Some(VirtualDirectoryPath::LocalFolder {
                     path: "tests/diff/registry_baseline/".to_owned(),
-                },
+                }),
+                cue_file: None,
+                cue_baseline_file: None,
                 format: Some("json".to_owned()),
                 templates: None,
                 output: Some(temp_dir.path().to_path_buf()),

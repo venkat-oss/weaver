@@ -1,0 +1,25 @@
+file_format: definition/2
+attributes:
+  - key: demo.id
+    type: string
+    stability: stable
+    brief: Identifier.
+metrics:
+  - name: demo.old
+    instrument: counter
+    unit: "{request}"
+    stability: stable
+    brief: Requests.
+    deprecated:
+      reason: renamed
+      renamed_to: demo.new
+  - name: demo.new
+    instrument: counter
+    unit: "{request}"
+    stability: stable
+    brief: Requests.
+  - name: demo.duration
+    instrument: histogram
+    unit: ms
+    stability: stable
+    brief: Duration.

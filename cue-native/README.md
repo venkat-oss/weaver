@@ -257,6 +257,25 @@ Run `test-span-baseline.sh` for the local policy and published-refinement
 checks, and `qualify-span-baseline-oracle.sh` with the pinned OpenTelemetry
 Weaver Packages checkout for exact external finding parity.
 
+### Generate a v2 JSON diff from two CUE registries
+
+Provide a versioned `publication.schema_url` in each snapshot:
+
+```sh
+weaver registry diff --v2 --format json \
+    --cue-file head.cue --cue-baseline-file baseline.cue
+```
+
+This compares the resolved, local scalar-attribute and signal model. The JSON
+uses the stock CLI categories (including `resources` for entities) and version
+envelope. A newly deprecated retained signal can be renamed while its
+replacement is added. Deleting the signal instead reports removal; it does not
+infer a rename. Same-name changes to fields such as units do not emit generic
+updates, matching stock Weaver 0.29.0. Use `registry check` for compatibility
+policy. With `-o DIRECTORY`, the native path writes `diff.json` without
+overwriting an existing report. Dependency-backed input, attribute groups,
+non-JSON rendering, and custom templates are outside this slice.
+
 ## Author, import, check, and package local events
 
 Use `registry.events` keyed by event name, with local attribute references.

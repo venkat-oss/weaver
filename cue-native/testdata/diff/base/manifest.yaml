@@ -1,0 +1,3 @@
+file_format: definition_manifest/2.0
+schema_url: https://registry.example/schemas/1.0.0
+stability: stable

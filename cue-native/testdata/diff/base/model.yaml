@@ -1,0 +1,23 @@
+file_format: definition/2
+attributes:
+  - key: demo.id
+    type: string
+    stability: stable
+    brief: Identifier.
+metrics:
+  - name: demo.old
+    instrument: counter
+    unit: "{request}"
+    stability: stable
+    brief: Requests.
+  - name: demo.duration
+    instrument: histogram
+    unit: s
+    stability: stable
+    brief: Duration.
+entities:
+  - type: demo.entity
+    stability: stable
+    brief: Entity.
+    identity:
+      - ref: demo.id

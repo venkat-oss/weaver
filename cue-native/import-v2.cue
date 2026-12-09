@@ -8,7 +8,7 @@ import "list"
 // CUE unifies identical values at a field, but Weaver rejects duplicate source
 // definitions even when their values agree.
 #SourceAttribute: {
-	#Attribute
+	#LocalAttribute
 	key: string & !=""
 }
 #SourceReference: {
@@ -16,6 +16,7 @@ import "list"
 	ref: string & !=""
 }
 #SourceMetric: {
+	deprecated?: #V2Deprecation
 	#HasAssociations
 	name:               string & !=""
 	instrument:         #Instrument
@@ -34,6 +35,7 @@ import "list"
 	sampling_relevant?: bool
 }
 #SourceSpan: {
+	deprecated?:  #V2Deprecation
 	annotations?: #SpanPolicyAnnotations
 	#HasAssociations
 	type: string & !=""
@@ -47,6 +49,7 @@ import "list"
 }
 
 #SourceEvent: {
+	deprecated?: #V2Deprecation
 	#HasAssociations
 	name:               string & !=""
 	stability:          "stable" | "development"
@@ -62,6 +65,7 @@ import "list"
 }
 
 #SourceEntity: {
+	deprecated?:        #V2Deprecation
 	type:               string & !=""
 	stability:          "stable" | "development"
 	brief:              string & !=""
@@ -139,6 +143,7 @@ registry: {
 				brief:     a.brief
 				if a.note != _|_ {note: a.note}
 				if a.examples != _|_ {examples: a.examples}
+				for k, v in a if k == "deprecated" {(k): v}
 			}
 		}
 	}
@@ -151,6 +156,7 @@ registry: {
 				stability:  m.stability
 				brief:      m.brief
 				if m.requirement_level != _|_ {requirement_level: m.requirement_level}
+				for k, v in m if k == "deprecated" {(k): v}
 				for k, refs in m if k == "entity_associations" {(k): refs}
 				attributes: {
 					for j, k in _refKeys["\(i)"] {
