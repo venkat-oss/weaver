@@ -16,7 +16,7 @@ their semantic-convention decisions to CUE where they actually consume them.
 | `weaver registry resolve` | Legacy deprecated | Decide the retirement or compatibility path with an explicit diagnostic and package replacement. |
 | `weaver registry search` | Legacy deprecated | Decide its retirement or route it to the CUE-resolved model; do not silently drop it. |
 | `weaver registry stats` | Partial | CUE v2 metric, span, and event fixtures across output formats. Re-audit on a complete real registry. |
-| `weaver registry update-markdown` | Partial | Exact metric markers share CUE output with namespace pages. Other signal markers, legacy arguments, jq queries, and broad downstream parity remain. |
+| `weaver registry update-markdown` | Partial | Exact metric markers and opt-in span attribute references share generated CUE blocks. Other markers, legacy arguments, jq queries, and broad downstream parity remain. |
 | `weaver registry json-schema` | Rust schema output | Preserve diagnostic/config/registry schema output and verify it against the new authoritative CUE contract. |
 | `weaver registry diff` | Not migrated | Baseline and target projection, semantic changes, stable order, errors, and all supported formats. |
 | `weaver registry emit` | Rust effects, legacy input | Keep OTLP transport; verify emitted telemetry from the CUE registry, including validation failures. |
@@ -44,7 +44,8 @@ their semantic-convention decisions to CUE where they actually consume them.
    no-change second run. Add independent naming/compatibility policy cases
    with nonempty expected findings. `qualify-markdown-oracle.sh` has qualified
    the stock Markdown half at packages commit `40f1609` (nine generation
-   cases and four snippet cases); native corpus parity and policy qualification
+   cases and four snippet cases), and verified a native link projection
+   for the cross-registry fixture. Full native corpus parity and policy qualification
    are separate, open gates.
 3. Record dependency reachability, lockfile, target, feature flags, CUE runtime
    version, and a clean release build. A CUE flag bypass is not removal.

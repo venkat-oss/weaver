@@ -634,7 +634,7 @@
           "default": null
         },
         "cue_file": {
-          "description": "Standalone registry source for the cue-metric-markdown target. Can be repeated.",
+          "description": "Standalone registry source for CUE Markdown targets. Can be repeated.",
           "type": [
             "array",
             "null"

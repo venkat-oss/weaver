@@ -12,6 +12,11 @@ case $("$stock" --version) in
     "weaver 0.29.0") ;;
     *) echo "This corpus oracle requires stock Weaver 0.29.0" >&2; exit 2 ;;
 esac
+module=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+native=
+if [ -n "${WEAVER_CLI:-}" ]; then
+    native=$(realpath "$(command -v "$WEAVER_CLI")")
+fi
 pin=40f160908195fe8042daeaddfdc6e7e2036aa986
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -84,3 +89,30 @@ if grep -F '[`server.address`](' "$negative"; then
     exit 1
 fi
 printf '%s\n' "Stock Markdown corpus $pin: $generation generation and $snippets snippet cases with full expected trees; cross-registry anchors, link fallback, and clean dry-run verified."
+
+# Optional narrow native comparison on this same fixture. This compares link
+# semantics, not the complete external templates or their filename layout.
+if [ -n "$native" ]; then
+    fixture=$PWD/tests/cross-registry
+    (
+        cd "$tmp"
+        "$stock" --quiet registry package --v2 --skip-policies \
+            -r "$fixture/_upstream" --resolved-registry-uri resolved.yaml -o package
+        "$module/read-provider.sh" package server.address >provider.cue
+        cat >links.cue <<'CUE'
+package registry
+registry: attribute_dependency: "https://example.com/schemas/arbitrary-upstream/1.0.0"
+markdownLinks: upstream: "https://example.com/schemas/arbitrary-upstream/1.0.0": "https://upstream.example/docs/attributes/{namespace}.md"
+CUE
+        cue export "$module/registry.cue" "$module/import-v2.cue" \
+            provider.cue links.cue "$fixture/registry/registry.yaml" -l source: \
+            -e registry >authored.json
+        cue import -p registry -l registry: authored.json -o authored.cue
+        "$native" --quiet registry generate cue-registry-markdown native-output \
+            --v2 --skip-policies --cue-file authored.cue --cue-file provider.cue --cue-file links.cue
+        grep -F "$upstream" native-output/registry.md >/dev/null
+        grep -F '[`myapp.session.id`](/attributes/myapp.md#myapp-session-id)' native-output/registry.md >/dev/null
+        grep -F '<a id="myapp-session-id">`myapp.session.id`</a>' native-output/attributes/myapp.md >/dev/null
+    )
+    printf '%s\n' "Native cross-registry fixture: exact external URL and local anchor qualified; complete package-template parity remains open."
+fi

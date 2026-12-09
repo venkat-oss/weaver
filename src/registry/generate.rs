@@ -102,6 +102,26 @@ pub(crate) fn parse_key_val(s: &str) -> Result<(String, Value), Error> {
     Ok((s[..pos].to_string(), value))
 }
 
+pub(crate) fn cue_markdown_projections(
+    include_registry: bool,
+) -> Vec<(&'static str, &'static str)> {
+    let mut projections = vec![(
+        "metric_markdown.cue",
+        include_str!("../../cue-native/metric-markdown.cue"),
+    )];
+    if include_registry {
+        projections.push((
+            "markdown_links.cue",
+            include_str!("../../cue-native/markdown-links.cue"),
+        ));
+        projections.push((
+            "registry_markdown.cue",
+            include_str!("../../cue-native/registry-markdown.cue"),
+        ));
+    }
+    projections
+}
+
 #[derive(Default, serde::Deserialize)]
 struct MarkdownPages {
     attributes: BTreeMap<String, String>,
@@ -119,16 +139,7 @@ fn generate_cue_markdown(
     output: &Path,
     include_index: bool,
 ) -> Result<ExitDirectives, DiagnosticMessages> {
-    let mut projections = vec![(
-        "metric_markdown.cue",
-        include_str!("../../cue-native/metric-markdown.cue"),
-    )];
-    if include_index {
-        projections.push((
-            "registry_markdown.cue",
-            include_str!("../../cue-native/registry-markdown.cue"),
-        ));
-    }
+    let projections = cue_markdown_projections(include_index);
     let cue = CueRegistry::snapshot(files, policy, &projections)?;
     let warnings = cue.validate()?;
     let pages: MarkdownPages = if include_index {

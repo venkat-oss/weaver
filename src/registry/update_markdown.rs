@@ -4,7 +4,9 @@
 //! update the specified sections.
 
 use crate::registry::cue::{cue_error, guard_cue_inputs, CueRegistry};
-use crate::registry::generate::{generate_params_shared, resolve_templates_root};
+use crate::registry::generate::{
+    cue_markdown_projections, generate_params_shared, resolve_templates_root,
+};
 use crate::registry::{load_config, RegistryArgs};
 use crate::weaver::WeaverEngine;
 use crate::{DiagnosticArgs, ExitDirectives};
@@ -53,7 +55,7 @@ pub struct RegistryUpdateMarkdownArgs {
     #[shared(registry)]
     registry: RegistryArgs,
 
-    /// Standalone registry source for the cue-metric-markdown target. Can be repeated.
+    /// Standalone registry source for CUE Markdown targets. Can be repeated.
     #[arg(long, conflicts_with = "registry")]
     #[config]
     pub cue_file: Option<Vec<PathBuf>>,
@@ -106,17 +108,16 @@ fn update_cue_markdown(
     files: &[PathBuf],
     root: &Path,
     dry_run: bool,
+    include_registry: bool,
 ) -> Result<ExitDirectives, DiagnosticMessages> {
-    let cue = CueRegistry::snapshot(
-        files,
-        None,
-        &[(
-            "metric_markdown.cue",
-            include_str!("../../cue-native/metric-markdown.cue"),
-        )],
-    )?;
+    let projections = cue_markdown_projections(include_registry);
+    let cue = CueRegistry::snapshot(files, None, &projections)?;
     let warnings = cue.validate()?;
-    let snippets: BTreeMap<String, String> = cue.export("metricSnippets")?;
+    let snippets: BTreeMap<String, String> = cue.export(if include_registry {
+        "registrySnippets"
+    } else {
+        "metricSnippets"
+    })?;
 
     let mut edits = Vec::new();
     let mut stale = false;
@@ -211,9 +212,12 @@ pub(crate) fn command(
         })
     })?;
     if let Some(files) = &config.cue_file {
-        if config.target.as_deref() != Some("cue-metric-markdown") {
+        if !matches!(
+            config.target.as_deref(),
+            Some("cue-metric-markdown" | "cue-registry-markdown")
+        ) {
             return Err(cue_error(
-                "--cue-file requires --target cue-metric-markdown",
+                "--cue-file requires --target cue-metric-markdown or cue-registry-markdown",
             ));
         }
         guard_cue_inputs(files, cmd_config.registry.v2, &args.registry, cfg)?;
@@ -232,10 +236,17 @@ pub(crate) fn command(
         if !fs::symlink_metadata(path).map_err(cue_error)?.is_dir() {
             return Err(cue_error("markdown_dir must be a directory, not a symlink"));
         }
-        return update_cue_markdown(files, path, config.dry_run);
+        return update_cue_markdown(
+            files,
+            path,
+            config.dry_run,
+            config.target.as_deref() == Some("cue-registry-markdown"),
+        );
     }
-    if config.target.as_deref() == Some("cue-metric-markdown") {
-        return Err(cue_error("cue-metric-markdown requires --cue-file"));
+    if let Some(target @ ("cue-metric-markdown" | "cue-registry-markdown")) =
+        config.target.as_deref()
+    {
+        return Err(cue_error(format!("{target} requires --cue-file")));
     }
     let dry_run = config.dry_run;
     let attribute_registry_base_url = config.attribute_registry_base_url;

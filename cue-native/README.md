@@ -181,6 +181,34 @@ fresh destination and the same explicit policy decision as metric generation.
 `./cue-native/test-registry-markdown.sh` checks complete, nonempty output trees
 against Weaver 0.29.0 and checks refusal of unsafe keys before writing.
 
+### Link span attributes in generated and handwritten Markdown
+
+Add a CUE input with `markdownLinks` to enable span attribute reference blocks:
+
+```cue
+package registry
+
+markdownLinks: {
+    registryRoot: "/docs/registry"
+    upstream: "https://example.com/schemas/provider/1.0.0": "https://example.com/attributes/{namespace}.md"
+}
+```
+
+Pass the same CUE inputs to `registry generate cue-registry-markdown` and to
+`registry update-markdown --target cue-registry-markdown`. For the latter, use
+`<!-- semconv registry.spans.SPAN_TYPE -->` followed by a closing
+`<!-- endsemconv -->`. The generated index and the exact snippet use the same
+reference block. Local links point to anchored rows under
+`{registryRoot}/attributes/`. Imported attributes use the exact schema URL
+from resolved provenance; without a map entry the key remains plain text.
+The URL is rendered, not fetched. This covers span references, not a general
+port of the external Markdown package or its jq directives.
+
+`./cue-native/test-markdown-links.sh` verifies the shared output and link
+fallback. `qualify-markdown-oracle.sh` tests the pinned external corpus against
+stock Weaver 0.29.0; set `WEAVER_CLI` as well to check the native link
+projection against its cross-registry fixture.
+
 ## Author, import, check, and package local spans
 
 The CUE route accepts local spans with all five standard kinds, a span-name

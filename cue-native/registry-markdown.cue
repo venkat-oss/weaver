@@ -14,7 +14,11 @@ _markdownAttributeGroups: {
 	for key, attr in registry.attributes {
 		let name = key & #MarkdownAttributeKey
 		let root = strings.Split(name, ".")[0]
-		(root): (name): "- `\(name)` - \(attr.brief)\n"
+		if markdownLinks == _|_ {(root): (name): "- `\(name)` - \(attr.brief)\n"}
+		if markdownLinks != _|_ {
+			let anchor = (#AttributeAnchor & {key: name}).id
+			(root): (name): "- <a id=\"\(anchor)\">`\(name)`</a> - \(attr.brief)\n"
+		}
 	}
 }
 
@@ -35,6 +39,13 @@ registryMarkdown: {
 		}
 	}
 	metrics: metricMarkdown
+	_spanKeys: list.SortStrings([for key, _ in spanReferenceSnippets {key}])
+	_spanBlocks: strings.Join([for key in _spanKeys {spanReferenceSnippets[key]}], "\n")
+	_appendix: string
+	if len(_spanKeys) == 0 {_appendix: ""}
+	if len(_spanKeys) > 0 {
+		_appendix: "\n" + _spanBlocks
+	}
 	index: "# Registry\n\n" + strings.Join([
 		(#MarkdownIndexSection & {title: "Attributes", rows: {for key, attr in registry.attributes {(key): attr.brief}}}).text,
 		(#MarkdownIndexSection & {title: "Attribute Groups", rows: {}}).text,
@@ -42,5 +53,5 @@ registryMarkdown: {
 		(#MarkdownIndexSection & {title: "Entities", rows: {for entity in materialized.entities {(entity.type): entity.brief}}}).text,
 		(#MarkdownIndexSection & {title: "Metrics", rows: {for metric in materialized.metrics {(metric.name): metric.brief}}}).text,
 		(#MarkdownIndexSection & {title: "Spans", rows: {for span in materialized.spans {(span.type): span.brief}}}).text,
-	], "\n")
+	], "\n") + _appendix
 }
