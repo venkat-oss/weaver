@@ -141,9 +141,8 @@ weaver registry check --v2 \
     --cue-policy-file cue-native/testdata/package-policy/policy.cue
 ```
 
-CUE check and package share the same validation path. Baseline comparisons
-remain on the legacy path. The CUE path refuses a baseline rather than
-pretending a single-registry check covered it.
+CUE check and package share policy validation. CUE inputs reject the legacy
+baseline flag; use a separate CUE snapshot for the span-removal check below.
 
 ## Generate metric documentation without templates
 
@@ -230,11 +229,33 @@ weaver registry package --v2 --skip-policies=true \
 ```
 
 The original import command without `--signals` still emits the metric
-projection. Span templates, span links, attribute groups,
-and explicit signal refinements are not supported as CUE input. The package's
-default span refinement is consumable by stock Weaver. Run
+projection. Span templates, span links, attribute groups, and refinements
+beyond local span policy annotations are outside this span slice. Stock Weaver
+can consume the default and annotation-only span refinements. Run
 `./cue-native/test-spans.sh` to verify authored vs. imported data, decoded
 package parity, stats, dependency consumption, and invalid-input refusal.
+
+### Check span removals against a separate CUE baseline
+
+Put `packagePolicy: span_removals: true` in a standalone CUE policy file:
+
+```sh
+weaver registry check --v2 --cue-file head.cue \
+    --cue-baseline-file baseline.cue --cue-policy-file span-compatibility.cue
+```
+
+This rule reports a missing span unless the head has a local
+`registry.span_refinements` entry for that exact removed name, with an optional
+`span.` prefix, and an effective `annotations.compatibility.policy_exceptions`
+list containing `"span_missing"`. The refinement's `ref` must point to a
+declared head span. A baseline annotation, a different namespace, or an
+unrelated refinement cannot waive it. Head and baseline are validated
+separately. The rule does not compare attributes, stability, or kind changes,
+and does not change `registry diff`.
+
+Run `test-span-baseline.sh` for the local policy and published-refinement
+checks, and `qualify-span-baseline-oracle.sh` with the pinned OpenTelemetry
+Weaver Packages checkout for exact external finding parity.
 
 ## Author, import, check, and package local events
 

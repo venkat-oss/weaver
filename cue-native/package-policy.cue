@@ -2,21 +2,25 @@
 
 package registry
 
-import (
-	"list"
-	"struct"
-)
+import "list"
 
 // A deliberately bounded CUE policy contract. There is no Rego interpreter or
 // implicit translation of Weaver's policy filters on this path.
 packagePolicy: close({
-	forbidden_required_metric_attributes: struct.MinFields(1) & {[string]: true}
+	forbidden_required_metric_attributes: {[string]: true}
+	span_removals: *false | bool
 	exclude: *[] | [...close({
 		id:          "forbidden_required_metric_attribute"
 		signal_type: "metric"
 		signal_name: string & !=""
 	})]
 })
+
+// Set by the check host after independently validating the baseline snapshot.
+baselineSpanTypes?: [...string] & list.UniqueItems()
+_hasAttributeRestrictions:                              len(packagePolicy.forbidden_required_metric_attributes) > 0
+_forbidden_required_metric_attributes_or_span_removals: true & (_hasAttributeRestrictions || packagePolicy.span_removals)
+_span_removals_requires_CUE_baseline:                   packagePolicy.span_removals & (baselineSpanTypes != _|_)
 
 _rawPackageFindings: [
 	for m in materialized.metrics
@@ -33,9 +37,29 @@ _rawPackageFindings: [
 		}
 	},
 ]
-packageFindings: [
+_spanRemovalExceptions: [
+	for id, r in normalizedSpanRefinements
+	if r.annotations.compatibility != _|_
+	if list.Contains(r.annotations.compatibility.policy_exceptions, "span_missing") {id},
+]
+_spanRemovalFindings: [
+	if packagePolicy.span_removals
+	for span in baselineSpanTypes
+	if !list.Contains([for name, _ in spanOutput {name}], span)
+	if !list.Contains(_spanRemovalExceptions, span)
+	if !list.Contains(_spanRemovalExceptions, "span."+span) {
+		id: "compatibility_span_missing"
+		context: {}
+		message:     "Span '\(span)' no longer exists in semantic conventions"
+		level:       "violation"
+		signal_type: "span"
+		signal_name: span
+	},
+]
+
+packageFindings: list.Concat([[
 	for f in _rawPackageFindings
 	if !list.Contains(packagePolicy.exclude, {id: f.id, signal_type: f.signal_type, signal_name: f.signal_name}) {
 		f
 	},
-]
+], _spanRemovalFindings])

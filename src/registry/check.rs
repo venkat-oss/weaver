@@ -33,6 +33,11 @@ pub struct RegistryCheckArgs {
     #[config]
     cue_file: Option<Vec<PathBuf>>,
 
+    /// Separate baseline CUE registry source for span removal checks.
+    #[arg(long, conflicts_with = "baseline_registry")]
+    #[config]
+    cue_baseline_file: Option<Vec<PathBuf>>,
+
     /// CUE policy to enforce after materializing the registry.
     #[arg(long)]
     #[config]
@@ -70,11 +75,36 @@ pub(crate) fn command(
             &args.policy,
             cfg,
         )?;
-        let warnings = CueRegistry::snapshot(files, cue_policy, &[])?.validate()?;
+        let baseline_projection = if let Some(baseline_files) = &cmd_config.config.cue_baseline_file
+        {
+            if baseline_files.is_empty() || cue_policy.is_none() {
+                return Err(cue_error(
+                    "--cue-baseline-file requires a baseline and an explicit CUE policy",
+                ));
+            }
+            let baseline = CueRegistry::snapshot(baseline_files, None, &[])?;
+            let _ = baseline.validate()?;
+            let span_types: Vec<String> = baseline.export("listBaselineSpanTypes")?;
+            Some(format!(
+                "package registry\nbaselineSpanTypes: {}\n",
+                serde_json::to_string(&span_types).map_err(cue_error)?
+            ))
+        } else {
+            None
+        };
+        let projections: Vec<_> = baseline_projection
+            .as_deref()
+            .map(|source| ("baseline.cue", source))
+            .into_iter()
+            .collect();
+        let warnings = CueRegistry::snapshot(files, cue_policy, &projections)?.validate()?;
         return Ok(ExitDirectives {
             exit_code: 0,
             warnings,
         });
+    }
+    if cmd_config.config.cue_baseline_file.is_some() {
+        return Err(cue_error("--cue-baseline-file requires CUE registry files"));
     }
     if cmd_config.config.cue_policy_file.is_some() {
         return Err(cue_error("--cue-policy-file requires CUE registry files"));
@@ -223,6 +253,7 @@ mod tests {
                     baseline_registry: None,
                     cue_file: None,
                     cue_policy_file: None,
+                    cue_baseline_file: None,
                     policy: PolicyArgs {
                         skip_policies: Some(true),
                         ..Default::default()
@@ -256,6 +287,7 @@ mod tests {
                     baseline_registry: None,
                     cue_file: None,
                     cue_policy_file: None,
+                    cue_baseline_file: None,
                     policy: PolicyArgs {
                         ..Default::default()
                     },
@@ -282,6 +314,7 @@ mod tests {
                 baseline_registry: None,
                 cue_file: None,
                 cue_policy_file: None,
+                cue_baseline_file: None,
                 policy: PolicyArgs {
                     ..Default::default()
                 },
@@ -320,6 +353,7 @@ mod tests {
                 baseline_registry: None,
                 cue_file: None,
                 cue_policy_file: None,
+                cue_baseline_file: None,
                 policy: PolicyArgs {
                     display_policy_coverage: Some(true),
                     ..Default::default()
@@ -362,6 +396,7 @@ mod tests {
                 baseline_registry: None,
                 cue_file: None,
                 cue_policy_file: None,
+                cue_baseline_file: None,
                 policy: PolicyArgs {
                     ..Default::default()
                 },
@@ -403,6 +438,7 @@ mod tests {
                 },
                 cue_file: None,
                 cue_policy_file: None,
+                cue_baseline_file: None,
                 baseline_registry: Some(VirtualDirectoryPath::LocalFolder {
                     path: "tests/v2_check_baseline/base".to_owned(),
                 }),
@@ -445,6 +481,7 @@ mod tests {
                 baseline_registry: None,
                 cue_file: None,
                 cue_policy_file: None,
+                cue_baseline_file: None,
                 policy: PolicyArgs {
                     ..Default::default()
                 },
@@ -483,6 +520,7 @@ mod tests {
                 baseline_registry: None,
                 cue_file: None,
                 cue_policy_file: None,
+                    cue_baseline_file: None,
                 policy: PolicyArgs {
                     ..Default::default()
                 },

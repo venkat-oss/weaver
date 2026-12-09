@@ -34,6 +34,7 @@ import "list"
 	sampling_relevant?: bool
 }
 #SourceSpan: {
+	annotations?: #SpanPolicyAnnotations
 	#HasAssociations
 	type: string & !=""
 	kind: #SpanKind
@@ -75,6 +76,11 @@ import "list"
 	}]
 }
 
+#SourceSpanRefinement: {
+	#SpanRefinement
+	id: string & !=""
+}
+
 #SourceEventRefinement: {
 	#EventRefinement
 	id: string & !=""
@@ -88,6 +94,7 @@ source: close({
 	events: *[] | [...#SourceEvent]
 	entities: *[] | [...#SourceEntity]
 	event_refinements: *[] | [...#SourceEventRefinement]
+	span_refinements: *[] | [...#SourceSpanRefinement]
 })
 
 _attributeKeys: [for a in source.attributes {a.key}] & list.UniqueItems()
@@ -97,6 +104,8 @@ _refKeys: {
 		("\(i)"): [for a in m.attributes {a.ref}] & list.UniqueItems()
 	}
 }
+
+_spanRefinementIDs: [for r in source.span_refinements {r.id}] & list.UniqueItems()
 
 _spanTypes: [for span in source.spans {span.type}] & list.UniqueItems()
 _spanRefs: {
@@ -194,6 +203,11 @@ registry: {
 					}
 				}
 			}
+		}
+	}
+	span_refinements: {
+		for i, id in _spanRefinementIDs {
+			(id): {for k, v in source.span_refinements[i] if k != "id" {(k): v}}
 		}
 	}
 	event_refinements: {

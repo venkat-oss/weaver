@@ -74,6 +74,17 @@
       "description": "Validate a semantic convention registry against policies and schema rules.",
       "type": "object",
       "properties": {
+        "cue_baseline_file": {
+          "description": "Separate baseline CUE registry source for span removal checks.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
         "cue_file": {
           "description": "Standalone CUE registry source (repeat for multiple files).",
           "type": [

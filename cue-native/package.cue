@@ -159,6 +159,18 @@ _resolvedSpans: [
 	},
 ]
 
+_spanWireByName: {for span in _resolvedSpans {(span.type): span}}
+_spanRefinementWire: {
+	for span in _resolvedSpans {(span.type): span & {id: span.type}}
+	for refinementID, refinement in normalizedSpanRefinements {
+		(refinementID): {
+			id: refinementID
+			for field, value in _spanWireByName[refinement.parent] if field != "annotations" {(field): value}
+			if len(refinement.annotations) > 0 {annotations: refinement.annotations}
+		}
+	}
+}
+
 _eventKeys: list.SortStrings([for k, _ in eventOutput {k}])
 _resolvedEvents: [
 	for n in _eventKeys {
@@ -246,7 +258,7 @@ publicationArtifacts: {
 			entities: _resolvedEntities
 		}
 		refinements: {
-			spans: [for s in _resolvedSpans {s & {id: s.type}}]
+			spans: [for id in list.SortStrings([for id, _ in _spanRefinementWire {id}]) {_spanRefinementWire[id]}]
 			metrics: [for m in _resolvedMetrics {m & {id: m.name}}]
 			events: [for id in list.SortStrings([for id, _ in _eventRefinementWire {id}]) {_eventRefinementWire[id]}]
 			entities: [for e in _resolvedEntities {e & {id: e.type}}]

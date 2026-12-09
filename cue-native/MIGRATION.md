@@ -11,7 +11,7 @@ their semantic-convention decisions to CUE where they actually consume them.
 | --- | --- | --- |
 | `weaver` | Rust host | Keep CLI parsing and configuration plumbing; audit defaults and diagnostics after cutover. |
 | `weaver registry` | Rust host | Keep dispatch; remove alternate execution paths only once their workflows have replacements. |
-| `weaver registry check` | Partial | CUE v2 check and scoped policy. Baseline comparison, richer registry contracts, and policy coverage remain. |
+| `weaver registry check` | Partial | CUE v2 check and scoped policy, including span removals against a separate CUE baseline. Broader comparisons and policy coverage remain. |
 | `weaver registry generate` | Partial | CUE registry index and metric/attribute namespace pages match complete stock v2 fixture trees in scope. Attribute groups, richer namespaces, examples, external generators, and template compatibility remain. |
 | `weaver registry resolve` | Legacy deprecated | Decide the retirement or compatibility path with an explicit diagnostic and package replacement. |
 | `weaver registry search` | Legacy deprecated | Decide its retirement or route it to the CUE-resolved model; do not silently drop it. |
@@ -45,8 +45,9 @@ their semantic-convention decisions to CUE where they actually consume them.
    with nonempty expected findings. `qualify-markdown-oracle.sh` has qualified
    the stock Markdown half at packages commit `40f1609` (nine generation
    cases and four snippet cases), and verified a native link projection
-   for the cross-registry fixture. Full native corpus parity and policy qualification
-   are separate, open gates.
+   for the cross-registry fixture. The pinned public span-refinement case
+   also matches all five native compatibility findings. Full native corpus
+   parity and broader policy coverage remain open.
 3. Record dependency reachability, lockfile, target, feature flags, CUE runtime
    version, and a clean release build. A CUE flag bypass is not removal.
    Audit MiniJinja, jaq and Regorus individually, including diagnostic and

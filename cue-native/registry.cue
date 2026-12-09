@@ -90,7 +90,18 @@ _declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
 	sampling_relevant?: bool
 }
 
+#SpanPolicyAnnotations: {
+	compatibility?: {policy_exceptions: [...string]}
+	stability?: {policy_exceptions: [...string]}
+}
+
+#SpanRefinement: {
+	ref:          string & !=""
+	annotations?: #SpanPolicyAnnotations
+}
+
 #Span: {
+	annotations?: #SpanPolicyAnnotations
 	#HasAssociations
 	kind: #SpanKind
 	name: {note: string & !=""}
@@ -206,6 +217,7 @@ registry: close({
 	attributes: [string]: #Attribute
 	metrics: {[string]: #Metric}
 	spans: {[string & !=""]: #Span}
+	span_refinements: {[string & !=""]: #SpanRefinement}
 	events: {[string & !=""]: #Event}
 	entities: {[string & !=""]: #Entity}
 	event_refinements: {[string & !=""]: #EventRefinement}
@@ -728,3 +740,29 @@ eventRefinementOutput: {
 		(id): (#EventRefinementProjection & {base: eventOutput[refinement.ref], input: refinement}).value
 	}
 }
+
+// Local annotation-only refinements inherit the span and replace only the
+// explicitly supplied policy-exception lists, per annotation namespace.
+normalizedSpanRefinements: {
+	for raw, refinement in registry.span_refinements {
+		let id = strings.TrimPrefix(raw, "span.")
+		(id): {
+			sourceID:  raw
+			_nonEmpty: id & !=""
+			parent:    string
+			let names = [for name, _ in registry.spans {name}]
+			if list.Contains(names, refinement.ref) {parent: refinement.ref}
+			if !list.Contains(names, refinement.ref) {parent: strings.TrimPrefix(refinement.ref, "span.")}
+			_parentExists: true & list.Contains(names, parent)
+			_distinct:     false & list.Contains(names, id)
+			let base = spanOutput[parent]
+			let annotationNames = [for field, value in refinement if field == "annotations" for k, _ in value {k}]
+			annotations: {
+				for field, value in base if field == "annotations" for k, v in value if !list.Contains(annotationNames, k) {(k): v}
+				for field, value in refinement if field == "annotations" for k, v in value {(k): v}
+			}
+		}
+	}
+}
+
+listBaselineSpanTypes: list.SortStrings([for name, _ in spanOutput {name}])
