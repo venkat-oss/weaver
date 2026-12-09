@@ -25,7 +25,7 @@ use weaver_common::vdir::{VirtualDirectory, VirtualDirectoryLoader, VirtualDirec
 use weaver_config::{WeaverCommand, WeaverConfig as ProjectWeaverConfig};
 use weaver_macros::weaver_command;
 
-/// Generate artifacts from a semantic convention registry using Jinja templates.
+/// Generate artifacts from a semantic convention registry.
 #[weaver_command(section = "generate")]
 #[derive(Debug, Args, WeaverCommand)]
 pub struct RegistryGenerateArgs {
@@ -63,12 +63,12 @@ pub struct RegistryGenerateArgs {
     #[shared(registry)]
     registry: RegistryArgs,
 
-    /// Standalone registry source for the cue-metric-markdown target. Can be repeated.
+    /// Standalone registry source for CUE Markdown targets. Can be repeated.
     #[arg(long, conflicts_with = "registry")]
     #[config]
     cue_file: Option<Vec<PathBuf>>,
 
-    /// CUE policy for the cue-metric-markdown target, instead of Rego.
+    /// CUE policy for CUE Markdown targets, instead of Rego.
     #[arg(long)]
     #[config]
     cue_policy_file: Option<PathBuf>,
@@ -102,36 +102,58 @@ pub(crate) fn parse_key_val(s: &str) -> Result<(String, Value), Error> {
     Ok((s[..pos].to_string(), value))
 }
 
+#[derive(Default, serde::Deserialize)]
+struct MarkdownPages {
+    attributes: BTreeMap<String, String>,
+    metrics: BTreeMap<String, String>,
+    index: Option<String>,
+}
+
 #[expect(
     clippy::create_dir,
     reason = "reserve fresh output without overwriting"
 )]
-fn generate_cue_metric_markdown(
+fn generate_cue_markdown(
     files: &[PathBuf],
     policy: Option<&Path>,
     output: &Path,
+    include_index: bool,
 ) -> Result<ExitDirectives, DiagnosticMessages> {
-    let cue = CueRegistry::snapshot(
-        files,
-        policy,
-        &[(
-            "metric_markdown.cue",
-            include_str!("../../cue-native/metric-markdown.cue"),
-        )],
-    )?;
+    let mut projections = vec![(
+        "metric_markdown.cue",
+        include_str!("../../cue-native/metric-markdown.cue"),
+    )];
+    if include_index {
+        projections.push((
+            "registry_markdown.cue",
+            include_str!("../../cue-native/registry-markdown.cue"),
+        ));
+    }
+    let cue = CueRegistry::snapshot(files, policy, &projections)?;
     let warnings = cue.validate()?;
-    let pages: BTreeMap<String, String> = cue.export("metricMarkdown")?;
+    let pages: MarkdownPages = if include_index {
+        cue.export("registryMarkdown")?
+    } else {
+        MarkdownPages {
+            metrics: cue.export("metricMarkdown")?,
+            ..Default::default()
+        }
+    };
     // Treat the projection's keys as data, not arbitrary output paths.
-    if pages.is_empty()
-        || pages.keys().any(|key| {
-            !key.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-                || !key
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-        })
+    if (!include_index && pages.metrics.is_empty())
+        || pages
+            .attributes
+            .keys()
+            .chain(pages.metrics.keys())
+            .any(|key| {
+                !key.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+                    || !key
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            })
     {
         return Err(cue_error(
-            "expected non-empty Markdown with safe metric namespace names",
+            "expected non-empty Markdown with safe namespace names",
         ));
     }
     let write_error = |path: &Path, error: std::io::Error| Error::OutputWrite {
@@ -142,18 +164,25 @@ fn generate_cue_metric_markdown(
         fs::create_dir_all(parent).map_err(|e| write_error(parent, e))?;
     }
     fs::create_dir(output).map_err(|e| write_error(output, e))?;
-    let metrics = output.join("metrics");
-    fs::create_dir(&metrics).map_err(|e| write_error(&metrics, e))?;
-    for (namespace, content) in pages {
-        let path = metrics.join(format!("{namespace}.md"));
-        fs::File::create_new(&path)
+    let write_page = |path: &Path, content: &str| {
+        fs::File::create_new(path)
             .and_then(|mut file| file.write_all(content.as_bytes()))
-            .map_err(|e| write_error(&path, e))?;
+            .map_err(|e| write_error(path, e))
+    };
+    for (subdir, group) in [("attributes", pages.attributes), ("metrics", pages.metrics)] {
+        if group.is_empty() {
+            continue;
+        }
+        let dir = output.join(subdir);
+        fs::create_dir(&dir).map_err(|e| write_error(&dir, e))?;
+        for (namespace, content) in group {
+            write_page(&dir.join(format!("{namespace}.md")), &content)?;
+        }
     }
-    log_success(format!(
-        "Metric Markdown generated in `{}`",
-        output.display()
-    ));
+    if let Some(index) = pages.index {
+        write_page(&output.join("registry.md"), &index)?;
+    }
+    log_success(format!("Markdown generated in `{}`", output.display()));
     Ok(ExitDirectives {
         exit_code: 0,
         warnings,
@@ -168,9 +197,12 @@ pub(crate) fn command(
 ) -> Result<ExitDirectives, DiagnosticMessages> {
     let cmd_config = load_config(args, cfg)?;
     let config = &cmd_config.config;
-    if config.target == "cue-metric-markdown" {
+    if matches!(
+        config.target.as_str(),
+        "cue-metric-markdown" | "cue-registry-markdown"
+    ) {
         let Some(files) = &config.cue_file else {
-            return Err(cue_error("cue-metric-markdown requires --cue-file"));
+            return Err(cue_error(format!("{} requires --cue-file", config.target)));
         };
         if config.templates != "templates"
             || args.template_config.is_some()
@@ -180,7 +212,7 @@ pub(crate) fn command(
             || cfg.is_some_and(|c| c.template != Default::default())
         {
             return Err(cue_error(
-                "cue-metric-markdown does not accept Jinja templates, parameters, or --future",
+                "CUE Markdown targets do not accept Jinja templates, parameters, or --future",
             ));
         }
         let cue_policy = config.cue_policy_file.as_deref();
@@ -193,11 +225,16 @@ pub(crate) fn command(
             &args.policy,
             cfg,
         )?;
-        return generate_cue_metric_markdown(files, cue_policy, &config.output);
+        return generate_cue_markdown(
+            files,
+            cue_policy,
+            &config.output,
+            config.target == "cue-registry-markdown",
+        );
     }
     if config.cue_file.is_some() || config.cue_policy_file.is_some() {
         return Err(cue_error(
-            "CUE inputs require the cue-metric-markdown target",
+            "CUE inputs require cue-metric-markdown or cue-registry-markdown",
         ));
     }
     info!(
