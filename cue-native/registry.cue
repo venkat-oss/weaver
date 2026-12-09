@@ -145,12 +145,18 @@ import (
 #Associations: [...#Association]
 
 _declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
+_entityRefinementIDs: [
+	for raw, _ in registry.entity_refinements {strings.TrimPrefix(raw, "entity.")},
+] & list.UniqueItems()
+_localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinementIDs])
 #ResolveAssociation: {
 	input: #Association
 	value: {
 		if (input & string) != _|_ {
-			type:    input & string
-			_exists: true & list.Contains(_declaredEntityTypes, type)
+			type: input & string
+			if !list.Contains(_localEntityAssociationIDs, type) {
+				_exists: error("unresolved entity association \(type)")
+			}
 		}
 		if (input & {...}) != _|_ {
 			for op, items in (input & {...}) {
@@ -373,6 +379,22 @@ _declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
 	description: [string]: #Reference
 }
 
+#EntityIdentityPatch: {
+	ref:       string & !=""
+	brief?:    string & !=""
+	note?:     string
+	examples?: #Examples
+}
+#EntityRefinement: {
+	ref: string & !=""
+	identity?: [...#EntityIdentityPatch]
+	description?: [...(#GroupAttributeRef | #AttributeRemoval)]
+	brief?:      string & !=""
+	note?:       string
+	stability?:  "stable" | "development"
+	deprecated?: #V2Deprecation
+}
+
 #EventRefinement: {
 	ref:                  string & !=""
 	brief?:               string & !=""
@@ -467,6 +489,7 @@ registry: close({
 	span_refinements: {[string & !=""]: #SpanRefinement}
 	events: {[string & !=""]: #Event}
 	entities: {[string & !=""]: #Entity}
+	entity_refinements: [string & !=""]: #EntityRefinement
 	event_refinements: {[string & !=""]: #EventRefinement}
 	attribute_dependency?:     #SchemaURL
 	group_dependency?:         #GroupDependency
@@ -1381,6 +1404,74 @@ _semanticEntities: {
 	}
 }
 
+// The identity set is immutable, but existing components can override
+// descriptive fields. Association IDs identify the refinement; the
+// embedded entity keeps the parent's concrete type.
+#RefinedEntity: {
+	base:     #ResolvedEntity
+	patch:    #EntityRefinement
+	consumer: string
+	let identityKeys = [for item in base.identity {item.key}]
+	let overlays = [for field, items in patch if field == "identity" for item in items {item}]
+	let overlayKeys = [for item in overlays {item.ref}]
+	let descEdits = [for field, items in patch if field == "description" for item in items {item}]
+	value: #ResolvedEntity & {
+		if !list.UniqueItems(overlayKeys) {error("duplicate identifying attribute patch in \(consumer)")}
+		for key in overlayKeys if !list.Contains(identityKeys, key) {
+			error("attribute \(key) cannot become an identifying attribute in \(consumer)")
+		}
+		for edit in descEdits for field, key in edit
+		if (field == "ref" || field == "unref") && list.Contains(identityKeys, key) {
+			error("identifying attribute \(key) cannot move to or be removed via description in \(consumer)")
+		}
+		let changed = [for field, _ in patch if list.Contains(["brief", "note", "stability", "deprecated"], field) {field}]
+		for field, val in base if field != "identity" && field != "description" && !list.Contains(changed, field) {(field): val}
+		for field, val in patch if list.Contains(changed, field) {(field): val}
+		identity: [
+			for component in base.identity {
+				if !list.Contains(overlayKeys, component.key) {component}
+				for change in overlays if change.ref == component.key {
+					let supplied = [for field, _ in change {field}]
+					for field, val in component if !list.Contains(supplied, field) {(field): val}
+					for field, val in change if field != "ref" {(field): val}
+					examples?: (#TypedAttributeExamples & {kind: component.type}).value
+				}
+			},
+		]
+		description: (#RefineSignalAttributes & {
+			parent:       base.description
+			instructions: descEdits
+			consumer:     consumerAlias
+			excluded:     false
+		}).value
+	}
+	let consumerAlias = consumer
+}
+_semanticEntityRefinements: {
+	for raw, decl in registry.entity_refinements {
+		let id = strings.TrimPrefix(raw, "entity.")
+		let sourceRef = decl.ref
+		let baseType = {
+			if list.Contains(_declaredEntityTypes, sourceRef) {sourceRef}
+			if !list.Contains(_declaredEntityTypes, sourceRef) {strings.TrimPrefix(sourceRef, "entity.")}
+		}
+		(id): {
+			if id == "" || list.Contains(_declaredEntityTypes, id) {
+				error("invalid or conflicting entity refinement id \(raw)")
+			}
+			if !list.Contains(_declaredEntityTypes, baseType) {
+				error("entity refinement \(raw) requires a local base parent: \(sourceRef)")
+			}
+			if list.Contains(_declaredEntityTypes, baseType) {
+				sourceID:    raw
+				parent:      baseType
+				declaration: decl
+				resolved: (#RefinedEntity & {base: _semanticEntities[baseType], patch: decl, consumer: id}).value
+			}
+		}
+	}
+}
+
 #EventRefinementProjection: {
 	base: {...}
 	input: #EventRefinement
@@ -1597,6 +1688,12 @@ publication?: #Publication
 			declaration: #SpanRefinement
 			resolved:    #ResolvedSpan
 		}
+		entities?: [string]: {
+			sourceID:    string
+			parent:      string
+			declaration: #EntityRefinement
+			resolved:    #ResolvedEntity
+		}
 		events: [string]: {
 			parent: string
 			overrides: [...("brief" | "entity_associations")] & list.UniqueItems()
@@ -1703,6 +1800,7 @@ resolvedRegistry: #ResolvedRegistry & {
 	refinements: {
 		if len(_metricRefinementIDs) > 0 {metrics: _semanticMetricRefinements}
 		spans: _semanticSpanRefinements
+		if len(_entityRefinementIDs) > 0 {entities: _semanticEntityRefinements}
 		events: {
 			for id, decl in registry.event_refinements {
 				(id): {

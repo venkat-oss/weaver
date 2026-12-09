@@ -97,6 +97,10 @@ import "list"
 	id: string & !=""
 }
 
+#SourceEntityRefinement: {
+	#EntityRefinement
+	id: string & !=""
+}
 source: close({
 	file_format: "definition/2"
 	attributes: *[] | [...#SourceAttribute]
@@ -108,6 +112,7 @@ source: close({
 	metric_refinements: *[] | [...#SourceMetricRefinement]
 	event_refinements: *[] | [...#SourceEventRefinement]
 	span_refinements: *[] | [...#SourceSpanRefinement]
+	entity_refinements: *[] | [...#SourceEntityRefinement]
 })
 
 _attributeKeys: [for a in source.attributes {a.key}] & list.UniqueItems()
@@ -124,6 +129,7 @@ _refKeys: {
 		if entry.ref_group != _|_ || entry.brief != _|_ || entry.requirement_level == _|_ {true}]) > 0
 }
 _sourceMetricRefinementIDs: [for r in source.metric_refinements {r.id}] & list.UniqueItems()
+_sourceEntityRefinementIDs: [for r in source.entity_refinements {r.id}] & list.UniqueItems()
 _spanRefinementIDs: [for r in source.span_refinements {r.id}] & list.UniqueItems()
 
 _spanTypes: [for span in source.spans {span.type}] & list.UniqueItems()
@@ -241,6 +247,11 @@ registry: {
 			(id): {for k, v in source.span_refinements[i] if k != "id" {(k): v}}
 		}
 	}
+	entity_refinements: {
+		for i, id in _sourceEntityRefinementIDs {
+			(id): {for k, v in source.entity_refinements[i] if k != "id" {(k): v}}
+		}
+	}
 	event_refinements: {
 		for i, id in _eventRefinementIDs {
 			(id): {for k, v in source.event_refinements[i] if k != "id" {(k): v}}
@@ -255,6 +266,7 @@ importedSignals: {
 	spans:   resolvedRegistry.spans
 	events:  resolvedRegistry.events
 	if len(_entityTypes) > 0 {entities: resolvedRegistry.entities}
+	if len(_sourceEntityRefinementIDs) > 0 {entity_refinements: resolvedRegistry.refinements.entities}
 	if len(_eventRefinementIDs) > 0 {
 		event_refinements: {for id, ref in resolvedRegistry.refinements.events {(id): ref.resolved}}
 	}

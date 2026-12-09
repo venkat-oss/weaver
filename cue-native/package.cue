@@ -88,6 +88,19 @@ _entityDescriptionInputs: {
 }
 _entityUseRows: (#SignalCatalogRows & {signals: _entityDescriptionInputs}).rows
 
+_publicationEntityRefinements: json.Unmarshal(json.Marshal({
+	for kind, refs in resolvedRegistry.refinements if kind == "entities" {refs}
+}))
+_entityRefinementDescriptionInputs: {
+	for id, ref in _publicationEntityRefinements {(id): attributes: ref.resolved.description}
+}
+_entityRefinementUseRows: (#SignalCatalogRows & {signals: _entityRefinementDescriptionInputs}).rows
+_entityRefinementIdentityRows: [
+	for _, ref in _publicationEntityRefinements for component in ref.resolved.identity {
+		(#BoundCatalogRow & {attributeKey: component.key, bound: component}).value
+	},
+]
+
 _spanLinkCatalogRows: [
 	for spanSet in [resolvedRegistry.spans, _spanRefinementSignals] for _, span in spanSet
 	for field, links in span if field == "links" for link in links for attr in link.attributes {
@@ -121,7 +134,8 @@ _spanLinkCatalogRows: [
 _entries: {
 	for _, a in _baseRows {((#CatalogKey & {row: a}).key): a}
 	for a in _spanLinkCatalogRows {((#CatalogKey & {row: a}).key): a}
-	for groups in [_useRows, _spanUseRows, _spanRefinementUseRows, _eventUseRows, _entityUseRows, _groupUseRows, _metricRefinementUseRows] for _, rows in groups {
+	for a in _entityRefinementIdentityRows {((#CatalogKey & {row: a}).key): a}
+	for groups in [_useRows, _spanUseRows, _spanRefinementUseRows, _eventUseRows, _entityUseRows, _entityRefinementUseRows, _groupUseRows, _metricRefinementUseRows] for _, rows in groups {
 		for _, a in rows {((#CatalogKey & {row: a}).key): a}
 	}
 }
@@ -303,28 +317,53 @@ _eventRefinementWire: {
 		}
 	}
 }
+#EntityWireProjection: {
+	input: #ResolvedEntity
+	requirement: {requirement_level?: #SignalRequirement}
+	rows: {...}
+	value: {
+		for k, v in input if !list.Contains(["identity", "description", "requirement_level"], k) {(k): v}
+		for k, v in requirement if k == "requirement_level" {(k): v}
+		identity: [
+			for component in input.identity {
+				let boundRow = (#BoundCatalogRow & {attributeKey: component.key, bound: component}).value
+				_index[(#CatalogKey & {row: boundRow}).key]
+			},
+		]
+		let keys = list.SortStrings([for k, _ in input.description {k}])
+		if len(keys) > 0 {
+			description: [
+				for key in keys {
+					base:              _index[(#CatalogKey & {row: rows[key]}).key]
+					requirement_level: input.description[key].requirement_level
+				},
+			]
+		}
+	}
+}
 _entityKeys: list.SortStrings([for k, _ in resolvedRegistry.entities {k}])
 _resolvedEntities: [
 	for n in _entityKeys {
-		let entity = resolvedRegistry.entities[n]
-		{
-			for k, v in entity if !list.Contains(["identity", "description", "requirement_level"], k) {(k): v}
-			for k, v in resolvedRegistry.explicit_requirements.entities[n] if k == "requirement_level" {(k): v}
-			identity: [for component in entity.identity let key = component.key {_index[(#CatalogKey & {row: _baseRows[key]}).key]}]
-			let keys = list.SortStrings([for k, _ in entity.description {k}])
-			if len(keys) > 0 {
-				description: [
-					for key in keys {
-						{
-							base:              _index[(#CatalogKey & {row: _entityUseRows[n][key]}).key]
-							requirement_level: entity.description[key].requirement_level
-						}
-					},
-				]
-			}
-		}
+		(#EntityWireProjection & {
+			input:       resolvedRegistry.entities[n]
+			requirement: resolvedRegistry.explicit_requirements.entities[n]
+			rows:        _entityUseRows[n]
+		}).value
 	},
 ]
+_entityRefinementWire: {
+	for entity in _resolvedEntities {(entity.type): entity & {id: entity.type}}
+	for refinementID, refinement in _publicationEntityRefinements {
+		(refinementID): {
+			id: refinementID
+			(#EntityWireProjection & {
+				input:       refinement.resolved
+				requirement: resolvedRegistry.explicit_requirements.entities[refinement.parent]
+				rows:        _entityRefinementUseRows[refinementID]
+			}).value
+		}
+	}
+}
 
 // Only emit an adjacency when known from supplied package facts. A direct
 // attribute projection does not claim the provider's graph is known here.
@@ -360,7 +399,7 @@ publicationArtifacts: {
 			spans: [for id in list.SortStrings([for id, _ in _spanRefinementWire {id}]) {_spanRefinementWire[id]}]
 			metrics: [for id in list.SortStrings([for id, _ in _metricRefinementWire {id}]) {_metricRefinementWire[id]}]
 			events: [for id in list.SortStrings([for id, _ in _eventRefinementWire {id}]) {_eventRefinementWire[id]}]
-			entities: [for e in _resolvedEntities {e & {id: e.type}}]
+			entities: [for id in list.SortStrings([for id, _ in _entityRefinementWire {id}]) {_entityRefinementWire[id]}]
 		}
 	}
 }

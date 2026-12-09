@@ -195,6 +195,22 @@ preserves links, while the stock-compatible Forge materialized projection
 omits them. Dependency-sourced links and arbitrary link annotations are
 not covered.
 
+## Local entity refinements
+
+A refinement publishes its normalized ID separately from its embedded base
+entity type. Local association targets can name that normalized refinement
+ID. Stock Weaver v0.29.0 refuses the authored `entity.`-prefixed ID in an
+association, even though the prefix is accepted in authored refinement IDs
+and parent references. The canonical model preserves the authored ID.
+
+An identifying patch may replace metadata on an existing component but not
+change which keys identify the entity. Description changes can patch, add, or
+remove descriptive bindings under the normal removal rules, never promote or
+demote identity keys. The package projects separate catalog rows for
+refined metadata and leaves the base unchanged. This scope excludes
+dependency parents, refinement chains, arbitrary annotations, and additional
+Forge/stats/diff parity for explicit entity refinements.
+
 ## Pinned external public groups
 
 The group reader takes an explicit local package directory and group ID.
