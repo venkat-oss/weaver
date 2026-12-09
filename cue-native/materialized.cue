@@ -36,7 +36,8 @@ materialized: {
 	spans: [
 		for _, span in resolvedRegistry.spans {
 			{
-				for k, v in span if k != "attributes" {(k): v}
+				// Stock Forge models span attributes but does not expose links.
+				for k, v in span if k != "attributes" && k != "links" {(k): v}
 				attributes: [for attributeKey, a in span.attributes {{key: attributeKey, a}}]
 			}
 		},

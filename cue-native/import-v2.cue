@@ -47,6 +47,7 @@ import "list"
 	note?:              string
 	requirement_level?: #SignalRequirement
 	attributes: *[] | [...#SourceSpanAttribute]
+	links?: [...#SpanLink]
 }
 
 #SourceEvent: {

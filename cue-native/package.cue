@@ -40,26 +40,30 @@ _baseRows: {
 		(k): #CatalogRow & {key: k, v}
 	}
 }
+#BoundCatalogRow: {
+	attributeKey: string
+	bound: {...}
+	value: #CatalogRow & {
+		key: attributeKey
+		for field, val in bound if !list.Contains(["key", "requirement_level", "sampling_relevant", "provenance"], field) {
+			(field): val
+		}
+		for field, val in bound if field == "provenance" {
+			provenance: source: _dependencyIndices[val.source]
+		}
+	}
+}
 #SignalCatalogRows: {
 	signals: {...}
 	rows: {
 		for id, signal in signals {
 			(id): {
 				for k, attr in signal.attributes {
-					(k): #CatalogRow & {
-						key: k
-						for field, value in attr if !list.Contains(["requirement_level", "sampling_relevant", "provenance"], field) {
-							(field): value
-						}
-						for field, value in attr if field == "provenance" {
-							provenance: source: _dependencyIndices[value.source]
-						}
-					}
+					(k): (#BoundCatalogRow & {attributeKey: k, bound: attr}).value
 				}
 			}
 		}
 	}
-
 }
 
 _groupUseRows: (#SignalCatalogRows & {signals: _publicAttributeGroups}).rows
@@ -83,6 +87,13 @@ _entityDescriptionInputs: {
 	for id, entity in resolvedRegistry.entities {(id): attributes: entity.description}
 }
 _entityUseRows: (#SignalCatalogRows & {signals: _entityDescriptionInputs}).rows
+
+_spanLinkCatalogRows: [
+	for spanSet in [resolvedRegistry.spans, _spanRefinementSignals] for _, span in spanSet
+	for field, links in span if field == "links" for link in links for attr in link.attributes {
+		(#BoundCatalogRow & {attributeKey: attr.key, bound: attr}).value
+	},
+]
 
 // Catalog identity is independent of the CUE declaration order, including
 // when the same row reaches the catalog through a use-site projection.
@@ -109,6 +120,7 @@ _entityUseRows: (#SignalCatalogRows & {signals: _entityDescriptionInputs}).rows
 // canonical key but require a separate catalog row.
 _entries: {
 	for _, a in _baseRows {((#CatalogKey & {row: a}).key): a}
+	for a in _spanLinkCatalogRows {((#CatalogKey & {row: a}).key): a}
 	for groups in [_useRows, _spanUseRows, _spanRefinementUseRows, _eventUseRows, _entityUseRows, _groupUseRows, _metricRefinementUseRows] for _, rows in groups {
 		for _, a in rows {((#CatalogKey & {row: a}).key): a}
 	}
@@ -196,10 +208,26 @@ _metricRefinementWire: {
 	requirement: {requirement_level?: #SignalRequirement}
 	rows: {...}
 	value: {
-		for k, v in input if !list.Contains(["attributes", "requirement_level", "entity_associations"], k) {(k): v}
+		for k, v in input if !list.Contains(["attributes", "links", "requirement_level", "entity_associations"], k) {(k): v}
 		for k, v in requirement if k == "requirement_level" {(k): v}
 		for k, refs in input if k == "entity_associations" && len(refs) > 0 {
 			(k): [for association in refs {(#WireAssociation & {input: association}).value}]
+		}
+		for field, boundLinks in input if field == "links" {
+			links: [
+				for link in boundLinks {
+					for k, v in link if k != "attributes" {(k): v}
+					if len(link.attributes) > 0 {
+						attributes: [
+							for attr in link.attributes {
+								let boundRow = (#BoundCatalogRow & {attributeKey: attr.key, bound: attr}).value
+								base:              _index[(#CatalogKey & {row: boundRow}).key]
+								requirement_level: attr.requirement_level
+							},
+						]
+					}
+				},
+			]
 		}
 		let keys = list.SortStrings([for k, _ in input.attributes {k}])
 		if len(keys) > 0 {

@@ -11,26 +11,37 @@ expected: _
 	pkg: _
 	// Catalog indices are package-local identities. Compare the rows each use
 	// resolves to, not the integers or the producer's catalog ordering.
+	#Uses: {
+		refs: [...]
+		value: [
+			for a in refs {
+				attribute: pkg.attribute_catalog[a.base]
+				for key, value in a if key != "base" {(key): value}
+			},
+		]
+	}
 	#Signals: {
 		signals: _
 		result: [
 			for m in signals {
-				{
-					for k, v in m if k != "attributes" {(k): v}
-					for k, refs in m if k == "attributes" {
-						attributes: [
-							for a in refs {
-								{
-									attribute: pkg.attribute_catalog[a.base]
-									for key, value in a if key != "base" {(key): value}
-								}
-							},
-						]
-					}
+				for k, v in m if k != "attributes" && k != "links" {(k): v}
+				for k, items in m if k == "attributes" {
+					attributes: (#Uses & {refs: items}).value
+				}
+				for k, entries in m if k == "links" {
+					links: [
+						for link in entries {
+							for field, val in link if field != "attributes" {(field): val}
+							for field, items in link if field == "attributes" {
+								attributes: (#Uses & {refs: items}).value
+							}
+						},
+					]
 				}
 			},
 		]
 	}
+
 	#Entities: {
 		entities: [...]
 		result: [

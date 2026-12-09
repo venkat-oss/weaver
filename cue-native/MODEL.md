@@ -180,8 +180,20 @@ inline overrides. A removed optional key can therefore invalidate the
 inherited template, and a new group binding can satisfy a replacement
 template. Packaging indexes the refinement's own effective rows rather
 than copying its parent's indices. The stock-package oracle covers both positive and
-negative cases. Dependency-sourced parents, span
-links, and additional refinement metadata remain outside this scope.
+negative cases. Dependency-sourced parents and additional refinement
+metadata remain outside this scope.
+
+## Local span links
+
+Links target concrete local span definitions, not refinement IDs or other
+signal kinds. The model preserves link order and attribute use order, and
+keeps authored links separately from effective bindings. Link attributes have
+their own requirement and catalog row and cannot declare sampling relevance.
+A refinement inherits links unchanged: a link binding cannot satisfy a
+span-name placeholder after the span-level binding is removed. The package
+preserves links, while the stock-compatible Forge materialized projection
+omits them. Dependency-sourced links and arbitrary link annotations are
+not covered.
 
 ## Pinned external public groups
 

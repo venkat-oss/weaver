@@ -332,6 +332,13 @@ _declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
 	}
 }
 
+#SpanLink: {
+	ref:    string & !=""
+	brief?: string
+	note?:  string
+	attributes?: [...#GroupAttributeRef]
+}
+
 #Span: {
 	deprecated?:  #V2Deprecation
 	annotations?: #SpanPolicyAnnotations
@@ -343,6 +350,7 @@ _declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
 	note?:              string
 	requirement_level?: #SignalRequirement
 	attributes: [string]: #SpanReference
+	links?: [...#SpanLink]
 }
 
 #Event: {
@@ -1268,11 +1276,45 @@ _semanticMetricRefinements: {
 	}
 }
 
+#ResolveSpanLink: {
+	input:    #SpanLink
+	consumer: string
+	let occurrences = [for field, entries in input if field == "attributes" for entry in entries {entry}]
+	let keys = [for entry in occurrences {entry.ref}]
+	value: #ResolvedSpanLink & {
+		if !list.Contains(_localSpanTypes, input.ref) {
+			error("span '\(input.ref)' (linked by \(consumer)) not found among local span definitions")
+		}
+		if !list.UniqueItems(keys) {
+			error("duplicate attribute ref on span '\(consumer)' link to '\(input.ref)'")
+		}
+		for field, val in input if field != "attributes" {(field): val}
+		attributes: [
+			for use in occurrences {
+				key: use.ref
+				if !list.Contains(_declaredAttributeKeys, use.ref) {
+					error("unresolved link attribute \(use.ref) on span \(consumer)")
+				}
+				if list.Contains(_declaredAttributeKeys, use.ref) {
+					(#ResolveAttribute & {
+						base: _effectiveAttributes[use.ref]
+						key:  use.ref
+						ref: #Reference & {
+							requirement_level: *"recommended" | #Requirement
+							for field, val in use if field != "ref" {(field): val}
+						}
+					}).value
+				}
+			}
+		]
+	}
+}
+
 _semanticSpans: {
 	for spanType, span in registry.spans {
 		(spanType): {
 			type: spanType
-			for k, v in span if !list.Contains(["name", "attributes", "requirement_level", "entity_associations"], k) {(k): v}
+			for k, v in span if !list.Contains(["name", "attributes", "links", "requirement_level", "entity_associations"], k) {(k): v}
 			requirement_level: *"recommended" | #SignalRequirement
 			for k, v in span if k == "requirement_level" {(k): v}
 			for k, refs in span if k == "entity_associations" {
@@ -1289,6 +1331,9 @@ _semanticSpans: {
 						for k, v in use if k == "sampling_relevant" {(k): v}
 					}
 				}
+			}
+			for field, authoredLinks in span if field == "links" && len(authoredLinks) > 0 {
+				links: [for link in authoredLinks {(#ResolveSpanLink & {input: link, consumer: spanType}).value}]
 			}
 			attributes: bound
 			name: (#SpanNameBindings & {
@@ -1453,6 +1498,13 @@ listBaselineSpanTypes: list.SortStrings([for name, _ in resolvedRegistry.spans {
 	attributes: [string]: #ResolvedAttributeUse
 }
 
+#ResolvedSpanLink: {
+	ref:    string & !=""
+	brief?: string
+	note?:  string
+	attributes: [...{#ResolvedAttributeUse, key: string & !=""}]
+}
+
 #ResolvedSpan: {
 	#ResolvedSignal
 	type:         string & !=""
@@ -1461,6 +1513,7 @@ listBaselineSpanTypes: list.SortStrings([for name, _ in resolvedRegistry.spans {
 	note?:        string
 	annotations?: #SpanPolicyAnnotations
 	entity_associations?: [...#ResolvedAssociation]
+	links?: [#ResolvedSpanLink, ...#ResolvedSpanLink]
 	attributes: [string]: {
 		#ResolvedAttributeUse
 		sampling_relevant?: bool
@@ -1507,6 +1560,7 @@ publication?: #Publication
 	}
 	external_attribute_groups?: [#SchemaURL]: [string]: [string]: #ResolvedAttributeUse
 	metric_attribute_entries?: [string]: #GroupEntries
+	span_link_declarations?: [string]: [...#SpanLink]
 	attribute_groups?: [string]: {
 		declaration: #AttributeGroup
 		exclusions: [...string]
@@ -1635,6 +1689,11 @@ resolvedRegistry: #ResolvedRegistry & {
 			}
 		}
 	}
+	let spanLinkSources = [for sourceID, span in registry.spans for field, declared in span if field == "links" {{id: sourceID, links: declared}}]
+	if len(spanLinkSources) > 0 {
+		span_link_declarations: {for entry in spanLinkSources {(entry.id): entry.links}}
+	}
+
 	explicit_requirements: {
 		metrics: _metricSourceRequirements
 		spans: {for id, item in registry.spans {(id): {for k, v in item if k == "requirement_level" {(k): v}}}}

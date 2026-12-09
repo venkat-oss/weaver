@@ -23,6 +23,11 @@ attribute_groups:
       - ref: lab.method
         requirement_level: required
 spans:
+  - type: lab.peer
+    kind: client
+    name: {note: Peer name.}
+    stability: stable
+    brief: The peer.
   - type: lab.request
     kind: server
     name:
@@ -36,6 +41,18 @@ spans:
       - ref: lab.service
         requirement_level: required
         sampling_relevant: true
+    links:
+      - ref: lab.peer
+        brief: A link.
+        note: Linked route.
+        attributes:
+          - ref: lab.service
+            examples: [edge]
+          - ref: lab.route
+            requirement_level: recommended
+            note: Link-only route note.
+      - ref: lab.peer
+        note: An unannotated binding list.
 span_refinements:
   - id: lab.note_only
     ref: span.lab.request

@@ -40,7 +40,7 @@ from pathlib import Path
 root = Path(sys.argv[1])
 wire = json.loads((root / "wire.json").read_text())
 model = json.loads((root / "semantic.json").read_text())
-base, = wire["registry"]["spans"]
+base, = [span for span in wire["registry"]["spans"] if span["type"] == "lab.request"]
 refs = {r["id"]: r for r in wire["refinements"]["spans"]}
 catalog = wire["attribute_catalog"]
 
@@ -52,10 +52,24 @@ assert base["name"]["templates"][0]["pattern"] == "GET {lab.route}/{lab.route} Ï
 assert base["name"]["templates"][0]["parts"][-1] == {"type": "literal", "value": " Ï€"}
 assert attributes(base)["lab.service"][0]["sampling_relevant"] is True
 assert "lab.route" in attributes(base)
+link, empty_link = base["links"]
+assert (link["ref"], link["note"], empty_link["ref"]) == ("lab.peer", "Linked route.", "lab.peer")
+assert [catalog[a["base"]]["key"] for a in link["attributes"]] == ["lab.service", "lab.route"]
+assert "attributes" not in empty_link
+assert all("sampling_relevant" not in a for a in link["attributes"])
+link_route, link_row = attributes(link)["lab.route"]
+assert link_route["requirement_level"] == "recommended"
+assert link_row["note"] == "Link-only route note."
+span_route, span_row = attributes(base)["lab.route"]
+assert span_route["requirement_level"] == "opt_in"
+assert "note" not in span_row
+assert attributes(link)["lab.service"][1]["examples"] == ["edge"]
+assert "requirement_level" not in model["span_link_declarations"]["lab.request"][0]["attributes"][0]
 assert refs["lab.inherit"]["name"] == base["name"]
 assert refs["lab.inherit"]["annotations"] == {"compatibility": {"policy_exceptions": ["span_missing"]}}
 assert refs["lab.note_only"]["name"] == {"note": "Replacement note."}
 assert set(attributes(refs["lab.note_only"])) == {"lab.service"}
+assert all(refs[key]["links"] == base["links"] for key in ["lab.inherit", "lab.note_only", "lab.group_name"])
 grouped = refs["lab.group_name"]
 assert "note" not in grouped["name"]
 assert grouped["name"]["templates"][0]["attributes"] == ["lab.method"]
@@ -70,7 +84,7 @@ assert decl["attributes"][0] == {"unref": "lab.route"}
 assert decl["attributes"][1] == {"ref_group": "lab.http"}
 PY
 
-for variant in inherited-name removed-group unbound-base required-removal malformed-braces bad-parts; do
+for variant in inherited-name removed-group unbound-base required-removal malformed-braces bad-parts refinement-target duplicate-link-key missing-link-key link-sampling; do
     case $variant in
         inherited-name) sed '/^    name: {note: Replacement note.}/d' "$model" >"$tmp/src/model.yaml" ;;
         removed-group) sed '/^      - ref_group: lab.http$/,+3d' "$model" >"$tmp/src/model.yaml" ;;
@@ -78,6 +92,10 @@ for variant in inherited-name removed-group unbound-base required-removal malfor
         required-removal) sed 's@unref: lab.route@unref: lab.service@' "$model" >"$tmp/src/model.yaml" ;;
         malformed-braces) sed 's@{lab.route}/{lab.route}@{{lab.route}}/{lab.route}@' "$model" >"$tmp/src/model.yaml" ;;
         bad-parts) sed 's@attribute: lab.method}@attribute: lab.route}@' "$model" >"$tmp/src/model.yaml" ;;
+        refinement-target) sed 's/ref: lab.peer/ref: lab.group_name/' "$model" >"$tmp/src/model.yaml" ;;
+        duplicate-link-key) sed '/^            note: Link-only route note.$/a\          - ref: lab.route' "$model" >"$tmp/src/model.yaml" ;;
+        missing-link-key) sed 's/^          - ref: lab.route$/          - ref: lab.unknown/' "$model" >"$tmp/src/model.yaml" ;;
+        link-sampling) sed '/^            note: Link-only route note.$/a\            sampling_relevant: false' "$model" >"$tmp/src/model.yaml" ;;
     esac
     if stock_package "stock-$variant" >"$tmp/stock-error" 2>&1; then
         echo "Stock unexpectedly accepted $variant" >&2
@@ -85,7 +103,11 @@ for variant in inherited-name removed-group unbound-base required-removal malfor
     fi
     # Preserve the source declaration at the import boundary so that the
     # package/check operation, not any test helper, runs the semantic gate.
-    import_model
+    if ! import_model >"$tmp/import-error" 2>&1; then
+        test "$variant" = link-sampling
+        grep -Fq sampling_relevant "$tmp/import-error"
+        continue
+    fi
     if native_package "native-$variant" >"$tmp/native-error" 2>&1; then
         echo "Native unexpectedly accepted $variant" >&2
         exit 1
@@ -95,6 +117,9 @@ for variant in inherited-name removed-group unbound-base required-removal malfor
         removed-group) needle=lab.method; context=lab.group_name ;;
         unbound-base) needle=lab.method; context=lab.request ;;
         required-removal) needle=lab.service; context=required ;;
+        refinement-target) needle=lab.group_name; context=lab.request ;;
+        duplicate-link-key) needle=lab.peer; context=lab.request ;;
+        missing-link-key) needle=lab.unknown; context=lab.request ;;
         *) needle=; context= ;;
     esac
     if [ -n "$needle" ]; then
@@ -106,4 +131,4 @@ for variant in inherited-name removed-group unbound-base required-removal malfor
     test ! -e "$tmp/native-$variant/resolved.yaml"
     test ! -e "$tmp/stock-$variant/resolved.yaml"
 done
-printf '%s\n' 'Span refinement parity: name validation after attribute composition, sampling presence, canonical bindings, and fail-closed diagnostics.'
+printf '%s\n' 'Span/link parity: effective name and attribute scopes, inherited ordered links, and fail-closed local target validation.'
