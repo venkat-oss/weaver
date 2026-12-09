@@ -1,0 +1,17 @@
+file_format: definition/2
+attributes:
+  - key: lab.same
+    type: int
+    brief: Provider definition.
+    examples: [7]
+    stability: stable
+attribute_groups:
+  - id: lab.group
+    visibility: public
+    brief: Provider group.
+    stability: stable
+    attributes:
+      - ref: lab.same
+        requirement_level: required
+        note: Provider note.
+        examples: [9]

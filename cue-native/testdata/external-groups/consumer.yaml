@@ -1,0 +1,44 @@
+file_format: definition/2
+attributes:
+  - key: lab.same
+    type: string
+    brief: Consumer definition.
+    examples: [canonical]
+    stability: stable
+metrics:
+  - name: lab.present
+    instrument: counter
+    unit: "1"
+    brief: Inherited key.
+    stability: stable
+    requirement_level: recommended
+    attributes:
+      - ref: lab.same
+        requirement_level: recommended
+        note: Parent note.
+        examples: [local]
+  - name: lab.absent
+    instrument: counter
+    unit: "1"
+    brief: No inherited key.
+    stability: stable
+    requirement_level: recommended
+  - name: lab.direct
+    instrument: counter
+    unit: "1"
+    brief: Direct group use.
+    stability: stable
+    requirement_level: recommended
+    attributes:
+      - ref_group: lab.group
+      - ref: lab.same
+        note: Direct inline note.
+metric_refinements:
+  - id: lab.present_ref
+    ref: lab.present
+    attributes:
+      - ref_group: lab.group
+  - id: lab.absent_ref
+    ref: lab.absent
+    attributes:
+      - ref_group: lab.group

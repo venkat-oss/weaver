@@ -176,6 +176,25 @@ _declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
 	note?:              string
 	examples?:          #Examples
 }
+
+// A published group provides a definition for a new slot and a separate
+// requirement patch for an inherited slot.
+#ExpandedGroupAttribute: {
+	#GroupAttributeRef
+	provider_base?: #ResolvedAttributeUse
+}
+#GroupDependency: {
+	schema_url: #SchemaURL
+	group:      string & !=""
+}
+#GroupProvider: {
+	#GroupDependency
+	attributes: [string & !=""]: {
+		#ResolvedAttributeUse
+		provenance: source: #SchemaURL
+	}
+}
+
 #GroupEntries: [...(#GroupRef | #GroupAttributeRef)]
 #DependencyExclusion: {dependency_resolution?: {exclude: bool}}
 #AttributeGroup: {
@@ -362,6 +381,7 @@ registry: close({
 	entities: {[string & !=""]: #Entity}
 	event_refinements: {[string & !=""]: #EventRefinement}
 	attribute_dependency?:     #SchemaURL
+	group_dependency?:         #GroupDependency
 	metric_attribute_upgrade?: #SchemaURL
 	metric_import?:            #MetricImportRequest
 	metric_selectors?: {
@@ -377,6 +397,7 @@ dependencyInputs: close({
 		schema_url: #SchemaURL
 		attributes: struct.MinFields(1) & {[string & !=""]: #Attribute}
 	})
+	groupProvider?:  #GroupProvider
 	metricProvider?: #MetricProvider
 	metricPeer?:     #MetricProvider
 	metricCatalogs: {[string & !=""]: #MetricBranch}
@@ -511,7 +532,18 @@ _offlineImportChecks: [
 		]
 	}},
 ]
-_directDependencyURLs: list.SortStrings(list.Concat([_providerURLs, _expectedProviderURLs, catalogURLs, selectedUpgradeURLs]))
+_groupPins: [for key, pin in registry if key == "group_dependency" {pin}]
+_groupProviders: [for key, provider in dependencyInputs if key == "groupProvider" {provider}]
+_groupProviderPinMatches: true & (
+	_groupPins == [for provider in _groupProviders {{schema_url: provider.schema_url, group: provider.group}}])
+_groupProviderScope: [
+	for provider in _groupProviders {
+		noOtherDependencyMode: 0 & len(list.Concat([_providerURLs, _expectedProviderURLs, catalogURLs, selectedUpgradeURLs]))
+		owners: [for _, attr in provider.attributes {provider.schema_url & attr.provenance.source}]
+	},
+]
+_groupProviderURLs: [for pin in _groupPins {pin.schema_url}]
+_directDependencyURLs: list.SortStrings(list.Concat([_providerURLs, _expectedProviderURLs, catalogURLs, selectedUpgradeURLs, _groupProviderURLs]))
 _dependencyURLSet: {
 	for url in _directDependencyURLs {(url): true}
 	for provider in _effectiveMetricBranches {(provider.leaf_schema_url): true}
@@ -772,6 +804,23 @@ _eventRefinementRefs: {
 
 // Resolve group edges before applying ordered direct attribute overlays.
 _declaredGroupIDs: [for id, _ in registry.attribute_groups {id}]
+_externalGroups: {
+	for provider in _groupProviders if !list.Contains(_declaredGroupIDs, provider.group) {
+		(provider.group): {
+			exclusions: []
+			rows: [
+				for attrKey, binding in provider.attributes {
+					#ExpandedGroupAttribute & {
+						ref:               attrKey
+						requirement_level: binding.requirement_level
+						provider_base:     binding
+					}
+				},
+			]
+		}
+	}
+}
+_availableGroupIDs: list.Concat([_declaredGroupIDs, [for id, _ in _externalGroups {id}]])
 #IsExcluded: {
 	input: {...}
 	value: len([for field, annotation in input if field == "annotations"
@@ -792,10 +841,10 @@ _declaredGroupIDs: [for id, _ in registry.attribute_groups {id}]
 	let rawEntries = entries
 	_children: [
 		for target in (#EntryTargets & {entries: rawEntries}).value {
-			if !list.Contains(_declaredGroupIDs, target) {
+			if !list.Contains(_availableGroupIDs, target) {
 				error("unresolved attribute group \(target) included by \(consumer)")
 			}
-			if list.Contains(_declaredGroupIDs, target) {
+			if list.Contains(_availableGroupIDs, target) {
 				if !list.Contains(_ready, target) {
 					error("attribute group cycle or more than seven inclusion edges: \(consumer) -> \(target)")
 				}
@@ -826,7 +875,7 @@ _declaredGroupIDs: [for id, _ in registry.attribute_groups {id}]
 		rows: [
 			for k, _ in {for ref in allRefs {(ref.ref): true}} {
 				let patches = [for ref in allRefs if ref.ref == k {ref}]
-				#GroupAttributeRef & {
+				#ExpandedGroupAttribute & {
 					ref: k
 					for field, _ in {for patch in patches for field, _ in patch if field != "ref" {(field): true}} {
 						let values = [for patch in patches for k, val in patch if k == field {val}]
@@ -839,16 +888,19 @@ _declaredGroupIDs: [for id, _ in registry.attribute_groups {id}]
 }
 
 #BindGroupUse: {
-	references: [...#GroupAttributeRef]
+	references: [...#ExpandedGroupAttribute]
 	consumer: string
 	value: {
 		for item in references {
 			let attrKey = item.ref
 			(attrKey): {
-				if !list.Contains(_declaredAttributeKeys, attrKey) {
+				if item.provider_base != _|_ {
+					(#OverlayAttributeUse & {original: item.provider_base, patch: item}).value
+				}
+				if item.provider_base == _|_ && !list.Contains(_declaredAttributeKeys, attrKey) {
 					error("unresolved attribute \(attrKey) used in \(consumer)")
 				}
-				if list.Contains(_declaredAttributeKeys, attrKey) {
+				if item.provider_base == _|_ && list.Contains(_declaredAttributeKeys, attrKey) {
 					let binding = #Reference & {
 						requirement_level: *"recommended" | #Requirement
 						for field, val in item if field != "ref" {(field): val}
@@ -882,7 +934,7 @@ _declaredGroupIDs: [for id, _ in registry.attribute_groups {id}]
 	}
 }
 _localGroupPasses: {
-	"0": {}
+	"0": _externalGroups
 	for i in list.Range(1, _localGroupDepth, 1) {
 		("\(i)"): (#GroupPass & {previous: _localGroupPasses["\(i-1)"]}).value
 	}
@@ -964,12 +1016,12 @@ _semanticMetrics: {
 // introduces a new slot only when the key is absent from the parent.
 #OverlayAttributeUse: {
 	original: {...}
-	patch: #GroupAttributeRef
+	patch: #ExpandedGroupAttribute
 	value: {
 		for field, val in original if !list.Contains([for key, _ in patch {key}], field) {
 			(field): val
 		}
-		for field, val in patch if field != "ref" {(field): val}
+		for field, val in patch if field != "ref" && field != "provider_base" {(field): val}
 		examples?: (#TypedAttributeExamples & {kind: original.type}).value
 	}
 }
@@ -1279,6 +1331,7 @@ publication?: #Publication
 			provenance?: {source: #SchemaURL}
 		}
 	}
+	external_attribute_groups?: [#SchemaURL]: [string]: [string]: #ResolvedAttributeUse
 	metric_attribute_entries?: [string]: #GroupEntries
 	attribute_groups?: [string]: {
 		declaration: #AttributeGroup
@@ -1354,6 +1407,7 @@ resolvedRegistry: #ResolvedRegistry & {
 			if sourcePublication != _|_ {
 				(sourcePublication.schema_url): _directDependencyURLs
 			}
+			for url in _groupProviderURLs {(url): []}
 			for provider in _effectiveMetricBranches {
 				(provider.schema_url): [provider.leaf_schema_url]
 				if provider.leaf_observed {(provider.leaf_schema_url): []}
@@ -1377,6 +1431,11 @@ resolvedRegistry: #ResolvedRegistry & {
 	if len(_orderedMetricNames) > 0 {
 		metric_attribute_entries: {
 			for metricName in _orderedMetricNames {(metricName): registry.metrics[metricName].attribute_entries}
+		}
+	}
+	if len(_groupProviders) > 0 {
+		external_attribute_groups: {
+			for provider in _groupProviders {(provider.schema_url): (provider.group): provider.attributes}
 		}
 	}
 	metrics:           _semanticMetrics
