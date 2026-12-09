@@ -13,8 +13,14 @@ import "list"
 	mapping_version: "weaver.cue/evolution/1"
 	baseline:        #SchemaURL
 	head:            #SchemaURL & !=baseline
-	metric_renames: [#MetricRename, ...#MetricRename]
 } & ({
+	metric_renames: [#MetricRename, ...#MetricRename]
+	histogram_coarsening?: _|_
+} | {
+	mode:                 "rollout_only"
+	metric_renames?:      _|_
+	histogram_coarsening: #HistogramCoarsening
+}) & ({
 	mode: "reversible"
 } | {
 	mode: "rollout_only"
@@ -25,7 +31,7 @@ import "list"
 })
 
 // Both snapshots must pass resolution separately. This admission model only
-// covers intentional renames of local metrics with identical semantics.
+// covers intentional local metric renames and explicit bucket coarsening.
 evolutionBaseline: #ResolvedRegistry
 evolutionMapping:  #RegistryEvolution
 _evolutionBaselineDependencies: [] & evolutionBaseline.dependencies.direct
@@ -50,8 +56,11 @@ _evolutionIncreases: true & (
 	(_mappingHead.numbers[0] == _mappingBaseline.numbers[0] && _mappingHead.numbers[1] > _mappingBaseline.numbers[1]) ||
 	(_mappingHead.numbers[0] == _mappingBaseline.numbers[0] && _mappingHead.numbers[1] == _mappingBaseline.numbers[1] && _mappingHead.numbers[2] > _mappingBaseline.numbers[2]))
 
+_metricRenames: [
+	for k, v in evolutionMapping if k == "metric_renames" for rename in v {rename},
+]
 _metricRenameChecks: [
-	for rename in evolutionMapping.metric_renames {
+	for rename in _metricRenames {
 		let before = evolutionBaseline.metrics[rename.from]
 		let after = resolvedRegistry.metrics[rename.to]
 		sourceExists:  true & list.Contains(_oldMetricNames, rename.from)
@@ -69,21 +78,32 @@ _metricRenameChecks: [
 	},
 ]
 
-_evolutionReady: true &
+_rolloutReady: bool
+if evolutionMapping.mode == "reversible" {
+	_rolloutReady: true
+}
+if evolutionMapping.mode == "rollout_only" {
+	// Exporting a record must require the concrete rollout metadata too,
+	// not only exporting the plan that displays it.
+	_rolloutReady: (len(evolutionMapping.rollout.reason) > 0) &
+		(len(evolutionMapping.rollout.checkpoint) > 0)
+}
+
+_evolutionReady: _rolloutReady &
 	(evolutionMapping.baseline == evolutionBaseline.publication.schema_url) &
 	(evolutionMapping.head == resolvedRegistry.publication.schema_url) &
 	(_evolutionLineage != "") & _evolutionIncreases &
 	(len(_evolutionBaselineDependencies) == 0) & (len(_evolutionHeadDependencies) == 0) &
 	(len(_unsupportedEvolutionGroupInputs) == 0) &
 	(len(_unsupportedEvolutionMetricRefinements) == 0) &
-	list.UniqueItems([for change in evolutionMapping.metric_renames {change.from}]) &
-	list.UniqueItems([for change in evolutionMapping.metric_renames {change.to}]) &
+	list.UniqueItems([for change in _metricRenames {change.from}]) &
+	list.UniqueItems([for change in _metricRenames {change.to}]) &
 	(evolutionBaseline.entities == resolvedRegistry.entities) &
 	(evolutionBaseline.attributes.local == resolvedRegistry.attributes.local) &
 	!list.Contains([for c in _metricRenameChecks {
 		c.sourceExists && c.targetExists && !c.targetIsNew && !c.sourceRemoved &&
 		c.sameDefinition && c.sameRequirementPresence
-	}], false)
+	}], false) & _histogramCoarseningReady
 
 evolutionPlan: {
 	mapping_version: string
@@ -93,10 +113,16 @@ evolutionPlan: {
 		mode:            evolutionMapping.mode
 		from:            evolutionMapping.baseline
 		to:              evolutionMapping.head
-		mapped_metrics:  len(_metricRenameChecks)
-		forward: {for change in evolutionMapping.metric_renames {(change.from): change.to}}
+		if len(_metricRenames) > 0 {
+			mapped_metrics: len(_metricRenameChecks)
+			forward: {for change in _metricRenames {(change.from): change.to}}
+		}
+		if evolutionMapping.histogram_coarsening != _|_ {
+			mapped_metrics:       1
+			histogram_coarsening: evolutionMapping.histogram_coarsening
+		}
 		if evolutionMapping.mode == "reversible" {
-			reverse: {for change in evolutionMapping.metric_renames {(change.to): change.from}}
+			reverse: {for change in _metricRenames {(change.to): change.from}}
 		}
 		if evolutionMapping.mode == "rollout_only" {
 			rollout: evolutionMapping.rollout
@@ -105,8 +131,8 @@ evolutionPlan: {
 
 }
 
-// Project identity only. An opaque payload is carried unchanged; this is
-// not an OTLP parser or a claim about arbitrary changes to metric data.
+// Renames carry an opaque payload unchanged. Operations that transform data
+// must validate their own narrower payload schema separately.
 #EvolutionJSON: null | bool | number | string | [...#EvolutionJSON] | {[string]: #EvolutionJSON}
 #MetricEnvelope: {
 	schema_url: #SchemaURL
@@ -121,10 +147,37 @@ if evolutionRecord != _|_ && _evolutionReady {
 	_evolvingMetric: #MetricEnvelope & evolutionRecord.value
 	if evolutionRecord.direction == "forward" {
 		_evolvingMetric: schema_url: evolutionPlan.from
-		evolvedMetric: #MetricEnvelope & {
-			schema_url: evolutionPlan.to
-			metric:     evolutionPlan.forward[_evolvingMetric.metric]
-			payload:    _evolvingMetric.payload
+		if len(_metricRenames) > 0 {
+			evolvedMetric: #MetricEnvelope & {
+				schema_url: evolutionPlan.to
+				metric:     evolutionPlan.forward[_evolvingMetric.metric]
+				payload:    _evolvingMetric.payload
+			}
+		}
+		if evolutionMapping.histogram_coarsening != _|_ {
+			_coarsening: evolutionMapping.histogram_coarsening
+			_evolvingMetric: metric: _coarsening.metric
+			_beforeHistogram: #HistogramPoint & _evolvingMetric.payload & {bounds!: _coarsening.from_bounds}
+			// End indices for each target interval, followed by the old
+			// +Inf bucket. Each old bucket contributes exactly once.
+			_ends: list.Concat([[for bound in _coarsening.to_bounds
+				for i, original in _coarsening.from_bounds if original == bound {i}], [len(_coarsening.from_bounds)]])
+			_counts: [
+				for i, end in _ends {
+					let start = list.Concat([[-1], _ends])[i] + 1
+					list.Sum(_beforeHistogram.bucket_counts[start : end+1])
+				},
+			]
+			_afterHistogram: #HistogramPoint & {
+				for k, v in _beforeHistogram if k != "bounds" && k != "bucket_counts" {(k): v}
+				bounds:        _coarsening.to_bounds
+				bucket_counts: _counts
+			}
+			evolvedMetric: {
+				schema_url: evolutionPlan.to
+				metric:     _coarsening.metric
+				payload:    _afterHistogram
+			}
 		}
 	}
 	if evolutionRecord.direction == "reverse" && evolutionPlan.mode == "reversible" {
@@ -141,4 +194,41 @@ if evolutionRecord != _|_ {
 	if evolutionRecord.direction == "reverse" {
 		_evolutionRollbackMode: "reversible" & evolutionMapping.mode
 	}
+}
+
+// Fixture contract for non-empty delta points with explicit bounds and no
+// exemplars. This is narrower than OTLP and does not claim runtime admission.
+#HistogramBounds: [...number] & list.MaxItems(64)
+#HistogramPoint: {
+	temporality:     "delta"
+	start_unix_nano: int & >=0
+	time_unix_nano:  int & >start_unix_nano
+	attributes: {[string]: string}
+	bounds!: #HistogramBounds
+	bucket_counts: [int & >=0, ...int & >=0] & list.MinItems(len(bounds)+1) & list.MaxItems(len(bounds)+1)
+	count!: int & >0 & list.Sum(bucket_counts)
+	sum:    number
+	min:    number
+	max:    number & >=min
+}
+#HistogramCoarsening: {
+	metric:      string & !=""
+	from_bounds: #HistogramBounds & list.MinItems(1)
+	to_bounds:   #HistogramBounds & list.MaxItems(len(from_bounds)-1)
+}
+_histogramCoarseningReady: bool
+if len(_metricRenames) > 0 {
+	_histogramCoarseningReady: true
+}
+if evolutionMapping.histogram_coarsening != _|_ {
+	let change = evolutionMapping.histogram_coarsening
+	let before = evolutionBaseline.metrics[change.metric]
+	let after = resolvedRegistry.metrics[change.metric]
+	_histogramCoarseningReady: true &
+		(before.instrument == "histogram") & (before == after) &
+		(evolutionBaseline.explicit_requirements.metrics[change.metric] ==
+		resolvedRegistry.explicit_requirements.metrics[change.metric]) &
+		!list.Contains([for bounds in [change.from_bounds, change.to_bounds]
+			for i, bound in bounds if i > 0 {bound > bounds[i-1]}], false) &
+		!list.Contains([for bound in change.to_bounds {list.Contains(change.from_bounds, bound)}], false)
 }

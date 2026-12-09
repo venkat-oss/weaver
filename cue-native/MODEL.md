@@ -60,10 +60,10 @@ and packaging must not resolve names again from a flattened map.
 
 `evolution.cue` is the initial pure mapping contract, not a deployment tool.
 With independently vetted head and baseline registry snapshots, it validates
-explicit, ascending URL pins within one schema family. It currently handles
-one-to-one local metric renames only, and refuses changes to the mapped
-metric definition or requirement presence. Both names must be unambiguous:
-the target must be new and the source must not also exist in head. Supply:
+explicit, ascending URL pins within one schema family. For one-to-one
+local metric renames it refuses changes to the mapped definition or
+requirement presence. Both names must be unambiguous: the target must
+be new and the source must not also exist in head. Supply:
 
 ```cue
 evolutionMapping: {
@@ -81,9 +81,26 @@ both directions, including representative data written after rollout.
 `rollout_only` requires a stated reason and a checkpoint reference, emits
 no inverse, and refuses reverse projection. The reference documents a
 requirement; no checkpoint is created or validated by this pure adapter.
-This is not yet a general compatibility checker or a converter for
-incompatible schemas. Units, types or association changes may need their
-own checked forward operation; a rename never stands in for one.
+A distinct `histogram_coarsening` operation provides a tested incompatible
+forward mapping. It is allowed only with `rollout_only` and replaces, rather
+than combines with, `metric_renames`. It names an unchanged local histogram
+in both vetted snapshots and explicitly pins the old and new bucket
+boundaries. The new bounds must be a strictly smaller ordered subset of
+the old ones. The adapter combines adjacent buckets, including the
+overflow bucket where needed, without changing count, sum, extrema,
+attributes, or interval identity. The scoped operation accepts up to 64 old
+boundaries.
+
+The scoped input is a nonempty delta point with explicit bounds,
+string-valued attributes, and no exemplars. Both snapshots validate the
+metric definition; the bounds are a separate contract for the observed
+payload, not an assertion that Weaver or an OTLP pipeline enforces them.
+For example, coarsening `[1, 2]` to `[2]` maps both `[2, 2, 1]` and
+`[3, 1, 1]` counts to `[4, 1]`, even with equal sums and extrema.
+Reverse projection rejects both mapped records and valid points written
+after rollout. Restoring a pre-cutover checkpoint would omit those later
+writes; it is recovery, not a lossless rollback. This is not a general
+OTLP converter or registry compatibility checker.
 
 ## Extending the foundation
 
