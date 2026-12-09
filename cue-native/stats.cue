@@ -152,8 +152,8 @@ statsText: """
 	  TODO
 	"""
 
-_emptyCommon: {
-	count: 0
+_attributeGroupCommon: {
+	count: len(_publicAttributeGroupIDs)
 	stability_breakdown: {}
 	deprecated_count: 0
 	total_with_note:  0
@@ -194,7 +194,7 @@ statsStructured: {
 			entity_types:                        _entityTypesForStats
 			entity_identity_length_distribution: _entityLengthCounts
 		}
-		attribute_groups: common: _emptyCommon
+		attribute_groups: common: _attributeGroupCommon
 	}
 	refinements: {}
 }

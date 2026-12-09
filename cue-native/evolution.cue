@@ -30,6 +30,11 @@ evolutionBaseline: #ResolvedRegistry
 evolutionMapping:  #RegistryEvolution
 _evolutionBaselineDependencies: [] & evolutionBaseline.dependencies.direct
 _evolutionHeadDependencies: [] & resolvedRegistry.dependencies.direct
+_unsupportedEvolutionGroupInputs: [
+	for side in [evolutionBaseline, resolvedRegistry]
+	for k, val in side if k == "attribute_groups" || k == "metric_attribute_entries"
+	for _, item in val {item},
+]
 _oldMetricNames: [for name, _ in evolutionBaseline.metrics {name}]
 _newMetricNames: [for name, _ in resolvedRegistry.metrics {name}]
 _mappingBaseline: (#ReleaseURL & {url: evolutionMapping.baseline})
@@ -64,6 +69,7 @@ _evolutionReady: true &
 	(evolutionMapping.head == resolvedRegistry.publication.schema_url) &
 	(_evolutionLineage != "") & _evolutionIncreases &
 	(len(_evolutionBaselineDependencies) == 0) & (len(_evolutionHeadDependencies) == 0) &
+	(len(_unsupportedEvolutionGroupInputs) == 0) &
 	list.UniqueItems([for change in evolutionMapping.metric_renames {change.from}]) &
 	list.UniqueItems([for change in evolutionMapping.metric_renames {change.to}]) &
 	(evolutionBaseline.entities == resolvedRegistry.entities) &

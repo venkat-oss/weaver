@@ -30,7 +30,7 @@ diffInput: #DiffSide & {
 	}
 	categories: {
 		registry_attributes: {for name, item in resolvedRegistry.attributes.local {(name): {for k, v in item if k == "deprecated" {(k): v}}}}
-		attribute_groups: {}
+		attribute_groups: {for name, item in _publicAttributeGroups {(name): {for k, v in item if k == "deprecated" {(k): v}}}}
 		metrics: {for name, item in resolvedRegistry.metrics {(name): {for k, v in item if k == "deprecated" {(k): v}}}}
 		events: {for name, item in resolvedRegistry.events {(name): {for k, v in item if k == "deprecated" {(k): v}}}}
 		spans: {for name, item in resolvedRegistry.spans {(name): {for k, v in item if k == "deprecated" {(k): v}}}}

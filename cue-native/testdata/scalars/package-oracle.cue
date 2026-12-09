@@ -55,8 +55,9 @@ expected: _
 	result: {
 		for k, v in pkg if !list.Contains(["attribute_catalog", "registry", "refinements"], k) {(k): v}
 		registry: {
-			for k, v in pkg.registry if !list.Contains(["attributes", "metrics", "spans", "events", "entities"], k) {(k): v}
+			for k, v in pkg.registry if !list.Contains(["attributes", "attribute_groups", "metrics", "spans", "events", "entities"], k) {(k): v}
 			attributes: [for i in pkg.registry.attributes {pkg.attribute_catalog[i]}]
+			attribute_groups: (#Signals & {signals: pkg.registry.attribute_groups}).result
 			metrics: (#Signals & {signals: pkg.registry.metrics}).result
 			spans: (#Signals & {signals: pkg.registry.spans}).result
 			events: (#Signals & {signals: pkg.registry.events}).result

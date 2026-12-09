@@ -11,12 +11,13 @@ import "list"
 	#LocalAttribute
 	key: string & !=""
 }
-#SourceReference: {
-	#Reference
-	ref: string & !=""
+#SourceAttributeGroup: {
+	#AttributeGroup
+	id: string & !=""
 }
 #SourceMetric: {
-	deprecated?: #V2Deprecation
+	annotations?: #DependencyExclusion
+	deprecated?:  #V2Deprecation
 	#HasAssociations
 	name:               string & !=""
 	instrument:         #Instrument
@@ -24,7 +25,7 @@ import "list"
 	stability:          "stable" | "development"
 	brief:              string & !=""
 	requirement_level?: #SignalRequirement
-	attributes: *[] | [...#SourceReference]
+	attributes: *[] | #GroupEntries
 }
 
 #SourceSpanAttribute: {
@@ -93,6 +94,7 @@ import "list"
 source: close({
 	file_format: "definition/2"
 	attributes: *[] | [...#SourceAttribute]
+	attribute_groups: *[] | [...#SourceAttributeGroup]
 	metrics: *[] | [...#SourceMetric]
 	spans: *[] | [...#SourceSpan]
 	events: *[] | [...#SourceEvent]
@@ -103,12 +105,17 @@ source: close({
 
 _attributeKeys: [for a in source.attributes {a.key}] & list.UniqueItems()
 _metricNames: [for m in source.metrics {m.name}] & list.UniqueItems()
+_groupIDs: [for group in source.attribute_groups {group.id}] & list.UniqueItems()
 _refKeys: {
 	for i, m in source.metrics {
-		("\(i)"): [for a in m.attributes {a.ref}] & list.UniqueItems()
+		("\(i)"): [for entry in m.attributes for field, key in entry if field == "ref" {key}] & list.UniqueItems()
 	}
 }
-
+#NeedsGroupEntries: {
+	input: #GroupEntries
+	value: len([for entry in input
+		if entry.ref_group != _|_ || entry.brief != _|_ || entry.requirement_level == _|_ {true}]) > 0
+}
 _spanRefinementIDs: [for r in source.span_refinements {r.id}] & list.UniqueItems()
 
 _spanTypes: [for span in source.spans {span.type}] & list.UniqueItems()
@@ -147,6 +154,11 @@ registry: {
 			}
 		}
 	}
+	attribute_groups: {
+		for i, groupID in _groupIDs {
+			(groupID): {for key, value in source.attribute_groups[i] if key != "id" {(key): value}}
+		}
+	}
 	metrics: {
 		for i, n in _metricNames {
 			let m = source.metrics[i]
@@ -158,13 +170,13 @@ registry: {
 				if m.requirement_level != _|_ {requirement_level: m.requirement_level}
 				for k, v in m if k == "deprecated" {(k): v}
 				for k, refs in m if k == "entity_associations" {(k): refs}
-				attributes: {
-					for j, k in _refKeys["\(i)"] {
-						let a = m.attributes[j]
-						(k): {
-							requirement_level: a.requirement_level
-							if a.note != _|_ {note: a.note}
-							if a.examples != _|_ {examples: a.examples}
+				for key, value in m if key == "annotations" {(key): value}
+				let ordered = (#NeedsGroupEntries & {input: m.attributes}).value
+				if ordered {attribute_entries: m.attributes}
+				if !ordered {
+					attributes: {
+						for j, key in _refKeys["\(i)"] {
+							(key): {for field, val in m.attributes[j] if field != "ref" {(field): val}}
 						}
 					}
 				}
@@ -224,6 +236,7 @@ registry: {
 }
 
 importedSignals: {
+	if len(_groupIDs) > 0 {attribute_groups: resolvedRegistry.attribute_groups}
 	metrics: resolvedRegistry.metrics
 	spans:   resolvedRegistry.spans
 	events:  resolvedRegistry.events

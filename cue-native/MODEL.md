@@ -101,7 +101,7 @@ and the actual resolver as the oracle for behavior, not only for shape.
 | Extension | Data and acceptance boundary |
 | --- | --- |
 | Rich attributes | Scalar and array-valued examples are validated, including a list of array examples. Enums preserve member order, typed effective values and deprecation. Authored presence is recorded separately from the stock wire format, which cannot distinguish omitted from explicit equal-to-ID values. The nine template tags preserve parameter types independently of examples, including opaque assignment strings. The v2 `any` and template example domain is distinct from annotations and the recursive OTLP runtime envelope. |
-| Attribute groups | Preserve public vs internal and group edges at declaration time. Resolve uses with source provenance and per-use requirements. An internal group may contribute resolved uses without becoming a published group. Test nested reuse, unresolved or cyclic references, and publication filtering. |
+| Attribute groups | Local public/internal group declarations and ordered metric inclusions retain their original edges alongside expanded uses. Internal groups do not publish; dependency exclusion propagates across internal wrappers, retaining the excluded source. Local metric consumers and stock dependency readback are covered; native external group resolution and non-metric consumers are not yet supported. |
 | Imports | Retain direct dependencies, observed adjacency, and visibility as different facts. Generalize owner-qualified targets across kinds, not by flattening imported definitions by name. Test same-name owners, diamond paths and unavailable required evidence. |
 | Refinements | Resolve a kind-qualified parent, explicit field operations, and an effective result. Preserve omit, override, clear, and remove where the upstream type permits them. Generate base refinements at the wire boundary; do not treat them as independently authored refinements or telemetry-observable identities. |
 | Runtime and compatibility | Use versioned projections from the same model. Keep telemetry observations, compatibility findings and rendering options outside the registry. Prove one bound attribute and its effective requirement mean the same thing in the package, report, and live consumer before retiring the old resolver. |
@@ -135,3 +135,16 @@ lists to doubles and treats explicit `null` as absence. The CUE model rejects
 those cases as well as maps and mixed-type nested arrays. Template assignment
 strings stay opaque. Parity tests cover representative binary64 values, not
 arbitrary-decimal or signed-zero fidelity. This is not OTLP runtime support.
+
+## Local attribute group resolution
+
+The model expands group references first, rejects overlapping inherited
+attributes, and then applies direct attribute overrides field by field.
+An omitted override inherits; it does not reset an inherited requirement or
+example. Unknown references and cycles are errors. Public groups project to
+catalog-indexed wire records and materialized data; internal groups may
+contribute bindings without appearing in either. An excluded public group
+remains in its own package with its exclusion annotation; a non-excluded
+public consumer cannot use it, even through internal wrappers. This slice
+covers local group targets in other groups and metrics only, with at most
+seven inclusion edges on any path from the consumer.

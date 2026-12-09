@@ -62,6 +62,7 @@ _baseRows: {
 
 }
 
+_groupUseRows: (#SignalCatalogRows & {signals: _publicAttributeGroups}).rows
 _useRows: (#SignalCatalogRows & {signals: resolvedRegistry.metrics}).rows
 _spanUseRows: (#SignalCatalogRows & {signals: resolvedRegistry.spans}).rows
 _eventUseRows: (#SignalCatalogRows & {signals: resolvedRegistry.events}).rows
@@ -95,7 +96,7 @@ _entityUseRows: (#SignalCatalogRows & {signals: _entityDescriptionInputs}).rows
 // canonical key but require a separate catalog row.
 _entries: {
 	for _, a in _baseRows {((#CatalogKey & {row: a}).key): a}
-	for groups in [_useRows, _spanUseRows, _eventUseRows, _entityUseRows] for _, rows in groups {
+	for groups in [_useRows, _spanUseRows, _eventUseRows, _entityUseRows, _groupUseRows] for _, rows in groups {
 		for _, a in rows {((#CatalogKey & {row: a}).key): a}
 	}
 }
@@ -124,7 +125,7 @@ _resolvedMetrics: [
 			unit:       m.unit
 			stability:  m.stability
 			brief:      m.brief
-			for k, v in m if k == "deprecated" {(k): v}
+			for k, v in m if k == "deprecated" || k == "annotations" {(k): v}
 
 			// A missing source requirement defaults at use time but is omitted on wire.
 			for field, value in resolvedRegistry.explicit_requirements.metrics[n] if field == "requirement_level" {
@@ -260,7 +261,18 @@ publicationArtifacts: {
 		attribute_catalog: [for k in _catalogKeys {_entries[k]}]
 		registry: {
 			attributes: [for k in _baseKeys {_index[(#CatalogKey & {row: _baseRows[k]}).key]}]
-			attribute_groups: []
+			attribute_groups: [
+				for groupID in _publicAttributeGroupIDs
+				let group = _publicAttributeGroups[groupID] {
+					for field, val in group if field != "attributes" {(field): val}
+					attributes: [
+						for key in list.SortStrings([for key, _ in group.attributes {key}]) {
+							base:              _index[(#CatalogKey & {row: _groupUseRows[groupID][key]}).key]
+							requirement_level: group.attributes[key].requirement_level
+						},
+					]
+				},
+			]
 			spans:    _resolvedSpans
 			metrics:  _resolvedMetrics
 			events:   _resolvedEvents

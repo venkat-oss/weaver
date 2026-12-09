@@ -129,6 +129,7 @@ import (
 
 #Reference: {
 	requirement_level: #Requirement
+	brief?:            string & !=""
 	note?:             string
 	examples?:         #Examples
 }
@@ -167,8 +168,33 @@ _declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
 	value: [for assoc in input {(#ResolveAssociation & {input: assoc}).value}]
 }
 
+#GroupRef: {ref_group: string & !=""}
+#GroupAttributeRef: {
+	ref:                string & !=""
+	requirement_level?: #Requirement
+	brief?:             string & !=""
+	note?:              string
+	examples?:          #Examples
+}
+#GroupEntries: [...(#GroupRef | #GroupAttributeRef)]
+#DependencyExclusion: {dependency_resolution?: {exclude: bool}}
+#AttributeGroup: {
+	visibility: "internal"
+	attributes: *[] | #GroupEntries
+} | {
+	visibility: "public"
+	attributes: *[] | #GroupEntries
+	brief:        string & !=""
+	stability:    "stable" | "development"
+	note?:        string
+	deprecated?:  #V2Deprecation
+	annotations?: #DependencyExclusion
+}
+
 #Metric: {
-	deprecated?: #V2Deprecation
+	attribute_entries?: #GroupEntries
+	annotations?:       #DependencyExclusion
+	deprecated?:        #V2Deprecation
 	#HasAssociations
 	instrument:         #Instrument
 	unit:               string & !=""
@@ -176,6 +202,7 @@ _declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
 	brief:              string & !=""
 	requirement_level?: #SignalRequirement
 	attributes: [string]: #Reference
+	if attribute_entries != _|_ {attributes: close({})}
 }
 
 #SpanKind: "internal" | "client" | "server" | "producer" | "consumer"
@@ -313,7 +340,8 @@ _declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
 }
 
 registry: close({
-	attributes: [string]: #LocalAttribute
+	attributes: [string]:              #LocalAttribute
+	attribute_groups: [string & !=""]: #AttributeGroup
 	metrics: {[string]: #Metric}
 	spans: {[string & !=""]: #Span}
 	span_refinements: {[string & !=""]: #SpanRefinement}
@@ -639,6 +667,7 @@ _requiredSignals: [string, ...string] & list.Concat([
 	[for id, _ in registry.spans {id}],
 	[for candidate in _importedMetrics {candidate.name}],
 	_metricSelectorPatterns,
+	_declaredGroupIDs,
 ])
 
 _localAttributeKeys: [for key, _ in registry.attributes {key}]
@@ -713,7 +742,8 @@ _eventRefinementRefs: {
 	value: {
 		type:      base.type
 		stability: base.stability
-		brief:     base.brief
+		if ref.brief != _|_ {brief: ref.brief}
+		if ref.brief == _|_ {brief: base.brief}
 		if list.Contains([for name, _ in _attributeOrigins {name}], key) {
 			provenance: source: _attributeOrigins[key]
 		}
@@ -724,6 +754,148 @@ _eventRefinementRefs: {
 		if ref.examples != _|_ {examples: ref.examples}
 		if ref.examples == _|_ && base.examples != _|_ {examples: base.examples}
 		examples?: (#TypedAttributeExamples & {kind: base.type}).value
+	}
+}
+
+// Resolve group edges before applying ordered direct attribute overlays.
+_declaredGroupIDs: [for id, _ in registry.attribute_groups {id}]
+#IsExcluded: {
+	input: {...}
+	value: len([for field, annotation in input if field == "annotations"
+		for key, setting in annotation if key == "dependency_resolution" && setting.exclude {true}]) > 0
+}
+#EntryTargets: {
+	entries: #GroupEntries
+	value: [for entry in entries for field, target in entry if field == "ref_group" {target}]
+}
+
+#ExpandEntries: {
+	consumer:     string
+	public:       bool
+	selfExcluded: bool
+	entries:      #GroupEntries
+	available: {...}
+	_ready: [for id, _ in available {id}]
+	let rawEntries = entries
+	_children: [
+		for target in (#EntryTargets & {entries: rawEntries}).value {
+			if !list.Contains(_declaredGroupIDs, target) {
+				error("unresolved attribute group \(target) included by \(consumer)")
+			}
+			if list.Contains(_declaredGroupIDs, target) {
+				if !list.Contains(_ready, target) {
+					error("attribute group cycle or more than seven inclusion edges: \(consumer) -> \(target)")
+				}
+				if list.Contains(_ready, target) {
+					refs:    available[target].rows
+					origins: available[target].exclusions
+				}
+			}
+		},
+	]
+
+	_inherited: [for child in _children for ref in child.refs {ref}]
+	_inline: [for entry in entries if entry.ref != _|_ {entry}]
+	_exclusions: [
+		if selfExcluded {consumer},
+		for child in _children for origin in child.origins {origin},
+	]
+	_keys: [for ref in _inherited {ref.ref}]
+	let allRefs = [for ref in _inherited {ref}, for ref in _inline {ref}]
+	result: {
+		if public && !selfExcluded && len(_exclusions) > 0 {
+			error("excluded attribute group \(_exclusions[0]) cannot be used in \(consumer)")
+		}
+		if !list.UniqueItems(_keys) {
+			error("duplicate attributes from included groups in \(consumer)")
+		}
+		exclusions: _exclusions
+		rows: [
+			for k, _ in {for ref in allRefs {(ref.ref): true}} {
+				let patches = [for ref in allRefs if ref.ref == k {ref}]
+				#GroupAttributeRef & {
+					ref: k
+					for field, _ in {for patch in patches for field, _ in patch if field != "ref" {(field): true}} {
+						let values = [for patch in patches for k, val in patch if k == field {val}]
+						(field): values[len(values)-1]
+					}
+				}
+			},
+		]
+	}
+}
+
+#BindGroupUse: {
+	references: [...#GroupAttributeRef]
+	consumer: string
+	value: {
+		for item in references {
+			let attrKey = item.ref
+			(attrKey): {
+				if !list.Contains(_declaredAttributeKeys, attrKey) {
+					error("unresolved attribute \(attrKey) used in \(consumer)")
+				}
+				if list.Contains(_declaredAttributeKeys, attrKey) {
+					let binding = #Reference & {
+						requirement_level: *"recommended" | #Requirement
+						for field, val in item if field != "ref" {(field): val}
+					}
+					(#ResolveAttribute & {base: _effectiveAttributes[attrKey], key: attrKey, ref: binding}).value
+				}
+			}
+		}
+	}
+}
+
+// Each pass admits only groups whose direct references were ready in the
+// previous pass. The bounded local lane never expands cyclic definitions.
+#GroupPass: {
+	previous: {...}
+	_ready: [for id, _ in previous {id}]
+	value: {
+		for groupID, expanded in previous {(groupID): expanded}
+		for groupID, group in registry.attribute_groups if !list.Contains(_ready, groupID) {
+			let wanted = (#EntryTargets & {entries: group.attributes}).value
+			if len([for target in wanted if !list.Contains(_ready, target) {target}]) == 0 {
+				(groupID): (#ExpandEntries & {
+					consumer: groupID
+					public:   group.visibility == "public"
+					selfExcluded: (#IsExcluded & {input: group}).value
+					entries:   group.attributes
+					available: previous
+				}).result
+			}
+		}
+	}
+}
+_localGroupPasses: {
+	"0": {}
+	for i in list.Range(1, _localGroupDepth, 1) {
+		("\(i)"): (#GroupPass & {previous: _localGroupPasses["\(i-1)"]}).value
+	}
+}
+// Scope this CUE-only resolver to seven edges until larger registries have a
+// qualified expansion strategy. The bound includes the consumer's own edge.
+_localGroupDepth: {
+	if len(_declaredGroupIDs) < 7 {len(_declaredGroupIDs) + 1}
+	if len(_declaredGroupIDs) >= 7 {8}
+}
+_groupsForInclusion: _localGroupPasses["\(_localGroupDepth-1)"]
+
+_semanticAttributeGroups: {
+	for groupID, group in registry.attribute_groups {
+		let expansion = (#ExpandEntries & {
+			consumer: groupID
+			public:   group.visibility == "public"
+			selfExcluded: (#IsExcluded & {input: group}).value
+			entries:   group.attributes
+			available: _groupsForInclusion
+		}).result
+		(groupID): {
+			declaration: group
+			exclusions:  expansion.exclusions
+			attributes: (#BindGroupUse & {references: expansion.rows, consumer: groupID}).value
+		}
 	}
 }
 
@@ -746,7 +918,7 @@ _semanticMetrics: {
 			unit:       metric.unit
 			stability:  metric.stability
 			brief:      metric.brief
-			for k, v in metric if k == "deprecated" {(k): v}
+			for k, v in metric if k == "deprecated" || k == "annotations" {(k): v}
 			for k, refs in metric if k == "entity_associations" {
 				entity_associations: (#ResolveAssociations & {input: refs}).value
 			}
@@ -755,6 +927,16 @@ _semanticMetrics: {
 			}
 			if metric.requirement_level == _|_ {
 				requirement_level: "recommended"
+			}
+			if metric.attribute_entries != _|_ {
+				let expansion = (#ExpandEntries & {
+					consumer:  "metric.\(metricName)"
+					available: _groupsForInclusion
+					public:    true
+					selfExcluded: (#IsExcluded & {input: metric}).value
+					entries: metric.attribute_entries
+				}).result
+				attributes: (#BindGroupUse & {references: expansion.rows, consumer: metricName}).value
 			}
 			attributes: {
 				for attributeKey, use in metric.attributes {
@@ -903,9 +1085,10 @@ listBaselineSpanTypes: list.SortStrings([for name, _ in resolvedRegistry.spans {
 
 #ResolvedMetric: {
 	#ResolvedSignal
-	name:       string
-	instrument: #Instrument
-	unit:       string & !=""
+	annotations?: #DependencyExclusion
+	name:         string
+	instrument:   #Instrument
+	unit:         string & !=""
 	provenance?: {source: #SchemaURL}
 	entity_associations?: [...#ResolvedAssociation]
 	attributes: [string]: #ResolvedAttributeUse
@@ -963,6 +1146,12 @@ publication?: #Publication
 			provenance?: {source: #SchemaURL}
 		}
 	}
+	metric_attribute_entries?: [string]: #GroupEntries
+	attribute_groups?: [string]: {
+		declaration: #AttributeGroup
+		exclusions: [...string]
+		attributes: [string]: #ResolvedAttributeUse
+	}
 	metrics: [ID=string]: {#ResolvedMetric, name: ID}
 	spans: [ID=string]: {#ResolvedSpan, type: ID}
 	events: [ID=string]: {#ResolvedEvent, name: ID}
@@ -993,6 +1182,23 @@ publication?: #Publication
 		}
 	}
 }
+
+// Public means wire-visible; dependency exclusion is a separate annotation.
+_publicAttributeGroups: {
+	for k, value in resolvedRegistry if k == "attribute_groups" {
+		for groupID, group in value if group.declaration.visibility == "public" {
+			(groupID): {
+				id:         groupID
+				attributes: group.attributes
+				for field, val in group.declaration if field != "visibility" && field != "attributes" {
+					(field): val
+				}
+			}
+		}
+	}
+}
+_publicAttributeGroupIDs: list.SortStrings([for id, _ in _publicAttributeGroups {id}])
+_orderedMetricNames: [for metricName, metric in registry.metrics if metric.attribute_entries != _|_ {metricName}]
 
 let sourcePublication = publication
 _localEnumKeys: [for key, attr in registry.attributes if attr.type.members != _|_ {key}]
@@ -1025,6 +1231,12 @@ resolvedRegistry: #ResolvedRegistry & {
 					}
 				}
 			}
+		}
+	}
+	if len(_declaredGroupIDs) > 0 {attribute_groups: _semanticAttributeGroups}
+	if len(_orderedMetricNames) > 0 {
+		metric_attribute_entries: {
+			for metricName in _orderedMetricNames {(metricName): registry.metrics[metricName].attribute_entries}
 		}
 	}
 	metrics:           _semanticMetrics

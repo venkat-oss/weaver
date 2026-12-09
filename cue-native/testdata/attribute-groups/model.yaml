@@ -1,0 +1,42 @@
+file_format: definition/2
+attributes:
+  - key: lab.code
+    type: string
+    brief: Code.
+    note: Base.
+    examples: [base]
+    stability: stable
+attribute_groups:
+  - id: lab.base
+    visibility: public
+    brief: Base group.
+    stability: stable
+    attributes:
+      - ref: lab.code
+        requirement_level: required
+        note: Included.
+        examples: [included]
+  - id: lab.internal
+    visibility: internal
+    attributes:
+      - ref_group: lab.base
+  - id: lab.public
+    visibility: public
+    brief: Public group.
+    stability: stable
+    note: Group note.
+    attributes:
+      - ref_group: lab.internal
+      - ref: lab.code
+        note: Group.
+metrics:
+  - name: lab.requests
+    instrument: counter
+    unit: "{request}"
+    brief: Metric.
+    stability: stable
+    requirement_level: recommended
+    attributes:
+      - ref_group: lab.internal
+      - ref: lab.code
+        examples: [override]

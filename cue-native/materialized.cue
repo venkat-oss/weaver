@@ -2,8 +2,23 @@
 
 package registry
 
+import "list"
+
 // The bounded signal view for policies and generators, not the publication wire schema.
 materialized: {
+	if len(_publicAttributeGroupIDs) > 0 {
+		attribute_groups: [
+			for groupID in _publicAttributeGroupIDs let group = _publicAttributeGroups[groupID] {
+				for field, val in group if field != "attributes" {(field): val}
+				attributes: [
+					for attrKey in list.SortStrings([for key, _ in group.attributes {key}]) {
+						key: attrKey
+						group.attributes[attrKey]
+					},
+				]
+			},
+		]
+	}
 	metrics: [
 		for metricName, m in resolvedRegistry.metrics {
 			{
@@ -13,7 +28,7 @@ materialized: {
 				stability:         m.stability
 				brief:             m.brief
 				requirement_level: m.requirement_level
-				for k, v in m if k == "entity_associations" || k == "provenance" || k == "deprecated" {(k): v}
+				for k, v in m if k == "entity_associations" || k == "provenance" || k == "deprecated" || k == "annotations" {(k): v}
 				attributes: [for attributeKey, a in m.attributes {{key: attributeKey, a}}]
 			}
 		},
