@@ -1243,56 +1243,115 @@ _localMetricNames: [for name, _ in registry.metrics {name}]
 _metricRefinementIDs: [
 	for sourceID, _ in registry.metric_refinements {strings.TrimPrefix(sourceID, "metric.")},
 ] & list.UniqueItems()
-_semanticMetricRefinements: {
-	for authoredID, decl in registry.metric_refinements {
-		let id = strings.TrimPrefix(authoredID, "metric.")
-		let sourceParent = decl.ref
-		let parentName = {
-			if list.Contains(_localMetricNames, sourceParent) {sourceParent}
-			if !list.Contains(_localMetricNames, sourceParent) {strings.TrimPrefix(sourceParent, "metric.")}
-		}
+_metricRefinementInputs: {
+	for raw, decl in registry.metric_refinements {
+		let id = strings.TrimPrefix(raw, "metric.")
+		let stripped = strings.TrimPrefix(decl.ref, "metric.")
 		(id): {
-			if id == "" || list.Contains([for name, _ in _semanticMetrics {name}], id) {
-				error("invalid or conflicting metric refinement id \(authoredID)")
-			}
-			if !list.Contains(_localMetricNames, parentName) {
-				error("metric refinement \(authoredID) requires a local base parent: \(sourceParent)")
-			}
-			if list.Contains(_localMetricNames, parentName) {
-				let parentMetric = _semanticMetrics[parentName]
-				let refinementExcluded = (#IsExcluded & {input: decl}).value
-				if (#IsExcluded & {input: parentMetric}).value && !refinementExcluded {
-					error("excluded metric \(parentName) cannot be refined by \(authoredID)")
+			sourceID:    raw
+			declaration: decl
+			parent: {
+				if list.Contains(_localMetricNames, decl.ref) {decl.ref}
+				if !list.Contains(_localMetricNames, decl.ref) {
+					if list.Contains(_localMetricNames, stripped) {stripped}
+					if !list.Contains(_localMetricNames, stripped) {
+						if list.Contains(_metricRefinementIDs, decl.ref) {decl.ref}
+						if !list.Contains(_metricRefinementIDs, decl.ref) {stripped}
+					}
 				}
-				sourceID:             authoredID
-				declaration:          decl
-				parent:               parentName
-				explicit_requirement: _metricSourceRequirements[parentName]
-				resolved: {
-					for field, val in parentMetric
-					if field != "attributes" && field != "annotations" && !list.Contains([for k, _ in decl {k}], field) {
-						(field): val
-					}
-					for field, val in decl if list.Contains(["brief", "note", "stability", "deprecated"], field) {
-						(field): val
-					}
-					for field, val in decl if field == "entity_associations" {
-						entity_associations: (#ResolveAssociations & {input: val}).value
-					}
-					_annotations: {
-						for field, val in parentMetric if field == "annotations"
-						for k, v in val if !list.Contains([for f, obj in decl if f == "annotations" for x, _ in obj {x}], k) {
-							(k): v
+			}
+		}
+	}
+}
+#MetricRefinementInput: {
+	sourceID:    string
+	parent:      string
+	declaration: #MetricRefinement
+}
+#ApplyMetricRefinement: {
+	entry: #MetricRefinementInput
+	id:    string
+	snapshot: {
+		resolved: #ResolvedMetric
+		explicit_requirement: {requirement_level?: #SignalRequirement}
+	}
+	let decl = entry.declaration
+	let parentMetric = snapshot.resolved
+	let refinementExcluded = (#IsExcluded & {input: decl}).value
+	value: {
+		if (#IsExcluded & {input: parentMetric}).value && !refinementExcluded {
+			error("excluded metric \(entry.parent) cannot be refined by \(entry.sourceID)")
+		}
+		entry
+		explicit_requirement: snapshot.explicit_requirement
+		resolved: {
+			for field, val in parentMetric
+			if field != "attributes" && field != "annotations" && !list.Contains([for k, _ in decl {k}], field) {
+				(field): val
+			}
+			for field, val in decl if list.Contains(["brief", "note", "stability", "deprecated"], field) {
+				(field): val
+			}
+			for field, val in decl if field == "entity_associations" {
+				entity_associations: (#ResolveAssociations & {input: val}).value
+			}
+			_annotations: {
+				for field, val in parentMetric if field == "annotations"
+				for k, v in val if !list.Contains([for f, obj in decl if f == "annotations" for x, _ in obj {x}], k) {
+					(k): v
+				}
+				for field, val in decl if field == "annotations" {val}
+			}
+			if len(_annotations) > 0 {annotations: _annotations}
+			attributes: (#RefineSignalAttributes & {
+				parent:       parentMetric.attributes
+				instructions: decl.attributes
+				consumer:     "metric.\(id)"
+				excluded:     refinementExcluded
+			}).value
+		}
+	}
+}
+
+_metricBaseRefinements: {
+	for refinementID, candidate in _metricRefinementInputs if list.Contains(_localMetricNames, candidate.parent) {
+		(refinementID): (#ApplyMetricRefinement & {
+			id:    refinementID
+			entry: candidate
+			snapshot: {
+				resolved:             _semanticMetrics[candidate.parent]
+				explicit_requirement: _metricSourceRequirements[candidate.parent]
+			}
+		}).value
+	}
+}
+_metricBaseRefinementIDs: [for id, _ in _metricBaseRefinements {id}]
+_semanticMetricRefinements: {
+	for refinementID, candidate in _metricRefinementInputs {
+		(refinementID): {
+			if refinementID == "" || list.Contains([for name, _ in _semanticMetrics {name}], refinementID) {
+				error("invalid or conflicting metric refinement id \(candidate.sourceID)")
+			}
+			if list.Contains(_metricBaseRefinementIDs, refinementID) {_metricBaseRefinements[refinementID]}
+			if !list.Contains(_metricBaseRefinementIDs, refinementID) {
+				if list.Contains(_metricBaseRefinementIDs, candidate.parent) {
+					let base = _metricBaseRefinements[candidate.parent]
+					(#ApplyMetricRefinement & {
+						id:    refinementID
+						entry: candidate
+						snapshot: {
+							resolved:             base.resolved
+							explicit_requirement: base.explicit_requirement
 						}
-						for field, val in decl if field == "annotations" {val}
-					}
-					if len(_annotations) > 0 {annotations: _annotations}
-					attributes: (#RefineSignalAttributes & {
-						parent:       parentMetric.attributes
-						instructions: decl.attributes
-						consumer:     "metric.\(id)"
-						excluded:     refinementExcluded
 					}).value
+				}
+				if !list.Contains(_metricBaseRefinementIDs, candidate.parent) {
+					if list.Contains(_metricRefinementIDs, candidate.parent) {
+						error("metric refinement \(candidate.sourceID) has a cycle or exceeds two refinement levels via \(candidate.declaration.ref)")
+					}
+					if !list.Contains(_metricRefinementIDs, candidate.parent) {
+						error("metric refinement \(candidate.sourceID) requires a local metric parent: \(candidate.declaration.ref)")
+					}
 				}
 			}
 		}

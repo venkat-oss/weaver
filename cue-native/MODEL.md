@@ -159,8 +159,15 @@ key. An omitted field retains its parent's value. The model rejects repeated
 removals, removals of required or non-inherited bindings, and removal plus
 re-inclusion through either a group or an inline reference. Validation is
 independent of entry order. Publication uses the parent's authored
-requirement presence, not its effective default. Refinement-to-refinement parents, external parents, and runtime matching
-are outside the native scope of this slice.
+requirement presence, not its effective default.
+
+One additional local refinement can inherit from a refinement above it.
+Both use the immediate effective parent for bindings and metadata, while
+the embedded metric name stays the base name. For example, a child cannot
+remove a key promoted to required by its parent, nor remove a key already
+absent from that parent. Resolution does not depend on declaration order.
+Cycles, more than two refinement levels, and external parents fail closed;
+runtime matching of these refinements is not qualified here.
 
 
 ## Local span names and refinements
