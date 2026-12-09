@@ -42,7 +42,10 @@ their semantic-convention decisions to CUE where they actually consume them.
    count executed cases and check complete output trees. Verify namespace
    generation, in-place snippets, the full-generation/snippet cross-check, and a
    no-change second run. Add independent naming/compatibility policy cases
-   with nonempty expected findings. This corpus has not been qualified here.
+   with nonempty expected findings. `qualify-markdown-oracle.sh` has qualified
+   the stock Markdown half at packages commit `40f1609` (nine generation
+   cases and four snippet cases); native corpus parity and policy qualification
+   are separate, open gates.
 3. Record dependency reachability, lockfile, target, feature flags, CUE runtime
    version, and a clean release build. A CUE flag bypass is not removal.
    Audit MiniJinja, jaq and Regorus individually, including diagnostic and
