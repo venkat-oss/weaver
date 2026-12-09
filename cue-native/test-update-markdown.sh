@@ -40,7 +40,7 @@ markdown_dir = "$tmp/native"
 TOML
 update() {
     "$native" --quiet --config "$tmp/native.toml" registry update-markdown \
-        --v2 --target cue-metric-markdown --cue-file "$registry" "$@"
+        --v2 --target cue-metric-markdown --cue-file "$registry" --diagnostic-format json --diagnostic-stdout "$@"
 }
 if update --dry-run >"$tmp/dry.log" 2>&1; then
     echo 'Stale Markdown passed dry run' >&2
@@ -67,7 +67,8 @@ cmp "$tmp/snippet" "$tmp/page"
 for kind in unclosed nested unsupported unknown; do
     cp "$tmp/original.md" "$tmp/native/page.md"
     case $kind in
-      unclosed) printf '%s\n' '<!-- semconv registry.metrics.app.completed -->' 'no trailer' ;;
+      # Delete only the last closer; the handwritten tail must survive.
+      unclosed) sed '/<!-- endsemconv -->/{x;/seen/{x;d;};s/.*/seen/;x;}' "$tmp/original.md" ;;
       nested) printf '%s\n' '<!-- semconv registry.metrics.app.completed -->' '<!-- semconv registry.metrics.app.duration -->' '<!-- endsemconv -->' ;;
       unsupported) printf '%s\n' '<!-- weaver .registry.metrics -->' '<!-- endweaver -->' ;;
       unknown) printf '%s\n' '<!-- semconv registry.metrics.app.unknown -->' '<!-- endsemconv -->' ;;
@@ -78,6 +79,14 @@ for kind in unclosed nested unsupported unknown; do
         exit 1
     fi
     grep -F 'z-bad.md' "$tmp/error.log" >/dev/null
+    if [ "$kind" = unclosed ]; then
+        grep -F 'endsemconv --' "$tmp/error.log" >/dev/null
+        if update --dry-run >"$tmp/error.log" 2>&1; then
+            echo 'Dry run accepted an unclosed snippet' >&2
+            exit 1
+        fi
+        grep -F 'endsemconv --' "$tmp/error.log" >/dev/null
+    fi
     cmp "$tmp/native/page.md" "$tmp/original.md"
     cmp "$tmp/native/z-bad.md" "$tmp/bad-original"
 done

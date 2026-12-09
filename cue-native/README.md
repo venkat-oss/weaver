@@ -442,6 +442,10 @@ The `cue-metric-markdown` target also updates existing v2 metric markers:
 <!-- endsemconv -->
 ```
 
+Unlike stock Weaver 0.29.0, this target diagnoses a missing closer and
+leaves the entire input untouched, including handwritten prose after the
+opening marker.
+
 Set `[update-markdown].markdown_dir` in the project TOML, then run
 `weaver registry update-markdown --v2 --target cue-metric-markdown --cue-file registry.cue`.
 Add `--dry-run` to detect stale snippets without writing. This uses the same

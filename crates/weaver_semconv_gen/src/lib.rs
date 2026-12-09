@@ -66,6 +66,13 @@ pub enum Error {
         header: String,
     },
 
+    /// A valid snippet opener was not followed by a closing marker.
+    #[error("Missing <!-- endsemconv --> for snippet: [{header}]")]
+    UnclosedSemconvSnippet {
+        /// The opening marker.
+        header: String,
+    },
+
     /// Thrown when a snippet lookup id is not valid.
     #[error("Could not parse snippet id: [{id}]")]
     InvalidSnippetId {
@@ -271,7 +278,7 @@ pub fn replace_static_snippets(
         }
     }
     if let Some(header) = opening {
-        return Err(Error::InvalidSnippetHeader {
+        return Err(Error::UnclosedSemconvSnippet {
             header: header.to_owned(),
         });
     }

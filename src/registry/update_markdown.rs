@@ -119,6 +119,7 @@ fn update_cue_markdown(
     let snippets: BTreeMap<String, String> = cue.export("metricSnippets")?;
 
     let mut edits = Vec::new();
+    let mut stale = false;
     for entry in walkdir::WalkDir::new(root)
         .sort_by_file_name()
         .follow_root_links(false)
@@ -143,11 +144,16 @@ fn update_cue_markdown(
         let updated = replace_static_snippets(&original, &snippets).map_err(|e| with_path(&e))?;
         if updated != original {
             if dry_run {
-                return Err(UpdateMarkdownError::MarkdownNotUpToDate.into());
+                stale = true;
+                continue;
             }
             let permissions = fs::metadata(path).map_err(|e| with_path(&e))?.permissions();
             edits.push((path.to_path_buf(), original, updated, permissions));
         }
+    }
+
+    if stale {
+        return Err(UpdateMarkdownError::MarkdownNotUpToDate.into());
     }
 
     // Prepare replacements before touching originals. Each file is replaced atomically.
