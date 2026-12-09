@@ -56,6 +56,35 @@ and packaging must not resolve names again from a flattened map.
   CUE expressions such as `output` remain compatibility projections. Do not
   introduce an alternate Rust, template, or policy-owned registry model.
 
+## Version mappings
+
+`evolution.cue` is the initial pure mapping contract, not a deployment tool.
+With independently vetted head and baseline registry snapshots, it validates
+explicit, ascending URL pins within one schema family. It currently handles
+one-to-one local metric renames only, and refuses changes to the mapped
+metric definition or requirement presence. Both names must be unambiguous:
+the target must be new and the source must not also exist in head. Supply:
+
+```cue
+evolutionMapping: {
+    baseline: "https://example.test/schemas/1.0.0"
+    head:     "https://example.test/schemas/1.1.0"
+    mode:     "reversible"
+    metric_renames: [{from: "demo.old", to: "demo.new"}]
+}
+```
+
+The adapter contract emits `evolutionPlan` and, given a mapped record,
+`evolvedMetric`. It projects only metric name and schema URL and copies the
+opaque JSON payload unchanged. Reversible plans derive the inverse and test
+both directions, including representative data written after rollout.
+`rollout_only` requires a stated reason and a checkpoint reference, emits
+no inverse, and refuses reverse projection. The reference documents a
+requirement; no checkpoint is created or validated by this pure adapter.
+This is not yet a general compatibility checker or a converter for
+incompatible schemas. Units, types or association changes may need their
+own checked forward operation; a rename never stands in for one.
+
 ## Extending the foundation
 
 Add new semantics to the source types and the resolved contract together,
