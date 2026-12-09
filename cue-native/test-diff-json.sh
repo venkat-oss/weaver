@@ -23,11 +23,22 @@ diff_cue() {
     "$native" --quiet registry diff --v2 --format json --cue-file "$tmp/head.cue" \
         --cue-baseline-file "$tmp/base.cue" "$@"
 }
+diff_markdown() {
+    "$native" --quiet registry diff --v2 --format markdown --cue-file "$tmp/head.cue" \
+        --cue-baseline-file "$tmp/base.cue" "$@"
+}
+compare_markdown() {
+    "$stock" --quiet registry diff --v2 --format markdown -r "$tmp/head" \
+        --baseline-registry "$tmp/base" >"$tmp/stock.md"
+    diff_markdown >"$tmp/native.md"
+    diff -u "$tmp/stock.md" "$tmp/native.md"
+}
 compare() {
     variant=$1
     "$stock" --quiet registry diff --v2 --format json -r "$tmp/head" \
         --baseline-registry "$tmp/base" >"$tmp/reference.json"
     diff_cue >"$tmp/native.json"
+    compare_markdown
     python3 - "$variant" "$tmp/reference.json" "$tmp/native.json" <<'PYTHON'
 import json, sys
 
@@ -62,6 +73,20 @@ assert native["changes"]["metrics"] == expected, native
 PYTHON
 }
 compare rename
+"$stock" --quiet registry diff --v2 --format markdown -r "$tmp/head" \
+    --baseline-registry "$tmp/base" -o "$tmp/stock-markdown"
+diff_markdown -o "$tmp/native-markdown"
+cmp "$tmp/stock-markdown/diff.md" "$tmp/native-markdown/diff.md"
+if diff_markdown -o "$tmp/native-markdown" >"$tmp/unexpected" 2>&1; then
+    echo 'Existing Markdown report overwritten' >&2
+    exit 1
+fi
+cmp "$tmp/stock-markdown/diff.md" "$tmp/native-markdown/diff.md"
+if diff_markdown --templates "$tmp/stock-markdown" -o "$tmp/unsupported" >"$tmp/reject" 2>&1; then
+    echo 'Native Markdown unexpectedly accepted custom templates' >&2
+    exit 1
+fi
+test ! -e "$tmp/unsupported"
 diff_cue -o "$tmp/report"
 cmp "$tmp/native.json" "$tmp/report/diff.json"
 if diff_cue -o "$tmp/report" >"$tmp/unexpected" 2>&1; then
@@ -98,4 +123,8 @@ if "$native" --quiet registry diff --v2 --format json --cue-file "$tmp/head.cue"
     exit 1
 fi
 test ! -e "$tmp/no-version"
-printf '%s\n' 'CUE v2 JSON diff matches stock: rename plus add, remove plus add, deprecations, resource changes, and version envelope.'
+cp "$tmp/base/model.yaml" "$tmp/head/model.yaml"
+cp "$tmp/base/manifest.yaml" "$tmp/head/manifest.yaml"
+import head
+compare_markdown
+printf '%s\n' 'CUE v2 JSON and Markdown diff match stock: rename plus add, remove plus add, deprecations, resource changes, and version envelope.'

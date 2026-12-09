@@ -426,8 +426,8 @@ This diff can then be rendered in multiple formats:
   Possible values: `true`, `false`
 
 * `--baseline-registry <BASELINE_REGISTRY>` — Parameters to specify the baseline semantic convention registry
-* `--cue-file <CUE_FILE>` — Head CUE source for a native v2 JSON diff (repeat for multiple files)
-* `--cue-baseline-file <CUE_BASELINE_FILE>` — Baseline CUE source for a native v2 JSON diff (repeat for multiple files)
+* `--cue-file <CUE_FILE>` — Head CUE source for a native v2 diff (repeat for multiple files)
+* `--cue-baseline-file <CUE_BASELINE_FILE>` — Baseline CUE source for a native v2 diff (repeat for multiple files)
 * `--format <FORMAT>` — Format used to render the schema changes. Predefined formats are: ansi, json, and markdown. [default: ansi]
 * `--templates <TEMPLATES>` — Path to the directory where the schema changes templates are located. [default: diff_templates]
 * `-o`, `--output <OUTPUT>` — Path to the directory where the generated artifacts will be saved. If not specified, the diff report is printed to stdout

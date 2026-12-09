@@ -4,6 +4,14 @@ attributes:
     type: string
     stability: stable
     brief: Identifier.
+  - key: demo.extra
+    type: string
+    stability: stable
+    brief: Extra.
+  - key: demo.Zulu
+    type: string
+    stability: stable
+    brief: Mixed-case key for report sorting.
 metrics:
   - name: demo.old
     instrument: counter
@@ -23,3 +31,14 @@ metrics:
     unit: ms
     stability: stable
     brief: Duration.
+events:
+  - name: demo.event
+    stability: stable
+    brief: Event.
+spans:
+  - type: demo.span
+    kind: internal
+    name:
+      note: Demo span name.
+    stability: stable
+    brief: Span.

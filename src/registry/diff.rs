@@ -36,12 +36,12 @@ pub struct RegistryDiffArgs {
     #[arg(long)]
     baseline_registry: Option<VirtualDirectoryPath>,
 
-    /// Head CUE source for a native v2 JSON diff (repeat for multiple files).
+    /// Head CUE source for a native v2 diff (repeat for multiple files).
     #[arg(long, conflicts_with_all = ["registry", "baseline_registry"])]
     #[config]
     cue_file: Option<Vec<PathBuf>>,
 
-    /// Baseline CUE source for a native v2 JSON diff (repeat for multiple files).
+    /// Baseline CUE source for a native v2 diff (repeat for multiple files).
     #[arg(long, conflicts_with = "baseline_registry")]
     #[config]
     cue_baseline_file: Option<Vec<PathBuf>>,
@@ -69,10 +69,11 @@ pub struct RegistryDiffArgs {
     pub(crate) diagnostic: DiagnosticArgs,
 }
 
-fn cue_json_diff(
+fn cue_diff(
     head: &[PathBuf],
     baseline: &[PathBuf],
     output: Option<&Path>,
+    markdown: bool,
 ) -> Result<ExitDirectives, DiagnosticMessages> {
     let input = (
         "diff_input.cue",
@@ -82,31 +83,45 @@ fn cue_json_diff(
     let _ = baseline.validate()?;
     let baseline_json: serde_json::Value = baseline.export("diffInput")?;
     let projection = format!("package registry\ndiffBaseline: {baseline_json}\n");
-    let head = CueRegistry::snapshot(
-        head,
-        None,
-        &[
-            input,
-            ("diff_baseline.cue", &projection),
-            (
-                "diff_json.cue",
-                include_str!("../../cue-native/diff-json.cue"),
-            ),
-        ],
-    )?;
+    let mut projections = vec![
+        input,
+        ("diff_baseline.cue", &projection),
+        (
+            "diff_json.cue",
+            include_str!("../../cue-native/diff-json.cue"),
+        ),
+    ];
+    let path = if markdown {
+        projections.push((
+            "diff_markdown.cue",
+            include_str!("../../cue-native/diff-markdown.cue"),
+        ));
+        "diff.md"
+    } else {
+        "diff.json"
+    };
+    let head = CueRegistry::snapshot(head, None, &projections)?;
     let warnings = head.validate()?;
-    let data = head.export_raw("diffJSON", "json")?;
+    let mut data = if markdown {
+        head.export::<String>("diffMarkdown")?.into_bytes()
+    } else {
+        head.export_raw("diffJSON", "json")?
+    };
     if let Some(dir) = output {
         let write_error = |path: &Path, error: io::Error| Error::OutputWrite {
             path: path.to_path_buf(),
             error: error.to_string(),
         };
         fs::create_dir_all(dir).map_err(|e| write_error(dir, e))?;
-        let path = dir.join("diff.json");
+        let path = dir.join(path);
         fs::File::create_new(&path)
             .and_then(|mut file| file.write_all(&data))
             .map_err(|e| write_error(&path, e))?;
     } else {
+        if markdown {
+            // Stock Weaver's console processor terminates the rendered report.
+            data.push(b'\n');
+        }
         io::stdout().lock().write_all(&data).map_err(cue_error)?;
     }
     Ok(ExitDirectives {
@@ -135,16 +150,21 @@ pub(crate) fn command(
                 "native diff requires a separate CUE baseline, not --baseline-registry",
             ));
         }
-        if config.format != "json"
+        if !matches!(config.format.as_str(), "json" | "markdown")
             || args.templates.is_some()
             || config.templates != Path::new("diff_templates")
             || cfg.is_some_and(|c| c.template != Default::default())
         {
             return Err(cue_error(
-                "native diff supports only --format json without legacy templates",
+                "native diff supports --format json or markdown without legacy templates",
             ));
         }
-        return cue_json_diff(head, baseline, config.output.as_deref());
+        return cue_diff(
+            head,
+            baseline,
+            config.output.as_deref(),
+            config.format == "markdown",
+        );
     }
     let baseline = args
         .baseline_registry

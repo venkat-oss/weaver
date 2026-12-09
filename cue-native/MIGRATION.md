@@ -18,7 +18,7 @@ their semantic-convention decisions to CUE where they actually consume them.
 | `weaver registry stats` | Partial | CUE v2 metric, span, and event fixtures across output formats. Re-audit on a complete real registry. |
 | `weaver registry update-markdown` | Partial | Exact metric markers and opt-in span attribute references share generated CUE blocks. Other markers, legacy arguments, jq queries, and broad downstream parity remain. |
 | `weaver registry json-schema` | Rust schema output | Preserve diagnostic/config/registry schema output and verify it against the new authoritative CUE contract. |
-| `weaver registry diff` | Partial | Local v2 JSON CLI add/remove/deprecation parity, exact output envelope and deterministic ordering. Dependency-backed inputs, attribute groups, and other formats remain. |
+| `weaver registry diff` | Partial | Local v2 JSON and built-in Markdown reports cover add/remove/deprecation with deterministic ordering. Dependency-backed inputs, attribute groups, ANSI, and custom formats remain. |
 | `weaver registry emit` | Rust effects, legacy input | Keep OTLP transport; verify emitted telemetry from the CUE registry, including validation failures. |
 | `weaver registry live-check` | Rust effects, legacy input | Keep receiver/transport; verify checks consume CUE declarations and preserve findings. |
 | `weaver registry mcp` | Rust effects, legacy input | Keep MCP protocol; compare query and generation results using the same CUE registry. |

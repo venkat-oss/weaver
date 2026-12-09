@@ -257,7 +257,7 @@ Run `test-span-baseline.sh` for the local policy and published-refinement
 checks, and `qualify-span-baseline-oracle.sh` with the pinned OpenTelemetry
 Weaver Packages checkout for exact external finding parity.
 
-### Generate a v2 JSON diff from two CUE registries
+### Generate a v2 JSON or Markdown diff from two CUE registries
 
 Provide a versioned `publication.schema_url` in each snapshot:
 
@@ -272,9 +272,12 @@ envelope. A newly deprecated retained signal can be renamed while its
 replacement is added. Deleting the signal instead reports removal; it does not
 infer a rename. Same-name changes to fields such as units do not emit generic
 updates, matching stock Weaver 0.29.0. Use `registry check` for compatibility
-policy. With `-o DIRECTORY`, the native path writes `diff.json` without
-overwriting an existing report. Dependency-backed input, attribute groups,
-non-JSON rendering, and custom templates are outside this slice.
+policy. Select `--format markdown` for the built-in report, rendered from the
+same CUE changes. CUE gives renamed entries a deterministic identifier order even though they
+do not have a `name` field in the stock report model. With `-o DIRECTORY`,
+the native path writes `diff.json` or `diff.md` without overwriting an existing
+report. Dependency-backed input, attribute groups, ANSI reports, and custom
+templates are outside this slice.
 
 ## Author, import, check, and package local events
 
