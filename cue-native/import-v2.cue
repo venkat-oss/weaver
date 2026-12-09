@@ -81,6 +81,11 @@ import "list"
 	}]
 }
 
+#SourceMetricRefinement: {
+	#MetricRefinement
+	id: string & !=""
+}
+
 #SourceSpanRefinement: {
 	#SpanRefinement
 	id: string & !=""
@@ -99,6 +104,7 @@ source: close({
 	spans: *[] | [...#SourceSpan]
 	events: *[] | [...#SourceEvent]
 	entities: *[] | [...#SourceEntity]
+	metric_refinements: *[] | [...#SourceMetricRefinement]
 	event_refinements: *[] | [...#SourceEventRefinement]
 	span_refinements: *[] | [...#SourceSpanRefinement]
 })
@@ -116,6 +122,7 @@ _refKeys: {
 	value: len([for entry in input
 		if entry.ref_group != _|_ || entry.brief != _|_ || entry.requirement_level == _|_ {true}]) > 0
 }
+_sourceMetricRefinementIDs: [for r in source.metric_refinements {r.id}] & list.UniqueItems()
 _spanRefinementIDs: [for r in source.span_refinements {r.id}] & list.UniqueItems()
 
 _spanTypes: [for span in source.spans {span.type}] & list.UniqueItems()
@@ -223,6 +230,11 @@ registry: {
 			}
 		}
 	}
+	metric_refinements: {
+		for i, id in _sourceMetricRefinementIDs {
+			(id): {for key, val in source.metric_refinements[i] if key != "id" {(key): val}}
+		}
+	}
 	span_refinements: {
 		for i, id in _spanRefinementIDs {
 			(id): {for k, v in source.span_refinements[i] if k != "id" {(k): v}}
@@ -236,6 +248,7 @@ registry: {
 }
 
 importedSignals: {
+	if len(_sourceMetricRefinementIDs) > 0 {metric_refinements: resolvedRegistry.refinements.metrics}
 	if len(_groupIDs) > 0 {attribute_groups: resolvedRegistry.attribute_groups}
 	metrics: resolvedRegistry.metrics
 	spans:   resolvedRegistry.spans

@@ -57,6 +57,21 @@ materialized: {
 			}
 		},
 	]
+	for kind, refinements in resolvedRegistry.refinements if kind == "metrics" {
+		metric_refinements: [
+			for refinementID in list.SortStrings([for id, _ in refinements {id}])
+			let refined = refinements[refinementID].resolved {
+				id: refinementID
+				for key, val in refined if key != "attributes" {(key): val}
+				attributes: [
+					for attrKey in list.SortStrings([for key, _ in refined.attributes {key}]) {
+						key: attrKey
+						refined.attributes[attrKey]
+					},
+				]
+			},
+		]
+	}
 	event_refinements: [
 		for refinementID, refinement in resolvedRegistry.refinements.events let event = refinement.resolved {
 			{

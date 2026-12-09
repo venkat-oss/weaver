@@ -103,7 +103,7 @@ and the actual resolver as the oracle for behavior, not only for shape.
 | Rich attributes | Scalar and array-valued examples are validated, including a list of array examples. Enums preserve member order, typed effective values and deprecation. Authored presence is recorded separately from the stock wire format, which cannot distinguish omitted from explicit equal-to-ID values. The nine template tags preserve parameter types independently of examples, including opaque assignment strings. The v2 `any` and template example domain is distinct from annotations and the recursive OTLP runtime envelope. |
 | Attribute groups | Local public/internal group declarations and ordered metric inclusions retain their original edges alongside expanded uses. Internal groups do not publish; dependency exclusion propagates across internal wrappers, retaining the excluded source. Local metric consumers and stock dependency readback are covered; native external group resolution and non-metric consumers are not yet supported. |
 | Imports | Retain direct dependencies, observed adjacency, and visibility as different facts. Generalize owner-qualified targets across kinds, not by flattening imported definitions by name. Test same-name owners, diamond paths and unavailable required evidence. |
-| Refinements | Resolve a kind-qualified parent, explicit field operations, and an effective result. Preserve omit, override, clear, and remove where the upstream type permits them. Generate base refinements at the wire boundary; do not treat them as independently authored refinements or telemetry-observable identities. |
+| Refinements | Resolve a kind-qualified parent, explicit field operations, and an effective result. Preserve omit, override, clear, and remove where the upstream type permits them. Generate base refinements at the wire boundary; do not treat them as independently authored refinements or telemetry-observable identities. Local metric refinements preserve ordered declarations, overlay inherited slots without rebinding, and validate removals before applying changes. |
 | Runtime and compatibility | Use versioned projections from the same model. Keep telemetry observations, compatibility findings and rendering options outside the registry. Prove one bound attribute and its effective requirement mean the same thing in the package, report, and live consumer before retiring the old resolver. |
 
 For evolution, record a typed, versioned mapping and its representable
@@ -148,3 +148,17 @@ remains in its own package with its exclusion annotation; a non-excluded
 public consumer cannot use it, even through internal wrappers. This slice
 covers local group targets in other groups and metrics only, with at most
 seven inclusion edges on any path from the consumer.
+
+
+## Local metric refinements
+
+An authored refinement ID is separate from the metric name carried on the
+wire. For a local base parent, a group or inline reference overlays an
+existing attribute binding but resolves a new binding only for an absent
+key. An omitted field retains its parent's value. The model rejects repeated
+removals, removals of required or non-inherited bindings, and removal plus
+re-inclusion through either a group or an inline reference. Validation is
+independent of entry order. Publication uses the parent's authored
+requirement presence, not its effective default. Refinement-to-refinement
+parents, external parents and attribute groups, and runtime matching are
+outside the native scope of this slice.

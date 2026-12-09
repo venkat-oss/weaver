@@ -205,6 +205,18 @@ _declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
 	if attribute_entries != _|_ {attributes: close({})}
 }
 
+#MetricRefinementEntries: [...(#GroupRef | #GroupAttributeRef | {unref: string & !=""})]
+#MetricRefinement: {
+	ref: string & !=""
+	attributes: *[] | #MetricRefinementEntries
+	#HasAssociations
+	brief?:       string & !=""
+	note?:        string
+	stability?:   "stable" | "development"
+	deprecated?:  #V2Deprecation
+	annotations?: #DependencyExclusion
+}
+
 #SpanKind: "internal" | "client" | "server" | "producer" | "consumer"
 
 #SpanReference: {
@@ -343,6 +355,7 @@ registry: close({
 	attributes: [string]:              #LocalAttribute
 	attribute_groups: [string & !=""]: #AttributeGroup
 	metrics: {[string]: #Metric}
+	metric_refinements: [string & !=""]: #MetricRefinement
 	spans: {[string & !=""]: #Span}
 	span_refinements: {[string & !=""]: #SpanRefinement}
 	events: {[string & !=""]: #Event}
@@ -947,6 +960,125 @@ _semanticMetrics: {
 	}
 }
 
+// Refine the existing attribute slot, not the canonical definition. A ref
+// introduces a new slot only when the key is absent from the parent.
+#OverlayAttributeUse: {
+	original: {...}
+	patch: #GroupAttributeRef
+	value: {
+		for field, val in original if !list.Contains([for key, _ in patch {key}], field) {
+			(field): val
+		}
+		for field, val in patch if field != "ref" {(field): val}
+		examples?: (#TypedAttributeExamples & {kind: original.type}).value
+	}
+}
+#RefineMetricAttributes: {
+	parent: {...}
+	instructions: #MetricRefinementEntries
+	consumer:     string
+	excluded:     bool
+	// Partition before checking: an unref cannot be used to order-dependent
+	// remove and then re-add a slot through another entry or through a group.
+	_remove: [for item in instructions for key, val in item if key == "unref" {val}]
+	_removeUnique: list.UniqueItems(_remove)
+	let context = consumer
+	let ownExcluded = excluded
+	_patches: (#ExpandEntries & {
+		consumer:     context
+		public:       true
+		selfExcluded: ownExcluded
+		available:    _groupsForInclusion
+		entries: [for item in instructions if item.unref == _|_ {item}]
+	}).result.rows
+	_inheritedKeys: [for key, _ in parent {key}]
+	_patchKeys: [for patch in _patches {patch.ref}]
+	value: {
+		if !_removeUnique {error("duplicate unref in \(context)")}
+		for key in _remove {
+			if list.Contains(_patchKeys, key) {
+				error("unref \(key) is also included by a ref or ref_group in \(context)")
+			}
+			if !list.Contains(_inheritedKeys, key) {
+				error("unref \(key) is not inherited in \(context)")
+			}
+			if list.Contains(_inheritedKeys, key) && parent[key].requirement_level == "required" {
+				error("unref \(key) is required by the parent of \(context)")
+			}
+		}
+		for key, existing in parent if !list.Contains(_remove, key) && !list.Contains(_patchKeys, key) {
+			(key): existing
+		}
+		for item in _patches if list.Contains(_inheritedKeys, item.ref) && !list.Contains(_remove, item.ref) {
+			(item.ref): (#OverlayAttributeUse & {original: parent[item.ref], patch: item}).value
+		}
+		(#BindGroupUse & {
+			consumer: context
+			references: [for item in _patches if !list.Contains(_inheritedKeys, item.ref) {item}]
+		}).value
+	}
+}
+
+_localMetricNames: [for name, _ in registry.metrics {name}]
+_metricRefinementIDs: [
+	for sourceID, _ in registry.metric_refinements {strings.TrimPrefix(sourceID, "metric.")},
+] & list.UniqueItems()
+_semanticMetricRefinements: {
+	for authoredID, decl in registry.metric_refinements {
+		let id = strings.TrimPrefix(authoredID, "metric.")
+		let sourceParent = decl.ref
+		let parentName = {
+			if list.Contains(_localMetricNames, sourceParent) {sourceParent}
+			if !list.Contains(_localMetricNames, sourceParent) {strings.TrimPrefix(sourceParent, "metric.")}
+		}
+		(id): {
+			if id == "" || list.Contains([for name, _ in _semanticMetrics {name}], id) {
+				error("invalid or conflicting metric refinement id \(authoredID)")
+			}
+			if !list.Contains(_localMetricNames, parentName) {
+				error("metric refinement \(authoredID) requires a local base parent: \(sourceParent)")
+			}
+			if list.Contains(_localMetricNames, parentName) {
+				let parentMetric = _semanticMetrics[parentName]
+				let refinementExcluded = (#IsExcluded & {input: decl}).value
+				if (#IsExcluded & {input: parentMetric}).value && !refinementExcluded {
+					error("excluded metric \(parentName) cannot be refined by \(authoredID)")
+				}
+				sourceID:             authoredID
+				declaration:          decl
+				parent:               parentName
+				explicit_requirement: _metricSourceRequirements[parentName]
+				resolved: {
+					for field, val in parentMetric
+					if field != "attributes" && field != "annotations" && !list.Contains([for k, _ in decl {k}], field) {
+						(field): val
+					}
+					for field, val in decl if list.Contains(["brief", "note", "stability", "deprecated"], field) {
+						(field): val
+					}
+					for field, val in decl if field == "entity_associations" {
+						entity_associations: (#ResolveAssociations & {input: val}).value
+					}
+					_annotations: {
+						for field, val in parentMetric if field == "annotations"
+						for k, v in val if !list.Contains([for f, obj in decl if f == "annotations" for x, _ in obj {x}], k) {
+							(k): v
+						}
+						for field, val in decl if field == "annotations" {val}
+					}
+					if len(_annotations) > 0 {annotations: _annotations}
+					attributes: (#RefineMetricAttributes & {
+						parent:       parentMetric.attributes
+						instructions: decl.attributes
+						consumer:     "metric.\(id)"
+						excluded:     refinementExcluded
+					}).value
+				}
+			}
+		}
+	}
+}
+
 _semanticSpans: {
 	for spanType, span in registry.spans {
 		(spanType): {
@@ -1085,6 +1217,7 @@ listBaselineSpanTypes: list.SortStrings([for name, _ in resolvedRegistry.spans {
 
 #ResolvedMetric: {
 	#ResolvedSignal
+	note?:        string
 	annotations?: #DependencyExclusion
 	name:         string
 	instrument:   #Instrument
@@ -1170,6 +1303,13 @@ publication?: #Publication
 		entities: [string]: {requirement_level?: #SignalRequirement}
 	}
 	refinements: {
+		metrics?: [string]: {
+			sourceID:    string
+			declaration: #MetricRefinement
+			parent:      string
+			explicit_requirement: {requirement_level?: #SignalRequirement}
+			resolved: #ResolvedMetric
+		}
 		spans: [string]: {
 			sourceID: string
 			parent:   string
@@ -1261,6 +1401,7 @@ resolvedRegistry: #ResolvedRegistry & {
 		entities: {for id, item in registry.entities {(id): {for k, v in item if k == "requirement_level" {(k): v}}}}
 	}
 	refinements: {
+		if len(_metricRefinementIDs) > 0 {metrics: _semanticMetricRefinements}
 		spans: {
 			for id, ref in _normalizedSpanRefinements {
 				(id): {

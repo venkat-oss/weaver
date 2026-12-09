@@ -1,0 +1,63 @@
+file_format: definition/2
+attributes:
+  - key: test.drop
+    type: int
+    brief: Drop from refinement.
+    stability: stable
+  - key: test.extra
+    type: string
+    brief: Added by refinement.
+    stability: stable
+    examples: [canonical]
+  - key: test.locked
+    type: int
+    brief: Required on parent.
+    stability: stable
+    examples: [9007199254740992, 9007199254740993]
+  - key: test.numeric
+    type: any
+    brief: Numeric scalar kinds.
+    stability: stable
+    examples: ["zero", 0, 0.0, false]
+  - key: test.tag
+    type: string
+    brief: Canonical tag.
+    note: Canonical note.
+    stability: stable
+    examples: [canonical]
+attribute_groups:
+  - id: test.attributes
+    visibility: internal
+    attributes:
+      - ref: test.tag
+        requirement_level: required
+        brief: Group tag.
+      - ref: test.extra
+        examples: [group]
+      - ref: test.numeric
+metrics:
+  - name: test.count
+    instrument: counter
+    unit: "{event}"
+    brief: Parent metric.
+    stability: stable
+    attributes:
+      - ref: test.drop
+        requirement_level: opt_in
+      - ref: test.locked
+        requirement_level: required
+      - ref: test.tag
+        requirement_level: recommended
+        note: Parent binding.
+        examples: [parent]
+metric_refinements:
+  - id: metric.test.refined
+    ref: metric.test.count
+    brief: Refined metric.
+    note: Refinement note.
+    stability: development
+    attributes:
+      - unref: test.drop
+      - ref_group: test.attributes
+      - ref: test.tag
+        note: Inline override.

@@ -63,6 +63,16 @@ _baseRows: {
 }
 
 _groupUseRows: (#SignalCatalogRows & {signals: _publicAttributeGroups}).rows
+// Freeze the typed refinement projection before catalog key generation.
+// CUE 0.17.1 can panic when a computed attribute overlay crosses the
+// catalog's nested structural iteration without materialization.
+_publicationMetricRefinements: json.Unmarshal(json.Marshal({
+	for kind, refinements in resolvedRegistry.refinements if kind == "metrics" {refinements}
+}))
+_metricRefinementSignals: {
+	for id, ref in _publicationMetricRefinements {(id): ref.resolved}
+}
+_metricRefinementUseRows: (#SignalCatalogRows & {signals: _metricRefinementSignals}).rows
 _useRows: (#SignalCatalogRows & {signals: resolvedRegistry.metrics}).rows
 _spanUseRows: (#SignalCatalogRows & {signals: resolvedRegistry.spans}).rows
 _eventUseRows: (#SignalCatalogRows & {signals: resolvedRegistry.events}).rows
@@ -96,7 +106,7 @@ _entityUseRows: (#SignalCatalogRows & {signals: _entityDescriptionInputs}).rows
 // canonical key but require a separate catalog row.
 _entries: {
 	for _, a in _baseRows {((#CatalogKey & {row: a}).key): a}
-	for groups in [_useRows, _spanUseRows, _eventUseRows, _entityUseRows, _groupUseRows] for _, rows in groups {
+	for groups in [_useRows, _spanUseRows, _eventUseRows, _entityUseRows, _groupUseRows, _metricRefinementUseRows] for _, rows in groups {
 		for _, a in rows {((#CatalogKey & {row: a}).key): a}
 	}
 }
@@ -151,6 +161,32 @@ _resolvedMetrics: [
 		}
 	},
 ]
+
+_metricRefinementWire: {
+	for item in _resolvedMetrics {(item.name): item & {id: item.name}}
+	for refinementID, ref in _publicationMetricRefinements {
+		let metric = ref.resolved
+		(refinementID): {
+			id: refinementID
+			for field, val in metric if !list.Contains(["attributes", "entity_associations", "provenance", "requirement_level"], field) {
+				(field): val
+			}
+			for field, val in ref.explicit_requirement {(field): val}
+			for field, refs in metric if field == "entity_associations" && len(refs) > 0 {
+				entity_associations: [for association in refs {(#WireAssociation & {input: association}).value}]
+			}
+			let keys = list.SortStrings([for key, _ in metric.attributes {key}])
+			if len(keys) > 0 {
+				attributes: [
+					for key in keys {
+						base:              _index[(#CatalogKey & {row: _metricRefinementUseRows[refinementID][key]}).key]
+						requirement_level: metric.attributes[key].requirement_level
+					},
+				]
+			}
+		}
+	}
+}
 
 _spanKeys: list.SortStrings([for k, _ in resolvedRegistry.spans {k}])
 _resolvedSpans: [
@@ -280,7 +316,7 @@ publicationArtifacts: {
 		}
 		refinements: {
 			spans: [for id in list.SortStrings([for id, _ in _spanRefinementWire {id}]) {_spanRefinementWire[id]}]
-			metrics: [for m in _resolvedMetrics {m & {id: m.name}}]
+			metrics: [for id in list.SortStrings([for id, _ in _metricRefinementWire {id}]) {_metricRefinementWire[id]}]
 			events: [for id in list.SortStrings([for id, _ in _eventRefinementWire {id}]) {_eventRefinementWire[id]}]
 			entities: [for e in _resolvedEntities {e & {id: e.type}}]
 		}
