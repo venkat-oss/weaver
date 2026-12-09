@@ -1,0 +1,44 @@
+file_format: definition/2
+attributes:
+  - key: app.outcome
+    type:
+      members:
+        - id: implicit
+          stability: stable
+        - id: explicit
+          value: explicit
+          stability: stable
+        - id: false_flag
+          value: false
+          stability: development
+        - id: zero_count
+          value: 0
+          stability: stable
+        - id: big_first
+          value: 9007199254740992
+          stability: stable
+        - id: big_second
+          value: 9007199254740993
+          stability: stable
+          deprecated:
+            reason: obsoleted
+            note: Kept only for compatibility.
+        - id: ratio_code
+          value: 0.625
+          brief: Intermediate outcome.
+          note: Retain the exact value.
+          stability: development
+    stability: stable
+    brief: Application outcome.
+    examples: [implicit, false, 0]
+metrics:
+  - name: app.requests
+    instrument: counter
+    unit: "{request}"
+    stability: stable
+    brief: Requests.
+    requirement_level: recommended
+    attributes:
+      - ref: app.outcome
+        requirement_level: required
+        examples: ["additional"]

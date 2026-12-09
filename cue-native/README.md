@@ -52,8 +52,7 @@ String, signed 64-bit integer, boolean, and finite double attributes support
 scalar and array examples, including typed use-site overrides. Packages
 support local refinements and a versioned publication URL. Missing metric
 requirement levels mean recommended in the materialized view but remain
-absent in publication artifacts, as in stock Weaver. Enum, template, and
-`any` attributes are not included.
+absent in publication artifacts, as in stock Weaver. Enum attributes are supported as described below; template and `any` are not yet supported.
 
 The fork's CLI exposes the same scope through an explicit CUE entry point,
 without requiring the shell adapter or a source checkout at runtime:
@@ -270,6 +269,19 @@ duplicates. A scalar, a mixed scalar/nested list, and an element of the wrong
 type fail validation, including when supplied at a use site. Array examples
 are preserved when importing definition YAML, exporting the resolved model,
 or publishing the supported v2 package.
+
+### Author enum attributes
+
+Enum members are ordered. An omitted member value resolves to its ID as a
+string, without changing explicitly supplied values such as `false` or `0`.
+The resolved model records authored presence in `explicit_enum_values`;
+the stock publication format carries only effective values and therefore
+cannot reconstruct original omission. Canonical package readback preserves
+order, effective values and deprecation. The native model requires unique member IDs even though stock bare packaging
+accepts duplicates. Separate OpenTelemetry naming policies can impose value
+or generated-name uniqueness.
+Enum examples are scalar values or lists of scalars, not a closed choice
+among declared members.
 
 ### Generate a v2 JSON or Markdown diff from two CUE registries
 

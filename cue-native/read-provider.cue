@@ -28,7 +28,7 @@ providerResolved: {
 // exports definitions. Demand exactly one declared definition for this key.
 _exportedDefinitions: [for i in providerResolved.registry.attributes {providerResolved.attribute_catalog[i]}]
 _selected: [for row in _exportedDefinitions if row.key == requested {row}]
-_selected: [{#Attribute, key: requested}]
+_selected: [{#Attribute, key: requested, type: #ConcreteAttributeType}]
 
 providerProjection: {
 	dependencyInputs: attributeProvider: {

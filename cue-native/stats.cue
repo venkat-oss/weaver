@@ -9,9 +9,22 @@ import (
 	"strconv"
 )
 
+// Stats group enums by cardinality, not member names.
+#AttributeTypeLabel: {
+	input: #PrimitiveAttributeType
+	value: input
+} | {
+	input: #EnumType
+	let count = "\(len(input.members))"
+	if len(count) >= 3 {value: "enum(card:\(count))"}
+	if len(count) < 3 {value: "enum(card:\(strings.Repeat("0", 3-len(count)))\(count))"}
+}
+_attrTypeLabels: [for _, attr in resolvedRegistry.attributes.local {
+	(#AttributeTypeLabel & {input: attr.type}).value
+}]
 _attrTypes: {
-	for _, a in resolvedRegistry.attributes.local {
-		(a.type): len([for _, b in resolvedRegistry.attributes.local if a.type == b.type {1}])
+	for label in _attrTypeLabels {
+		(label): len([for other in _attrTypeLabels if other == label {1}])
 	}
 }
 _attrStability: {

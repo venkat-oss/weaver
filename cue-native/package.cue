@@ -30,7 +30,7 @@ _manifest: {
 }
 
 #CatalogRow: {
-	#LocalAttribute
+	#ResolvedAttributeDefinition
 	key: string
 	provenance?: {source: int & >=0}
 }

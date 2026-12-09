@@ -13,12 +13,12 @@ import (
 	conditionally_required: string & !=""
 }
 
-#ScalarType:    "string" | "int" | "boolean" | "double"
-#ArrayType:     "string[]" | "int[]" | "boolean[]" | "double[]"
-#AttributeType: #ScalarType | #ArrayType
-#Int64:         int & >=-9223372036854775808 & <=9223372036854775807
-#FiniteDouble:  number & >=-1.7976931348623157e308 & <=1.7976931348623157e308
-#ExampleAtom:   string | bool | #FiniteDouble
+#ScalarType:             "string" | "int" | "boolean" | "double"
+#ArrayType:              "string[]" | "int[]" | "boolean[]" | "double[]"
+#PrimitiveAttributeType: #ScalarType | #ArrayType
+#Int64:                  int & >=-9223372036854775808 & <=9223372036854775807
+#FiniteDouble:           number & >=-1.7976931348623157e308 & <=1.7976931348623157e308
+#ExampleAtom:            string | bool | #FiniteDouble
 
 // References defer the element constraint until binding selects the attribute.
 #Examples: #ExampleAtom | [...#ExampleAtom] | [...[...#ExampleAtom]]
@@ -44,17 +44,72 @@ import (
 	note:   string
 }
 
+// Enum value domains are open: examples need not name a member.
+#EnumValue: string | bool | #Int64 | (float & #FiniteDouble)
+#EnumMember: {
+	id:          string & !=""
+	value?:      #EnumValue
+	stability:   "stable" | "development"
+	brief?:      string
+	note?:       string
+	deprecated?: #V2Deprecation
+}
+#EnumType: {
+	members: [...#EnumMember]
+	_memberIDs: [for member in members {member.id}] & list.UniqueItems()
+}
+#AttributeType: #PrimitiveAttributeType | #EnumType
+
+#TypedAttributeExamples: {
+	kind:  #PrimitiveAttributeType
+	value: #ExamplesByType[kind]
+} | {
+	kind: #EnumType
+	value: #EnumValue | [...#EnumValue]
+}
+#ConcreteAttributeType: #PrimitiveAttributeType | {
+	#EnumType
+	members: [...{#EnumMember, value: #EnumValue}]
+}
+#ResolveAttributeType: {
+	input: #PrimitiveAttributeType
+	value: input
+} | {
+	input: #EnumType
+	value: #ConcreteAttributeType & {
+		members: [for member in input.members {
+			id:        member.id
+			value:     *(member.id) | #EnumValue
+			stability: member.stability
+			for field, val in member if field != "id" && field != "stability" {(field): val}
+		}]
+	}
+}
+
 #Attribute: {
 	type:      #AttributeType
 	stability: "stable" | "development"
 	brief:     string & !=""
 	note?:     string
-	examples?: #ExamplesByType[type]
+	examples?: (#TypedAttributeExamples & {kind: type}).value
 }
 
 #LocalAttribute: {
 	#Attribute
 	deprecated?: #V2Deprecation
+}
+
+#ResolvedAttributeDefinition: {
+	#LocalAttribute
+	type: #ConcreteAttributeType
+}
+#NormalizeAttribute: {
+	input: #LocalAttribute
+	let source = input
+	value: #ResolvedAttributeDefinition & {
+		type: (#ResolveAttributeType & {input: source.type}).value
+		for field, item in source if field != "type" {(field): item}
+	}
 }
 
 #Reference: {
@@ -187,6 +242,7 @@ _declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
 }
 #ImportedMetricAttribute: {
 	#Attribute
+	type:              #ConcreteAttributeType
 	requirement_level: #Requirement
 	provenance: {source: #SchemaURL}
 }
@@ -197,7 +253,7 @@ _declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
 #BoundEntityLeaf: {
 	type: string & !=""
 	provenance: {source: #SchemaURL}
-	identity: [{#Attribute, key: string & !=""}, ...{#Attribute, key: string & !=""}]
+	identity: [{#Attribute, key: string & !="", type: #ConcreteAttributeType}, ...{#Attribute, key: string & !="", type: #ConcreteAttributeType}]
 }
 #BoundEntityAssociation: #BoundEntityLeaf |
 	{one_of: [#BoundEntityAssociation, ...#BoundEntityAssociation]} |
@@ -579,9 +635,16 @@ _providerAttributes: {
 _providerNoShadowing: {
 	for key, _ in _providerAttributes {(key): false & list.Contains(_localAttributeKeys, key)}
 }
+_localDefinitions: {
+	for key, attr in registry.attributes {
+		(key): (#NormalizeAttribute & {input: attr}).value
+	}
+}
 _effectiveAttributes: {
-	registry.attributes
-	_providerAttributes
+	_localDefinitions
+	for key, attr in _providerAttributes {
+		(key): (#NormalizeAttribute & {input: attr}).value
+	}
 }
 _attributeOrigins: {
 	for provider in _providerInputs for key, _ in provider.attributes {
@@ -629,7 +692,7 @@ _eventRefinementRefs: {
 }
 
 #ResolveAttribute: {
-	base: #LocalAttribute
+	base: #ResolvedAttributeDefinition
 	key:  string
 	ref:  #Reference
 	value: {
@@ -645,7 +708,7 @@ _eventRefinementRefs: {
 		if ref.note == _|_ && base.note != _|_ {note: base.note}
 		if ref.examples != _|_ {examples: ref.examples}
 		if ref.examples == _|_ && base.examples != _|_ {examples: base.examples}
-		examples?: #ExamplesByType[base.type]
+		examples?: (#TypedAttributeExamples & {kind: base.type}).value
 	}
 }
 
@@ -739,7 +802,7 @@ _semanticEntities: {
 			for k, v in entity if !list.Contains(["identity", "description", "requirement_level"], k) {(k): v}
 			requirement_level: *"recommended" | #SignalRequirement
 			for k, v in entity if k == "requirement_level" {(k): v}
-			identity: [for attributeKey in list.SortStrings(entity.identity) {{key: attributeKey, registry.attributes[attributeKey]}}]
+			identity: [for attributeKey in list.SortStrings(entity.identity) {{key: attributeKey, _localDefinitions[attributeKey]}}]
 			description: {
 				for attributeKey, use in entity.description {
 					(attributeKey): (#ResolveAttribute & {base: _effectiveAttributes[attributeKey], key: attributeKey, ref: use}).value
@@ -806,13 +869,13 @@ listBaselineSpanTypes: list.SortStrings([for name, _ in resolvedRegistry.spans {
 	{all_of: [#ResolvedAssociation, ...#ResolvedAssociation]}
 
 #ResolvedAttributeUse: {
-	#LocalAttribute
+	#ResolvedAttributeDefinition
 	requirement_level: #Requirement
 	provenance?: {source: #SchemaURL}
 }
 
 #ResolvedIdentityComponent: {
-	#LocalAttribute
+	#ResolvedAttributeDefinition
 	key: string & !=""
 }
 
@@ -879,9 +942,9 @@ publication?: #Publication
 		observed: [#SchemaURL]: [...#SchemaURL] & list.UniqueItems()
 	}
 	attributes: {
-		local: [string]: #LocalAttribute
+		local: [string]: #ResolvedAttributeDefinition
 		visible: [string]: {
-			#LocalAttribute
+			#ResolvedAttributeDefinition
 			provenance?: {source: #SchemaURL}
 		}
 	}
@@ -893,6 +956,8 @@ publication?: #Publication
 		type: ID
 		identity: [#ResolvedIdentityComponent, ...#ResolvedIdentityComponent]
 	}
+	// Only authored definitions have reliable member value-presence data.
+	explicit_enum_values?: [string]: [string]: #EnumValue
 	// Presence is distinct from the effective (possibly defaulted) policy input.
 	explicit_requirements: {
 		metrics: [string]: {requirement_level?: #SignalRequirement}
@@ -915,6 +980,7 @@ publication?: #Publication
 }
 
 let sourcePublication = publication
+_localEnumKeys: [for key, attr in registry.attributes if attr.type.members != _|_ {key}]
 
 resolvedRegistry: #ResolvedRegistry & {
 	if sourcePublication != _|_ {
@@ -934,7 +1000,7 @@ resolvedRegistry: #ResolvedRegistry & {
 		}
 	}
 	attributes: {
-		local: registry.attributes
+		local: _localDefinitions
 		visible: {
 			for key, attr in _effectiveAttributes {
 				(key): {
@@ -951,6 +1017,16 @@ resolvedRegistry: #ResolvedRegistry & {
 	events:            _semanticEvents
 	entities:          _semanticEntities
 	external_entities: _externalEntityTargets
+	if len(_localEnumKeys) > 0 {
+		explicit_enum_values: {
+			for key in _localEnumKeys {
+				(key): {
+					for member in registry.attributes[key].type.members
+					for field, item in member if field == "value" {(member.id): item}
+				}
+			}
+		}
+	}
 	explicit_requirements: {
 		metrics: _metricSourceRequirements
 		spans: {for id, item in registry.spans {(id): {for k, v in item if k == "requirement_level" {(k): v}}}}

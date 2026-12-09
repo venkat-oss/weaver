@@ -31,7 +31,8 @@ import "list"
 	}
 	#ExportedRow: {
 		#Attribute
-		key: string & !=""
+		type: #ConcreteAttributeType
+		key:  string & !=""
 		annotations?: {dependency_resolution: {exclude: bool}}
 	}
 	let Rows = [for i in resolved.registry.attributes {resolved.attribute_catalog[i] & #ExportedRow}]

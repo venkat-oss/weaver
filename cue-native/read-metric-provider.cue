@@ -173,7 +173,8 @@ middleEdgeChecks: {
 }
 #ProviderRow: {
 	#Attribute
-	key: string & !=""
+	type: #ConcreteAttributeType
+	key:  string & !=""
 	provenance?: {source: int & >=0}
 }
 
