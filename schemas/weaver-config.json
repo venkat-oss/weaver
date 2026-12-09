@@ -622,7 +622,7 @@
       }
     },
     "update-markdown": {
-      "description": "Update Jinja-marker sections inside Markdown files from a resolved registry.",
+      "description": "Update generated sections inside Markdown files from a resolved registry.",
       "type": "object",
       "properties": {
         "attribute_registry_base_url": {
@@ -632,6 +632,17 @@
             "null"
           ],
           "default": null
+        },
+        "cue_file": {
+          "description": "Standalone registry source for the cue-metric-markdown target. Can be repeated.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
         },
         "dry_run": {
           "description": "Whether or not to run updates in dry-run mode.\nA bare `--dry-run` means `true`; when passing an explicit value, the\n`=` form is required (e.g. `--dry-run=false`).\n[default: false]",

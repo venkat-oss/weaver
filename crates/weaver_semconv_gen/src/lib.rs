@@ -6,7 +6,7 @@
 
 use miette::Diagnostic;
 use serde::Serialize;
-use std::{fmt, fs};
+use std::{collections::BTreeMap, fmt, fs};
 use weaver_common::diagnostic::{DiagnosticMessage, DiagnosticMessages};
 use weaver_common::error::{format_errors, WeaverError};
 use weaver_diff::diff_output;
@@ -200,6 +200,82 @@ pub trait MarkdownSnippetGenerator {
 
     /// Generates a snippet for a given parsed weaver command.
     fn generate_weaver_snippet(&self, args: WeaverGenerateMarkdownArgs) -> Result<String, Error>;
+}
+
+/// Replace exact semconv markers with pre-rendered snippets, preserving bytes outside their bodies.
+pub fn replace_static_snippets(
+    contents: &str,
+    snippets: &BTreeMap<String, String>,
+) -> Result<String, Error> {
+    fn reserved_marker(line: &str) -> Option<&str> {
+        let comment = line.trim_start().strip_prefix("<!--")?;
+        let keyword = comment
+            .trim_start()
+            .split(|c: char| c.is_whitespace() || c == '-')
+            .next()?;
+        matches!(keyword, "semconv" | "endsemconv" | "weaver" | "endweaver").then_some(keyword)
+    }
+
+    let mut result = String::with_capacity(contents.len());
+    let mut opening = None;
+    for line in contents.split_inclusive('\n') {
+        let text = line.trim_end_matches(['\r', '\n']);
+        let marker = reserved_marker(text);
+        if opening.is_some() {
+            match marker {
+                Some("endsemconv") if parser::is_semconv_trailer(text) => {
+                    result.push_str(line);
+                    opening = None;
+                }
+                Some(_) => {
+                    return Err(Error::InvalidSnippetHeader {
+                        header: text.to_owned(),
+                    })
+                }
+                None => {}
+            }
+            continue;
+        }
+        result.push_str(line);
+        match marker {
+            Some("semconv") => {
+                let args = parser::parse_markdown_snippet_directive(text)?;
+                if !args.args.is_empty() {
+                    return Err(Error::InvalidSnippetHeader {
+                        header: text.to_owned(),
+                    });
+                }
+                let snippet = snippets.get(&args.id).ok_or_else(|| Error::GroupNotFound {
+                    id: args.id.to_owned(),
+                })?;
+                if !snippet.ends_with('\n')
+                    || snippet.lines().any(|line| reserved_marker(line).is_some())
+                {
+                    return Err(Error::InvalidSnippetHeader {
+                        header: text.to_owned(),
+                    });
+                }
+                if line.ends_with("\r\n") {
+                    result.push_str(&snippet.replace('\n', "\r\n"));
+                } else {
+                    result.push_str(snippet);
+                }
+                opening = Some(text);
+            }
+            Some(_) => {
+                return Err(Error::InvalidSnippetHeader {
+                    header: text.to_owned(),
+                })
+            }
+            None => {}
+        }
+    }
+    if let Some(header) = opening {
+        return Err(Error::InvalidSnippetHeader {
+            header: header.to_owned(),
+        });
+    }
+    Ok(result)
 }
 
 /// Our error supports WeaverError's error combination capabilities.

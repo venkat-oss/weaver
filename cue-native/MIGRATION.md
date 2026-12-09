@@ -16,7 +16,7 @@ their semantic-convention decisions to CUE where they actually consume them.
 | `weaver registry resolve` | Legacy deprecated | Decide the retirement or compatibility path with an explicit diagnostic and package replacement. |
 | `weaver registry search` | Legacy deprecated | Decide its retirement or route it to the CUE-resolved model; do not silently drop it. |
 | `weaver registry stats` | Partial | CUE v2 metric, span, and event fixtures across output formats. Re-audit on a complete real registry. |
-| `weaver registry update-markdown` | Not migrated | Template selection, marker and snippet semantics, complete diff, and second-run idempotence. |
+| `weaver registry update-markdown` | Partial | Exact metric markers share CUE output with namespace pages. Other signal markers, legacy arguments, jq queries, and broad downstream parity remain. |
 | `weaver registry json-schema` | Rust schema output | Preserve diagnostic/config/registry schema output and verify it against the new authoritative CUE contract. |
 | `weaver registry diff` | Not migrated | Baseline and target projection, semantic changes, stable order, errors, and all supported formats. |
 | `weaver registry emit` | Rust effects, legacy input | Keep OTLP transport; verify emitted telemetry from the CUE registry, including validation failures. |

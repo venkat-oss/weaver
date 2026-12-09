@@ -331,6 +331,7 @@ Update markdown files that contain markers indicating the templates used to upda
 
   Possible values: `true`, `false`
 
+* `--cue-file <CUE_FILE>` — Standalone registry source for the cue-metric-markdown target. Can be repeated
 * `--dry-run <DRY_RUN>` — Whether or not to run updates in dry-run mode. A bare `--dry-run` means `true`; when passing an explicit value, the `=` form is required (e.g. `--dry-run=false`). [default: false]
 
   Possible values: `true`, `false`

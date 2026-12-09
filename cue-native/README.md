@@ -431,3 +431,23 @@ upgrade is refused until entity upgrade semantics are implemented.
 
 See [migration acceptance inventory](MIGRATION.md) for remaining workflows
 and the checks required before removing legacy engines.
+
+### Update exact metric snippets in place
+
+The `cue-metric-markdown` target also updates existing v2 metric markers:
+
+```markdown
+<!-- semconv registry.metrics.app.completed -->
+- `app.completed` - Completed requests.
+<!-- endsemconv -->
+```
+
+Set `[update-markdown].markdown_dir` in the project TOML, then run
+`weaver registry update-markdown --v2 --target cue-metric-markdown --cue-file registry.cue`.
+Add `--dry-run` to detect stale snippets without writing. This uses the same
+CUE rows as namespace generation and doesn't open a Jinja target or execute
+jq. It preserves bytes outside the marked regions and does not rewrite
+unchanged files. The entire input tree is validated before any replacements;
+each changed file is replaced atomically, not as a directory-wide transaction.
+Other marker types, inherited legacy template settings, and marker arguments
+are refused on this target.

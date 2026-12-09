@@ -14,7 +14,7 @@ _markdownGroups: {
 	for metric in materialized.metrics {
 		let name = metric.name & #MetricName
 		let root = strings.Split(name, ".")[0]
-		(root): (name): metric.brief
+		(root): (name): metricSnippets["registry.metrics."+name]
 	}
 }
 
@@ -23,7 +23,15 @@ metricMarkdown: {
 	for root, metrics in _markdownGroups {
 		let names = list.SortStrings([for name, _ in metrics {name}])
 		(root): "# \(root) Metrics\n\n\n" + strings.Join([
-			for name in names {"- `\(name)` - \(metrics[name])\n"},
+			for name in names {metrics[name]},
 		], "\n")
+	}
+}
+
+// Exact metric markers use the same row as the namespace page.
+metricSnippets: {
+	for metric in materialized.metrics {
+		let name = metric.name & #MetricName
+		("registry.metrics." + name): "- `\(name)` - \(metric.brief)\n"
 	}
 }

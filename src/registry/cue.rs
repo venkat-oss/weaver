@@ -94,7 +94,7 @@ impl CueRegistry {
             .collect::<Result<Vec<_>, DiagnosticMessages>>()?;
         paths.extend(inputs);
         let mut registry = Self {
-            staging: staging,
+            staging,
             paths,
             policy: policy.map(Path::to_path_buf),
         };

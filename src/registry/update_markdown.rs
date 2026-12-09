@@ -3,6 +3,7 @@
 //! Update markdown files that contain markers indicating the templates used to
 //! update the specified sections.
 
+use crate::registry::cue::{cue_error, guard_cue_inputs, CueRegistry};
 use crate::registry::generate::{generate_params_shared, resolve_templates_root};
 use crate::registry::{load_config, RegistryArgs};
 use crate::weaver::WeaverEngine;
@@ -10,7 +11,12 @@ use crate::{DiagnosticArgs, ExitDirectives};
 use clap::Args;
 use miette::Diagnostic;
 use serde_json::Value;
-use std::path::PathBuf;
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
 use weaver_common::diagnostic::{is_future_mode_enabled, DiagnosticMessage, DiagnosticMessages};
 use weaver_common::vdir::{VirtualDirectoryLoader, VirtualDirectoryPath};
 use weaver_common::{log_error, log_info, log_success, Error};
@@ -19,7 +25,9 @@ use weaver_forge::config::WeaverConfig;
 use weaver_forge::file_loader::FileSystemFileLoader;
 use weaver_forge::{OutputProcessor, OutputTarget};
 use weaver_macros::weaver_command;
-use weaver_semconv_gen::{MarkdownSnippetGenerator, SnipperGeneratorV2, SnippetGenerator};
+use weaver_semconv_gen::{
+    replace_static_snippets, MarkdownSnippetGenerator, SnipperGeneratorV2, SnippetGenerator,
+};
 
 #[derive(thiserror::Error, Debug, serde::Serialize, Diagnostic)]
 enum UpdateMarkdownError {
@@ -32,7 +40,7 @@ enum UpdateMarkdownError {
     MarkdownUpdateFailed,
 }
 
-/// Update Jinja-marker sections inside Markdown files from a resolved registry.
+/// Update generated sections inside Markdown files from a resolved registry.
 #[weaver_command(section = "update-markdown", no_policy)]
 #[derive(Debug, Args, WeaverCommand)]
 pub struct RegistryUpdateMarkdownArgs {
@@ -44,6 +52,11 @@ pub struct RegistryUpdateMarkdownArgs {
     #[command(flatten)]
     #[shared(registry)]
     registry: RegistryArgs,
+
+    /// Standalone registry source for the cue-metric-markdown target. Can be repeated.
+    #[arg(long, conflicts_with = "registry")]
+    #[config]
+    pub cue_file: Option<Vec<PathBuf>>,
 
     /// Whether or not to run updates in dry-run mode.
     /// A bare `--dry-run` means `true`; when passing an explicit value, the
@@ -89,6 +102,87 @@ pub struct RegistryUpdateMarkdownArgs {
     pub diagnostic: DiagnosticArgs,
 }
 
+fn update_cue_markdown(
+    files: &[PathBuf],
+    root: &Path,
+    dry_run: bool,
+) -> Result<ExitDirectives, DiagnosticMessages> {
+    let cue = CueRegistry::snapshot(
+        files,
+        None,
+        &[(
+            "metric_markdown.cue",
+            include_str!("../../cue-native/metric-markdown.cue"),
+        )],
+    )?;
+    let warnings = cue.validate()?;
+    let snippets: BTreeMap<String, String> = cue.export("metricSnippets")?;
+
+    let mut edits = Vec::new();
+    for entry in walkdir::WalkDir::new(root)
+        .sort_by_file_name()
+        .follow_root_links(false)
+    {
+        let entry = entry.map_err(cue_error)?;
+        let path = entry.path();
+        let with_path =
+            |error: &dyn std::fmt::Display| cue_error(format!("{}: {error}", path.display()));
+        if path.extension().is_none_or(|ext| ext != "md") {
+            continue;
+        }
+        if entry.file_type().is_symlink() {
+            return Err(cue_error(format!(
+                "refusing Markdown symlink {}",
+                path.display()
+            )));
+        }
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let original = fs::read_to_string(path).map_err(|e| with_path(&e))?;
+        let updated = replace_static_snippets(&original, &snippets).map_err(|e| with_path(&e))?;
+        if updated != original {
+            if dry_run {
+                return Err(UpdateMarkdownError::MarkdownNotUpToDate.into());
+            }
+            let permissions = fs::metadata(path).map_err(|e| with_path(&e))?.permissions();
+            edits.push((path.to_path_buf(), original, updated, permissions));
+        }
+    }
+
+    // Prepare replacements before touching originals. Each file is replaced atomically.
+    let mut staged = Vec::with_capacity(edits.len());
+    for (path, original, updated, permissions) in edits {
+        let parent = path
+            .parent()
+            .ok_or_else(|| cue_error("Markdown file has no parent directory"))?;
+        let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(cue_error)?;
+        temp.write_all(updated.as_bytes()).map_err(cue_error)?;
+        temp.as_file()
+            .set_permissions(permissions)
+            .map_err(cue_error)?;
+        staged.push((path, original, temp));
+    }
+    for (path, original, _) in &staged {
+        if !fs::symlink_metadata(path).map_err(cue_error)?.is_file()
+            || fs::read_to_string(path).map_err(cue_error)? != *original
+        {
+            return Err(cue_error(format!(
+                "Markdown file changed during update: {}",
+                path.display()
+            )));
+        }
+    }
+    for (path, _, temp) in staged {
+        let _ = temp.persist(path).map_err(cue_error)?;
+    }
+
+    Ok(ExitDirectives {
+        exit_code: 0,
+        warnings,
+    })
+}
+
 /// Update markdown files.
 pub(crate) fn command(
     args: &RegistryUpdateMarkdownArgs,
@@ -106,10 +200,37 @@ pub(crate) fn command(
 
     let markdown_dir = config.markdown_dir.ok_or_else(|| {
         DiagnosticMessages::from(super::Error::Config {
-            error: "markdown_dir is required (set via CLI argument or [update_markdown] config)"
+            error: "markdown_dir is required (set via CLI argument or [update-markdown] config)"
                 .to_owned(),
         })
     })?;
+    if let Some(files) = &config.cue_file {
+        if config.target.as_deref() != Some("cue-metric-markdown") {
+            return Err(cue_error(
+                "--cue-file requires --target cue-metric-markdown",
+            ));
+        }
+        guard_cue_inputs(files, cmd_config.registry.v2, &args.registry, cfg)?;
+        if config.templates != "templates"
+            || args.templates.is_some()
+            || args.param.is_some()
+            || args.params.is_some()
+            || config.attribute_registry_base_url.is_some()
+            || cfg.is_some_and(|c| c.template != Default::default())
+        {
+            return Err(cue_error(
+                "CUE snippets do not support legacy templates, template params, or attribute links",
+            ));
+        }
+        let path = Path::new(&markdown_dir);
+        if !fs::symlink_metadata(path).map_err(cue_error)?.is_dir() {
+            return Err(cue_error("markdown_dir must be a directory, not a symlink"));
+        }
+        return update_cue_markdown(files, path, config.dry_run);
+    }
+    if config.target.as_deref() == Some("cue-metric-markdown") {
+        return Err(cue_error("cue-metric-markdown requires --cue-file"));
+    }
     let dry_run = config.dry_run;
     let attribute_registry_base_url = config.attribute_registry_base_url;
     let templates_path = config
@@ -122,7 +243,7 @@ pub(crate) fn command(
         })?;
     let target = config.target.ok_or_else(|| {
         DiagnosticMessages::from(super::Error::Config {
-            error: "target is required (set via --target or [update_markdown] config)".to_owned(),
+            error: "target is required (set via --target or [update-markdown] config)".to_owned(),
         })
     })?;
 
@@ -248,6 +369,7 @@ mod tests {
             vdir_max_archive_files: None,
             command: Some(Commands::Registry(RegistryCommand {
                 command: RegistrySubCommand::UpdateMarkdown(RegistryUpdateMarkdownArgs {
+                    cue_file: None,
                     markdown_dir: Some("data/update_markdown/markdown".to_owned()),
                     registry: RegistryArgs {
                         registry: Some(VirtualDirectoryPath::LocalFolder {
@@ -294,6 +416,7 @@ mod tests {
             vdir_max_archive_files: None,
             command: Some(Commands::Registry(RegistryCommand {
                 command: RegistrySubCommand::UpdateMarkdown(RegistryUpdateMarkdownArgs {
+                    cue_file: None,
                     markdown_dir: Some("data/update_markdown/markdown".to_owned()),
                     registry: RegistryArgs {
                         registry: Some(VirtualDirectoryPath::LocalFolder {
@@ -339,6 +462,7 @@ mod tests {
             vdir_max_archive_files: None,
             command: Some(Commands::Registry(RegistryCommand {
                 command: RegistrySubCommand::UpdateMarkdown(RegistryUpdateMarkdownArgs {
+                    cue_file: None,
                     markdown_dir: Some(markdown_dir.to_owned()),
                     registry: RegistryArgs {
                         registry: Some(VirtualDirectoryPath::LocalFolder {
@@ -412,6 +536,7 @@ mod tests {
             vdir_max_archive_files: None,
             command: Some(Commands::Registry(RegistryCommand {
                 command: RegistrySubCommand::UpdateMarkdown(RegistryUpdateMarkdownArgs {
+                    cue_file: None,
                     markdown_dir: Some(markdown_dir.to_str().unwrap().to_owned()),
                     registry: RegistryArgs {
                         registry: Some(VirtualDirectoryPath::LocalFolder {
@@ -443,6 +568,7 @@ mod tests {
             vdir_max_archive_files: None,
             command: Some(Commands::Registry(RegistryCommand {
                 command: RegistrySubCommand::UpdateMarkdown(RegistryUpdateMarkdownArgs {
+                    cue_file: None,
                     markdown_dir: Some(markdown_dir.to_str().unwrap().to_owned()),
                     registry: RegistryArgs {
                         registry: Some(VirtualDirectoryPath::LocalFolder {
