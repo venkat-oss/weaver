@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
 set -eu
+projection_key=attributeUpgrade
+if [ "${1:-}" = --for-group ]; then projection_key=groupAttributeUpgrade; shift; fi
 if [ "$#" -ne 2 ]; then
-    printf 'Usage: %s ORIGINAL_PACKAGE SELECTED_PACKAGE\n' "$0" >&2
+    printf 'Usage: %s [--for-group] ORIGINAL_PACKAGE SELECTED_PACKAGE\n' "$0" >&2
     exit 2
 fi
 module=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
@@ -24,5 +26,5 @@ evaluate() {
     "$cue" export "$module/registry.cue" "$module/read-attribute-upgrade.cue" "$tmp/"*.cue "$@"
 }
 evaluate -e attributeUpgradePackageChecks >/dev/null
-projection=$(evaluate -e attributeUpgradeProjection --out cue)
+projection=$(evaluate -t "upgrade_key=$projection_key" -e attributeUpgradeProjection --out cue)
 printf 'package registry\n\n%s\n' "$projection"

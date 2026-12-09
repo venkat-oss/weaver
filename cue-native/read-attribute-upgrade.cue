@@ -68,7 +68,8 @@ attributeUpgradePackageChecks: [
 		{manifest: snapshot.manifest, resolved: snapshot.resolved}
 	},
 ]
-attributeUpgradeProjection: dependencyInputs: attributeUpgrade: {
+upgradeKey: *"attributeUpgrade" | "groupAttributeUpgrade" @tag(upgrade_key)
+attributeUpgradeProjection: dependencyInputs: (upgradeKey): {
 	original: originalPackage.snapshot
 	selected: selectedPackage.snapshot
 }

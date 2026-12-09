@@ -101,7 +101,7 @@ and the actual resolver as the oracle for behavior, not only for shape.
 | Extension | Data and acceptance boundary |
 | --- | --- |
 | Rich attributes | Scalar and array-valued examples are validated, including a list of array examples. Enums preserve member order, typed effective values and deprecation. Authored presence is recorded separately from the stock wire format, which cannot distinguish omitted from explicit equal-to-ID values. The nine template tags preserve parameter types independently of examples, including opaque assignment strings. The v2 `any` and template example domain is distinct from annotations and the recursive OTLP runtime envelope. |
-| Attribute groups | Local public/internal group declarations and ordered metric inclusions retain their original edges alongside expanded uses. Internal groups do not publish; dependency exclusion propagates across internal wrappers, retaining the excluded source. Local metric consumers and a single pinned dependency-free external public group are covered. Transitive group members and non-metric consumers are not yet supported. |
+| Attribute groups | Local public/internal group declarations and ordered metric inclusions retain their original edges alongside expanded uses. Internal groups do not publish; dependency exclusion propagates across internal wrappers, retaining the excluded source. Local metric consumers and a single pinned external public group are covered, including a bounded same-major upgrade of that group’s transitive attribute provider. Other transitive layouts and non-metric consumers are not yet supported. |
 | Imports | Retain direct dependencies, observed adjacency, and visibility as different facts. Generalize owner-qualified targets across kinds, not by flattening imported definitions by name. Test same-name owners, diamond paths and unavailable required evidence. |
 | Refinements | Resolve a kind-qualified parent, explicit field operations, and an effective result. Preserve omit, override, clear, and remove where the upstream type permits them. Generate base refinements at the wire boundary; do not treat them as independently authored refinements or telemetry-observable identities. Local metric refinements preserve ordered declarations, overlay inherited slots without rebinding, and validate removals before applying changes. |
 | Runtime and compatibility | Use versioned projections from the same model. Keep telemetry observations, compatibility findings and rendering options outside the registry. Prove one bound attribute and its effective requirement mean the same thing in the package, report, and live consumer before retiring the old resolver. |
@@ -166,28 +166,36 @@ are outside the native scope of this slice.
 ## Pinned external public groups
 
 The group reader takes an explicit local package directory and group ID.
-The supported package is dependency-free; a catalog row without a source
-therefore belongs to the package, not the consumer. The requested group
-and schema URL must match the consumer pin. The reader rejects a missing,
-excluded, or malformed group instead of falling back.
+By default it admits only dependency-free packages. A leaf catalog row
+belongs to the package, not the consumer. The group and schema URL must
+match the consumer pin. Missing, excluded, or malformed groups fail closed.
 
-When the consumer already binds the same key, only the imported group's
-requirement is an override. The existing type, provenance and examples
-remain unless an authored inline patch changes an overridable field. For
-a new binding the group's resolved attribute and owner are retained,
-independently of any same-key local definition. This scope permits one
-external group and does not combine with other dependency modes or select
-upgrades for group members.
+The explicit transitive path uses `read-group-provider.sh --transitive`
+and `read-attribute-upgrade.sh --for-group`, with
+`registry.group_attribute_upgrade` pinning the selected schema URL.
+It requires one group package with one declared and observed member schema,
+every used row explicitly sourced from that schema, and separate local
+attribute-only snapshots for the original and selected versions. Selection
+must advance the same schema family and major version. The shared model
+retains the original group-to-member edge as observed evidence; the wire
+closure contains the group and selected member schema, not the old member.
 
-`test-group-upgrade-oracle.sh` pins the stock v0.29.0 behavior for
-future transitive group support. The published dependency closure contains the
-group and the selected member schema, not the superseded member schema.
-A new slot fails if that selected member is missing or excluded; an existing
-local refinement slot keeps its binding and only takes the group requirement.
-If the bound annotation map equals the old base, stock uses the exact new base
-map. Otherwise it overlays the entire old bound map onto the new base:
-objects merge recursively; arrays and scalar values are replaced. For example,
-one authored owner override can preserve an old inherited region and array
-while adding new keys. This is stock compatibility behavior, not a recovery
-of authored leaf-level intent. The native reader refuses transitive packages
-and arbitrary member annotations in its current scope.
+When the consumer already binds the same key, the group overlays the
+requirement without rebinding. The existing type, provenance, and examples
+remain unless an authored inline patch changes an overridable field.
+An unbound slot selects the new definition and owner, preserving overrides
+relative to the old definition. Missing or excluded members are rejected
+when a slot needs the selected definition, not when an existing local
+slot only needs its requirement. This transitive path covers direct metric
+and local metric refinement consumers, without local group wrappers,
+other dependency modes, deprecated member definitions, arbitrary
+annotations, or dynamic dependency fetching.
+
+`test-group-upgrade-oracle.sh` also pins stock v0.29.0 behavior for
+arbitrary member annotations, which the native reader still refuses. If the
+bound map equals the old base, stock uses the exact new base map. Otherwise
+it overlays the entire old bound map onto the new base: objects merge
+recursively; arrays and scalar values are replaced. One authored owner
+override can preserve an old inherited region and array while adding new
+keys. This is a stock compatibility rule, not a recovery of authored
+leaf-level intent.

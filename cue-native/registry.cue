@@ -189,6 +189,7 @@ _declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
 }
 #GroupProvider: {
 	#GroupDependency
+	member_schema_url?: #SchemaURL
 	attributes: [string & !=""]: {
 		#ResolvedAttributeUse
 		provenance: source: #SchemaURL
@@ -305,6 +306,7 @@ _declaredEntityTypes: [for entityType, _ in registry.entities {entityType}]
 	schema_url: #SchemaURL
 	attributes: {[string & !=""]: {visible: bool, definition: #Attribute}}
 }
+#AttributeUpgrade: {original: #UpgradePackage, selected: #UpgradePackage}
 #ReleaseURL: {
 	url: #SchemaURL
 	let parts = strings.Split(url, "/")
@@ -382,6 +384,7 @@ registry: close({
 	event_refinements: {[string & !=""]: #EventRefinement}
 	attribute_dependency?:     #SchemaURL
 	group_dependency?:         #GroupDependency
+	group_attribute_upgrade?:  #SchemaURL
 	metric_attribute_upgrade?: #SchemaURL
 	metric_import?:            #MetricImportRequest
 	metric_selectors?: {
@@ -401,7 +404,8 @@ dependencyInputs: close({
 	metricProvider?: #MetricProvider
 	metricPeer?:     #MetricProvider
 	metricCatalogs: {[string & !=""]: #MetricBranch}
-	attributeUpgrade?: {original: #UpgradePackage, selected: #UpgradePackage}
+	attributeUpgrade?:      #AttributeUpgrade
+	groupAttributeUpgrade?: #AttributeUpgrade
 })
 _providerInputs: [for k, provider in dependencyInputs if k == "attributeProvider" {provider}]
 _metricProviderInputs: [
@@ -536,14 +540,42 @@ _groupPins: [for key, pin in registry if key == "group_dependency" {pin}]
 _groupProviders: [for key, provider in dependencyInputs if key == "groupProvider" {provider}]
 _groupProviderPinMatches: true & (
 	_groupPins == [for provider in _groupProviders {{schema_url: provider.schema_url, group: provider.group}}])
+let groupUpgrades = [for k, v in dependencyInputs if k == "groupAttributeUpgrade" {v}]
+let selectedGroupURLs = [for u in groupUpgrades {u.selected.schema_url}]
+_groupUpgradePins: true & (selectedGroupURLs == [for k, v in registry if k == "group_attribute_upgrade" {v}])
+_groupUpgradeTopology: [
+	for u in groupUpgrades {
+		let original = (#ReleaseURL & {url: u.original.schema_url})
+		let selected = (#ReleaseURL & {url: u.selected.schema_url})
+		providerCount:    1 & len(_groupProviders)
+		originalMember:   u.original.schema_url & _groupProviders[0].member_schema_url
+		distinctOriginal: false & (_groupProviders[0].schema_url == original.url)
+		distinctGroup:    false & (_groupProviders[0].schema_url == selected.url)
+		sameFamily:       original.family & selected.family
+		sameMajor:        original.numbers[0] & selected.numbers[0]
+		higherVersion:    true & (
+					selected.numbers[1] > original.numbers[1] ||
+			(selected.numbers[1] == original.numbers[1] && selected.numbers[2] > original.numbers[2]))
+		// Internal wrappers can defer their binding until a consumer. Keep
+		// that separate from this direct-group upgrade scope.
+		noLocalGroups: 0 & len(_declaredGroupIDs)
+	},
+]
 _groupProviderScope: [
 	for provider in _groupProviders {
 		noOtherDependencyMode: 0 & len(list.Concat([_providerURLs, _expectedProviderURLs, catalogURLs, selectedUpgradeURLs]))
-		owners: [for _, attr in provider.attributes {provider.schema_url & attr.provenance.source}]
+		if provider.member_schema_url == _|_ {
+			groupUpgradeCount: 0 & len(groupUpgrades)
+			owners: [for _, attr in provider.attributes {provider.schema_url & attr.provenance.source}]
+		}
+		if provider.member_schema_url != _|_ {
+			groupUpgradeCount: 1 & len(groupUpgrades)
+			owners: [for _, attr in provider.attributes {provider.member_schema_url & attr.provenance.source}]
+		}
 	},
 ]
 _groupProviderURLs: [for pin in _groupPins {pin.schema_url}]
-_directDependencyURLs: list.SortStrings(list.Concat([_providerURLs, _expectedProviderURLs, catalogURLs, selectedUpgradeURLs, _groupProviderURLs]))
+_directDependencyURLs: list.SortStrings(list.Concat([_providerURLs, _expectedProviderURLs, catalogURLs, selectedUpgradeURLs, _groupProviderURLs, selectedGroupURLs]))
 _dependencyURLSet: {
 	for url in _directDependencyURLs {(url): true}
 	for provider in _effectiveMetricBranches {(provider.leaf_schema_url): true}
@@ -887,6 +919,31 @@ _availableGroupIDs: list.Concat([_declaredGroupIDs, [for id, _ in _externalGroup
 	}
 }
 
+// Upgrade only when opening a new slot. Refining an existing slot
+// overlays requirements and authored fields without selecting a new base.
+#SelectGroupBase: {
+	groupKey: string
+	input:    #ResolvedAttributeUse
+	value:    #ResolvedAttributeUse
+	if len(groupUpgrades) == 0 {value: input}
+	for upgrade in groupUpgrades {
+		let source = input.provenance.source & upgrade.original.schema_url
+		let originalVisible = list.Contains([for key, row in upgrade.original.attributes if row.visible {key}], groupKey)
+		let selectedVisible = list.Contains([for key, row in upgrade.selected.attributes if row.visible {key}], groupKey)
+		if !originalVisible || !selectedVisible {
+			value: error("group member \(groupKey) missing or excluded in original or selected dependency schema")
+		}
+		if source != "" && originalVisible && selectedVisible {
+			value: (#RebindMetricAttribute & {
+				key:      groupKey
+				use:      input
+				original: upgrade.original
+				selected: upgrade.selected
+			}).value
+		}
+	}
+}
+
 #BindGroupUse: {
 	references: [...#ExpandedGroupAttribute]
 	consumer: string
@@ -895,7 +952,8 @@ _availableGroupIDs: list.Concat([_declaredGroupIDs, [for id, _ in _externalGroup
 			let attrKey = item.ref
 			(attrKey): {
 				if item.provider_base != _|_ {
-					(#OverlayAttributeUse & {original: item.provider_base, patch: item}).value
+					let base = (#SelectGroupBase & {groupKey: attrKey, input: item.provider_base}).value
+					(#OverlayAttributeUse & {original: base, patch: item}).value
 				}
 				if item.provider_base == _|_ && !list.Contains(_declaredAttributeKeys, attrKey) {
 					error("unresolved attribute \(attrKey) used in \(consumer)")
@@ -1407,7 +1465,14 @@ resolvedRegistry: #ResolvedRegistry & {
 			if sourcePublication != _|_ {
 				(sourcePublication.schema_url): _directDependencyURLs
 			}
-			for url in _groupProviderURLs {(url): []}
+			for provider in _groupProviders {
+				if provider.member_schema_url == _|_ {(provider.schema_url): []}
+				if provider.member_schema_url != _|_ {
+					(provider.schema_url): [provider.member_schema_url]
+					(provider.member_schema_url): []
+					for upgrade in groupUpgrades {(upgrade.selected.schema_url): []}
+				}
+			}
 			for provider in _effectiveMetricBranches {
 				(provider.schema_url): [provider.leaf_schema_url]
 				if provider.leaf_observed {(provider.leaf_schema_url): []}
