@@ -83,6 +83,9 @@ _publicationSpanRefinements: json.Unmarshal(json.Marshal(resolvedRegistry.refine
 _spanRefinementSignals: {for id, ref in _publicationSpanRefinements {(id): ref.resolved}}
 _spanRefinementUseRows: (#SignalCatalogRows & {signals: _spanRefinementSignals}).rows
 _eventUseRows: (#SignalCatalogRows & {signals: resolvedRegistry.events}).rows
+_publicationEventRefinements: json.Unmarshal(json.Marshal(resolvedRegistry.refinements.events))
+_eventRefinementSignals: {for id, ref in _publicationEventRefinements {(id): ref.resolved}}
+_eventRefinementUseRows: (#SignalCatalogRows & {signals: _eventRefinementSignals}).rows
 _entityDescriptionInputs: {
 	for id, entity in resolvedRegistry.entities {(id): attributes: entity.description}
 }
@@ -135,7 +138,7 @@ _entries: {
 	for _, a in _baseRows {((#CatalogKey & {row: a}).key): a}
 	for a in _spanLinkCatalogRows {((#CatalogKey & {row: a}).key): a}
 	for a in _entityRefinementIdentityRows {((#CatalogKey & {row: a}).key): a}
-	for groups in [_useRows, _spanUseRows, _spanRefinementUseRows, _eventUseRows, _entityUseRows, _entityRefinementUseRows, _groupUseRows, _metricRefinementUseRows] for _, rows in groups {
+	for groups in [_useRows, _spanUseRows, _spanRefinementUseRows, _eventUseRows, _eventRefinementUseRows, _entityUseRows, _entityRefinementUseRows, _groupUseRows, _metricRefinementUseRows] for _, rows in groups {
 		for _, a in rows {((#CatalogKey & {row: a}).key): a}
 	}
 }
@@ -279,41 +282,45 @@ _spanRefinementWire: {
 	}
 }
 
+#EventWireProjection: {
+	input: #ResolvedEvent
+	requirement: {requirement_level?: #SignalRequirement}
+	rows: {...}
+	value: {
+		for k, v in input if !list.Contains(["attributes", "requirement_level", "entity_associations"], k) {(k): v}
+		for k, v in requirement if k == "requirement_level" {(k): v}
+		for k, refs in input if k == "entity_associations" && len(refs) > 0 {(k): refs}
+		let keys = list.SortStrings([for k, _ in input.attributes {k}])
+		if len(keys) > 0 {
+			attributes: [
+				for key in keys {
+					base:              _index[(#CatalogKey & {row: rows[key]}).key]
+					requirement_level: input.attributes[key].requirement_level
+				},
+			]
+		}
+	}
+}
 _eventKeys: list.SortStrings([for k, _ in resolvedRegistry.events {k}])
 _resolvedEvents: [
-	for n in _eventKeys {
-		let event = resolvedRegistry.events[n]
-		{
-			for k, v in event if k != "attributes" && k != "requirement_level" && k != "entity_associations" {(k): v}
-			for k, v in resolvedRegistry.explicit_requirements.events[n] if k == "requirement_level" {(k): v}
-			for k, refs in event if k == "entity_associations" && len(refs) > 0 {(k): refs}
-			let keys = list.SortStrings([for k, _ in event.attributes {k}])
-			if len(keys) > 0 {
-				attributes: [
-					for key in keys {
-						{
-							base:              _index[(#CatalogKey & {row: _eventUseRows[n][key]}).key]
-							requirement_level: event.attributes[key].requirement_level
-						}
-					},
-				]
-			}
-		}
+	for name in _eventKeys {
+		(#EventWireProjection & {
+			input:       resolvedRegistry.events[name]
+			requirement: resolvedRegistry.explicit_requirements.events[name]
+			rows:        _eventUseRows[name]
+		}).value
 	},
 ]
-
-_eventWireByName: {for e in _resolvedEvents {(e.name): e}}
 _eventRefinementWire: {
 	for e in _resolvedEvents {(e.name): e & {id: e.name}}
-	for refinementID, ref in resolvedRegistry.refinements.events {
-		let parent = _eventWireByName[ref.parent]
-		let overrides = ref.overrides
-		let refined = ref.resolved
+	for refinementID, ref in _publicationEventRefinements {
 		(refinementID): {
 			id: refinementID
-			for k, v in parent if !list.Contains(overrides, k) {(k): v}
-			for k, v in refined if list.Contains(["brief", "note", "stability", "deprecated"], k) && list.Contains(overrides, k) {(k): v}
-			for k, v in refined if k == "entity_associations" && list.Contains(overrides, k) && len(v) > 0 {(k): v}
+			(#EventWireProjection & {
+				input:       ref.resolved
+				requirement: resolvedRegistry.explicit_requirements.events[ref.parent]
+				rows:        _eventRefinementUseRows[refinementID]
+			}).value
 		}
 	}
 }

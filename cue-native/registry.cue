@@ -396,6 +396,7 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 }
 
 #EventRefinement: {
+	attributes?:          #MetricRefinementEntries
 	ref:                  string & !=""
 	brief?:               string & !=""
 	note?:                string
@@ -1199,9 +1200,10 @@ _semanticMetrics: {
 }
 #RefineSignalAttributes: {
 	parent: {...}
-	instructions: #SpanRefinementEntries
-	consumer:     string
-	excluded:     bool
+	instructions:    #SpanRefinementEntries
+	consumer:        string
+	excluded:        bool
+	localGroupsOnly: *false | bool
 	// Partition before checking: an unref cannot be used to order-dependent
 	// remove and then re-add a slot through another entry or through a group.
 	_remove: [for item in instructions for key, val in item if key == "unref" {val}]
@@ -1218,6 +1220,16 @@ _semanticMetrics: {
 	_inheritedKeys: [for key, _ in parent {key}]
 	_patchKeys: [for patch in _patches {patch.ref}]
 	value: {
+		if localGroupsOnly {
+			let externalIDs = [for id, _ in _externalGroups {id}]
+			for id in (#EntryTargets & {entries: [for item in instructions if item.unref == _|_ {item}]}).value
+			if list.Contains(externalIDs, id) {
+				error("external group \(id) is not supported in \(context)")
+			}
+			for patch in _patches if patch.provider_base != _|_ {
+				error("external group attribute \(patch.ref) is not supported in \(context)")
+			}
+		}
 		if !_removeUnique {error("duplicate unref in \(context)")}
 		for key in _remove {
 			if list.Contains(_patchKeys, key) {
@@ -1568,6 +1580,18 @@ _semanticEntityRefinements: {
 			}).value
 		}
 
+		for k, entries in input if k == "attributes" {
+			// A published group has already lost requirement omission. Keep
+			// this lane on local authored groups until external parity exists.
+			attributes: (#RefineSignalAttributes & {
+				parent:          base.attributes
+				instructions:    entries
+				consumer:        "event.\(refinementID)"
+				excluded:        false
+				localGroupsOnly: true
+			}).value
+		}
+
 		// Iterate supplied fields rather than testing list length. An explicit
 		// empty expression replaces the base; only omission inherits it.
 		for k, refs in input if k == "entity_associations" {
@@ -1785,7 +1809,7 @@ publication?: #Publication
 		events: [string]: {
 			parent:       string
 			declaration?: #EventRefinement
-			overrides: [...(#EventRefinementMetadata | "entity_associations")] & list.UniqueItems()
+			overrides: [...(#EventRefinementMetadata | "entity_associations" | "attributes")] & list.UniqueItems()
 			resolved: #ResolvedEvent
 		}
 	}

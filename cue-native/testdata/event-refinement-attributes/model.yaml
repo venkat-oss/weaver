@@ -1,0 +1,58 @@
+file_format: definition/2
+attributes:
+  - key: lab.route
+    type: string
+    stability: stable
+    brief: Canonical route.
+    examples: [canonical]
+  - key: lab.extra
+    type: int
+    stability: stable
+    brief: Extra value.
+    examples: [9007199254740992, 9007199254740993]
+  - key: lab.required
+    type: boolean
+    stability: stable
+    brief: Unconditionally required.
+attribute_groups:
+  - id: lab.implicit
+    visibility: public
+    stability: stable
+    brief: An authored group without an explicit route requirement.
+    attributes:
+      - ref: lab.route
+        note: Group note.
+      - ref: lab.extra
+  - id: lab.explicit
+    visibility: internal
+    attributes:
+      - ref: lab.route
+        requirement_level: recommended
+events:
+  - name: lab.request
+    stability: stable
+    brief: Base event.
+    requirement_level: opt_in
+    attributes:
+      - ref: lab.route
+        requirement_level:
+          conditionally_required: when retrying
+        note: Parent note.
+        examples: [parent]
+      - ref: lab.required
+        requirement_level: required
+event_refinements:
+  - id: lab.request.implicit
+    ref: lab.request
+    attributes:
+      - ref_group: lab.implicit
+      - ref: lab.route
+        brief: Refined route.
+  - id: lab.request.explicit
+    ref: lab.request
+    attributes:
+      - ref_group: lab.explicit
+  - id: lab.request.remove
+    ref: lab.request
+    attributes:
+      - unref: lab.route
