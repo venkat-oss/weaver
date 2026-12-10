@@ -10,7 +10,7 @@ native=$WEAVER_NO_JINJA_CLI
 legacy=$WEAVER_LEGACY_CLI
 cargo tree --locked --offline -p weaver -e normal,build --prefix none --format '{p}' >"$tmp/default-tree"
 cargo tree --locked --offline -p weaver -e normal,build --prefix none --format '{p}' \
-  --no-default-features --features crypto-ring >"$tmp/no-jinja-tree"
+  --no-default-features --features crypto-ring,legacy-rego >"$tmp/no-jinja-tree"
 for crate in minijinja minijinja-contrib jaq-core jaq-std jaq-json; do
     grep -q "^$crate " "$tmp/default-tree"
     if grep -q "^$crate " "$tmp/no-jinja-tree"; then

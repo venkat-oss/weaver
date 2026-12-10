@@ -63,8 +63,15 @@ impl WeaverMcpService {
     /// Create a new MCP service serving `registry`, loaded from `source`.
     #[must_use]
     pub fn new(source: String, registry: ForgeResolvedRegistry, config: McpConfig) -> Self {
+        let tool_router = Self::tool_router();
+        #[cfg(not(feature = "legacy-rego"))]
+        let tool_router = {
+            let mut tool_router = tool_router;
+            tool_router.remove_route("live_check");
+            tool_router
+        };
         Self {
-            tool_router: Self::tool_router(),
+            tool_router,
             served: Arc::new(RwLock::new(Arc::new(ServedRegistry::new(source, registry)))),
             registry_loader: None,
             advice_policies: config.advice_policies,
@@ -1088,6 +1095,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_live_check_with_valid_sample() {
         let service = create_test_service();
 
@@ -1127,6 +1135,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_live_check_empty_samples() {
         let service = create_test_service();
 
@@ -1181,6 +1190,7 @@ mod tests {
     // =========================================================================
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_live_check_summary_mode_all_clean() {
         let service = create_test_service();
 
@@ -1207,6 +1217,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_live_check_findings_only_with_violations() {
         let service = create_test_service();
 
@@ -1235,6 +1246,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_live_check_full_output() {
         let service = create_test_service();
 
@@ -1258,6 +1270,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_live_check_findings_only_validates_finding_structure() {
         let service = create_test_service();
 
@@ -1291,6 +1304,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_live_check_findings_only_span_with_bad_attributes() {
         let service = create_test_service();
 
@@ -1336,6 +1350,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_live_check_findings_only_mixed_clean_and_bad() {
         let service = create_test_service();
 
@@ -1364,6 +1379,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_live_check_findings_only_resource_with_bad_attributes() {
         let service = create_test_service();
 
@@ -1395,6 +1411,7 @@ mod tests {
     // collect_compact_findings: one match arm per Sample variant.
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_live_check_findings_only_metric() {
         let service = create_test_service();
 
@@ -1420,6 +1437,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_live_check_findings_only_log() {
         let service = create_test_service();
 
@@ -1448,6 +1466,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_live_check_findings_only_profile() {
         let service = create_test_service();
 
@@ -1476,6 +1495,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_live_check_findings_only_span_event() {
         let service = create_test_service();
 
@@ -1504,6 +1524,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_live_check_findings_only_span_link() {
         let service = create_test_service();
 
@@ -1531,6 +1552,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_live_check_findings_only_span_nested_events() {
         let service = create_test_service();
 
@@ -1598,6 +1620,7 @@ mod tests {
     // Custom advice_policies / advice_data wiring, using fixtures under
     // tests/fixtures/ (custom.rego: a hardcoded rule + a denylist-driven rule).
 
+    #[cfg(feature = "legacy-rego")]
     fn fixture_path(rel: &str) -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures")
@@ -1605,6 +1628,7 @@ mod tests {
     }
 
     /// Finding ids reported for a named sample in findings_only output.
+    #[cfg(feature = "legacy-rego")]
     fn finding_ids_for<'a>(parsed: &'a serde_json::Value, name: &str) -> Vec<&'a str> {
         parsed["findings"]
             .as_array()
@@ -1622,6 +1646,7 @@ mod tests {
             .unwrap_or_default()
     }
 
+    #[cfg(feature = "legacy-rego")]
     fn run_findings_only(service: &WeaverMcpService, attr_name: &str) -> serde_json::Value {
         let sample: Sample = serde_json::from_value(serde_json::json!({
             "attribute": { "name": attr_name, "value": "x" }
@@ -1636,6 +1661,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_live_check_custom_advice_policies() {
         // No advice_data: only the hardcoded rule can fire.
         let config = McpConfig {
@@ -1653,6 +1679,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_live_check_custom_advice_data() {
         // With the denylist loaded, the data-driven rule fires.
         let config = McpConfig {
@@ -1794,6 +1821,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "legacy-rego")]
     async fn test_live_check_uses_loaded_registry() {
         let service = create_reloadable_test_service();
         let _ = service.load_registry(load_params("other")).await;
@@ -1850,7 +1878,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_protocol_list_tools_exposes_all_ten() {
+    async fn test_protocol_lists_only_implemented_tools() {
         let client = connect_test_client().await;
         let tools = client.list_all_tools().await.expect("list_tools");
 
@@ -1863,14 +1891,14 @@ mod tests {
             "get_span",
             "get_event",
             "get_entity",
-            "live_check",
             "browse_namespace",
             "load_registry",
             "get_registry_info",
         ] {
             assert!(names.contains(expected), "missing tool: {expected}");
         }
-        assert_eq!(tools.len(), 10, "expected exactly 10 tools");
+        assert_eq!(names.contains("live_check"), cfg!(feature = "legacy-rego"));
+        assert_eq!(tools.len(), 9 + usize::from(cfg!(feature = "legacy-rego")));
 
         let _ = client.cancel().await.expect("cancel");
     }
@@ -1941,6 +1969,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "legacy-rego")]
     async fn test_protocol_call_live_check_findings_only() {
         let client = connect_test_client().await;
 
@@ -1985,6 +2014,28 @@ mod tests {
             serde_json::from_str(&tool_text(&result)).expect("get_attribute returns JSON");
         assert_eq!(parsed["key"], "db.system.name");
 
+        let _ = client.cancel().await.expect("cancel");
+    }
+
+    #[tokio::test]
+    #[cfg(not(feature = "legacy-rego"))]
+    async fn test_protocol_unavailable_live_check_is_rejected() {
+        let client = connect_test_client().await;
+        let result = client
+            .call_tool(
+                CallToolRequestParams::new("live_check").with_arguments(args(json!({
+                    "samples": [{ "attribute": { "name": "nonexistent.attr", "value": "x" } }],
+                    "output": "findings_only"
+                }))),
+            )
+            .await;
+        if let Ok(result) = result {
+            assert_eq!(
+                result.is_error,
+                Some(true),
+                "unavailable tool must not succeed"
+            );
+        }
         let _ = client.cancel().await.expect("cancel");
     }
 

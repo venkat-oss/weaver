@@ -25,6 +25,8 @@ packagePolicy: close({
 	forbidden_required_metric_attributes: {[string]: true}
 	span_removals:            *false | bool
 	metric_shape_changes:     *false | bool
+	metric_removals:          *false | bool
+	metric_stability_changes: *false | bool
 	metric_binding_additions: *false | bool
 	event_binding_removals:   *false | bool
 	event_removals:           *false | bool
@@ -66,6 +68,8 @@ _policyBaselineFacts?: #PolicyBaselineFacts
 requiredPolicyBaselineRules: [
 	if packagePolicy.span_removals {"span_removals"},
 	if packagePolicy.metric_shape_changes {"metric_shape_changes"},
+	if packagePolicy.metric_removals {"metric_removals"},
+	if packagePolicy.metric_stability_changes {"metric_stability_changes"},
 	if packagePolicy.metric_binding_additions {"metric_binding_additions"},
 	if packagePolicy.attribute_type_changes {"attribute_type_changes"},
 	if packagePolicy.event_binding_removals {"event_binding_removals"},
@@ -115,11 +119,59 @@ _spanRemovalFindings: [
 	},
 ]
 
+#MetricRemovalException: {
+	input: #ResolvedMetric
+	value: len([
+		for field, annotations in input if field == "annotations"
+		for namespace, body in annotations if namespace == "compatibility"
+		for key, entries in body if key == "policy_exceptions"
+		if list.Contains(entries, "metric_missing") {true},
+	]) > 0
+}
+_metricRemovalExceptions: list.Concat([[
+	for name, metric in resolvedRegistry.metrics
+	if (#MetricRemovalException & {input: metric}).value {name},
+], [
+	for field, refinements in resolvedRegistry.refinements if field == "metrics"
+	for id, refinement in refinements
+	if (#MetricRemovalException & {input: refinement.resolved}).value {id},
+]])
+_currentMetricNames: [for name, _ in resolvedRegistry.metrics {name}]
+_metricRemovalFindings: [
+	if packagePolicy.metric_removals
+	for name in list.SortStrings([for key, _ in _policyBaselineFacts.metrics {key}])
+	if !list.Contains(_currentMetricNames, name)
+	if !list.Contains(_metricRemovalExceptions, name)
+	if !list.Contains(_metricRemovalExceptions, "metric."+name) {
+		id: "compatibility_metric_missing"
+		context: {}
+		message:     "Metric '\(name)' no longer exists in semantic conventions"
+		level:       "violation"
+		signal_type: "metric"
+		signal_name: name
+	},
+]
+
+_metricStabilityFindings: [
+	if packagePolicy.metric_stability_changes
+	for name in list.SortStrings([for key, _ in _policyBaselineFacts.metrics {key}])
+	if _policyBaselineFacts.metrics[name].stability == "stable"
+	if list.Contains(_currentMetricNames, name)
+	if resolvedRegistry.metrics[name].stability != "stable" {
+		id: "compatibility_metric_changed_stability"
+		context: {}
+		message:     "Metric '\(name)' cannot change from stable"
+		level:       "violation"
+		signal_type: "metric"
+		signal_name: name
+	},
+]
+
 _metricShapeFindings: list.Concat([
 	if packagePolicy.metric_shape_changes
 	for name, previous in _policyBaselineFacts.metrics
 	if previous.stability == "stable"
-	if resolvedRegistry.metrics[name] != _|_
+	if list.Contains(_currentMetricNames, name)
 	let current = resolvedRegistry.metrics[name] {
 		[
 			if previous.unit != current.unit {
@@ -153,7 +205,7 @@ _metricBindingAdditionFindings: [
 	for name in list.SortStrings([for key, _ in _policyBaselineFacts.metrics {key}])
 	let previous = _policyBaselineFacts.metrics[name]
 	if previous.stability == "stable"
-	if resolvedRegistry.metrics[name] != _|_
+	if list.Contains(_currentMetricNames, name)
 	let current = (#MetricNonOptInBindings & {input: resolvedRegistry.metrics[name]}).keys
 	let additions = [for key in current if !list.Contains(previous.non_opt_in_bindings, key) {key}]
 	if len(additions) > 0 {
@@ -279,6 +331,6 @@ packageFindings: {
 				]
 				if len(matches) != 0 {true}
 			]) == 0 {f},
-		], _spanRemovalFindings, _metricShapeFindings, _metricBindingAdditionFindings, _attributeTypeFindings, _eventBindingRemovalFindings, _eventRemovalFindings, _eventStabilityFindings])
+		], _spanRemovalFindings, _metricShapeFindings, _metricBindingAdditionFindings, _attributeTypeFindings, _eventBindingRemovalFindings, _eventRemovalFindings, _eventStabilityFindings, _metricRemovalFindings, _metricStabilityFindings])
 	}
 }

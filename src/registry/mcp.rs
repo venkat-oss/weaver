@@ -111,6 +111,17 @@ pub(crate) fn command(
     vdir_loader: &VirtualDirectoryLoader,
 ) -> Result<ExitDirectives, DiagnosticMessages> {
     let mut cmd_config = load_config(args, cfg)?;
+    // The legacy server advertises a live_check tool that initializes Rego per
+    // request. Refuse the whole legacy mode instead of deferring a broken tool
+    // to its first request. Read-only CUE MCP explicitly omits that tool.
+    if cmd_config.config.cue_file.is_none() && !cfg!(feature = "legacy-rego") {
+        return Err(crate::registry::Error::Config {
+            error: "Legacy MCP live-check advice requires the legacy-rego build feature; \
+                    use read-only CUE MCP or a build with legacy-rego."
+                .to_owned(),
+        }
+        .into());
+    }
     if cmd_config.config.advice_preprocessor.is_some() {
         weaver_forge::require_jq()?;
     }

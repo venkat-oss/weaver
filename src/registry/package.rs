@@ -193,6 +193,7 @@ pub(crate) fn command(
         &cmd_config.resolve,
         vdir_loader,
     );
+    weaver.preflight_policy()?;
     let registry_path = &cmd_config.registry.registry;
 
     let mut nfes = vec![];

@@ -16,13 +16,13 @@ import "list"
 	id: string & !=""
 }
 #SourceMetric: {
-	annotations?: #DependencyExclusion
+	annotations?: #SignalPolicyAnnotations
 	deprecated?:  #V2Deprecation
 	#HasAssociations
 	name:               string & !=""
 	instrument:         #Instrument
 	unit:               string & !=""
-	stability:          "stable" | "development"
+	stability:          #V2SignalStability
 	brief:              string & !=""
 	requirement_level?: #SignalRequirement
 	attributes: *[] | #GroupEntries

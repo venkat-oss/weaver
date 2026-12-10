@@ -126,6 +126,8 @@ pub(crate) const CUE_OTEL_SPAN_MARKDOWN: &str = "cue-otel-span-markdown";
 
 pub(crate) const CUE_OTEL_EVENT_MARKDOWN: &str = "cue-otel-event-markdown";
 
+const CUE_OTEL_ENTITY_MARKDOWN: &str = "cue-otel-entity-markdown";
+
 pub(crate) fn cue_otel_event_projections() -> Vec<(&'static str, &'static str)> {
     // The shared table/title helpers live with the span body. Do not add span
     // pages here: their scoped registry guard refuses event registries.
@@ -235,6 +237,25 @@ fn otel_span_markdown_tree(pages: OtelSpanPages) -> Result<MarkdownTree, Diagnos
     })
 }
 
+fn otel_signal_page_tree(
+    pages: BTreeMap<String, String>,
+    signal: &str,
+    file_name: &str,
+) -> Result<MarkdownTree, DiagnosticMessages> {
+    if pages.is_empty() || !pages.keys().all(|key| safe_namespace(key)) {
+        return Err(cue_error(format!(
+            "expected non-empty OTel {signal} Markdown with safe namespace names"
+        )));
+    }
+    Ok(MarkdownTree {
+        index: None,
+        directories: pages
+            .into_iter()
+            .map(|(namespace, body)| (namespace, BTreeMap::from([(file_name.to_owned(), body)])))
+            .collect(),
+    })
+}
+
 #[expect(
     clippy::create_dir,
     reason = "reserve fresh output without overwriting"
@@ -256,6 +277,13 @@ fn generate_cue_markdown(
         projections
     } else if target == CUE_OTEL_EVENT_MARKDOWN {
         cue_otel_event_projections()
+    } else if target == CUE_OTEL_ENTITY_MARKDOWN {
+        let mut projections = cue_otel_span_projections();
+        projections.push((
+            "otel_entity_markdown.cue",
+            include_str!("../../cue-native/otel-entity-markdown.cue"),
+        ));
+        projections
     } else {
         cue_markdown_projections(include_index)
     };
@@ -264,21 +292,9 @@ fn generate_cue_markdown(
     let tree = if otel_span {
         otel_span_markdown_tree(cue.export("otelSpanPages")?)?
     } else if target == CUE_OTEL_EVENT_MARKDOWN {
-        let pages: BTreeMap<String, String> = cue.export("otelEventPages")?;
-        if pages.is_empty() || !pages.keys().all(|key| safe_namespace(key)) {
-            return Err(cue_error(
-                "expected non-empty OTel event Markdown with safe namespace names",
-            ));
-        }
-        MarkdownTree {
-            index: None,
-            directories: pages
-                .into_iter()
-                .map(|(namespace, body)| {
-                    (namespace, BTreeMap::from([("events.md".to_owned(), body)]))
-                })
-                .collect(),
-        }
+        otel_signal_page_tree(cue.export("otelEventPages")?, "event", "events.md")?
+    } else if target == CUE_OTEL_ENTITY_MARKDOWN {
+        otel_signal_page_tree(cue.export("otelEntityPages")?, "entity", "entities.md")?
     } else {
         let pages = if include_index {
             cue.export("registryMarkdown")?
@@ -334,6 +350,7 @@ pub(crate) fn command(
             | "cue-registry-markdown"
             | CUE_OTEL_SPAN_MARKDOWN
             | CUE_OTEL_EVENT_MARKDOWN
+            | CUE_OTEL_ENTITY_MARKDOWN
     ) {
         let Some(files) = &config.cue_file else {
             return Err(cue_error(format!("{} requires --cue-file", config.target)));

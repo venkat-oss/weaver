@@ -226,12 +226,12 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 
 #Metric: {
 	attribute_entries?: #GroupEntries
-	annotations?:       #DependencyExclusion
+	annotations?:       #SignalPolicyAnnotations
 	deprecated?:        #V2Deprecation
 	#HasAssociations
 	instrument:         #Instrument
 	unit:               string & !=""
-	stability:          "stable" | "development"
+	stability:          #V2SignalStability
 	brief:              string & !=""
 	requirement_level?: #SignalRequirement
 	attributes: [string]: #Reference
@@ -247,9 +247,9 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	#HasAssociations
 	brief?:       string & !=""
 	note?:        string
-	stability?:   "stable" | "development"
+	stability?:   #V2SignalStability
 	deprecated?:  #V2Deprecation
-	annotations?: #DependencyExclusion
+	annotations?: #SignalPolicyAnnotations
 }
 
 #SpanKind: "internal" | "client" | "server" | "producer" | "consumer"
@@ -397,8 +397,10 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	deprecated?: #V2Deprecation
 }
 
-#EventStability: "stable" | "development" | "alpha" | "beta" | "release_candidate"
-#EventAnnotations: {
+#V2SignalStability: "stable" | "development" | "alpha" | "beta" | "release_candidate"
+#EventStability:    #V2SignalStability
+#EventAnnotations:  #SignalPolicyAnnotations
+#SignalPolicyAnnotations: {
 	#DependencyExclusion
 	compatibility?: {policy_exceptions?: [...string]}
 	stability?: {policy_exceptions?: [...string]}
@@ -716,9 +718,14 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	rows: [string]: payload: #ResolvedEvent & {provenance?: _|_, entity_associations?: _|_}
 })
 
+// One additional same-kind relay is qualified. It must be disjoint from
+// both existing branches, with neither shared leaves nor supersession.
+#MixedRelayProviders: ([#DependencyGraphURL, #DependencyGraphURL] |
+	[#DependencyGraphURL, #DependencyGraphURL, #DependencyGraphURL]) & list.UniqueItems()
+
 #MixedRelayInput: {
-	root: #DependencyGraphURL
-	providers: [#DependencyGraphURL, #DependencyGraphURL] & list.UniqueItems()
+	root:      #DependencyGraphURL
+	providers: #MixedRelayProviders
 	catalogs: [string]: #MixedRelayCatalog
 }
 
@@ -742,7 +749,7 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 		exactCatalogs: list.SortStrings(urls) & list.SortStrings([for url, _ in input.catalogs {url}])
 		disjoint: [for url in urls {url}, for branch in branches {branch.direct[0]}] & list.UniqueItems()
 		noSupersession: list.SortStrings(disjoint) & selectedGraph.closure
-		bothKinds: ["events", "metrics"] & list.SortStrings([for branch in branches {branch.kind}])
+		bothKinds: ["events", "metrics"] & list.SortStrings([for kind, _ in {for branch in branches {(branch.kind): true}} {kind}])
 		requirementPresence: [
 			for branch in branches for _, row in branch.rows {
 				let explicit = [for k, requirement in row.explicit_requirement if k == "requirement_level" {requirement}]
@@ -754,30 +761,49 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 
 	output: {
 		dependency_graph: selectedGraph
-		candidates: {
-			metrics: {}
-			events: {}
-			for branch in branches {
-				(branch.kind): {
+		offers: {
+			for kind in ["metrics", "events"] {
+				let eligible = [
+					for branch in branches if branch.kind == kind
 					for id, entry in branch.rows
 					if !(#IsExcluded & {input: entry.payload}).value {
-						(id): {
-							row: entry
-							let signalKind = {
-								if branch.kind == "events" {"event"}
-								if branch.kind == "metrics" {"metric"}
-							}
-							binding: (#BindDependencySymbol & {
-								graph: selectedGraph
-								key: {kind: signalKind, namespace: "base", id: entry.id}
-								input: [{via: branch.schema_url, original_owner: entry.owner}]
-							}).binding
-						}
+						{id: entry.id, row: entry, via: branch.schema_url}
+					},
+				]
+				let names = {for entry in eligible {(entry.id): true}}
+				(kind): {
+					for name, _ in names {
+						(name): [for entry in eligible if entry.id == name {entry}]
 					}
 				}
 			}
 		}
-		if checks == _|_ {error("mixed relay graph does not match the pinned two-branch topology")}
+		if checks == _|_ {error("mixed relay graph does not match the pinned disjoint topology")}
+	}
+}
+
+#ChooseMixedRelayOffer: {
+	graph: #SelectedDependencyGraph
+	key:   #DependencySymbolKey
+	offers: [...{
+		id: key.id
+		row: {owner: #DependencyGraphURL, ...}
+		via: #DependencyGraphURL
+	}]
+	let selectedGraph = graph
+	let symbol = key
+	output: {
+		if len(offers) > 1 {
+			error("duplicate mixed relay \(key.kind).\(key.id) from \(strings.Join([for entry in offers {entry.row.owner}], ", "))")
+		}
+		if len(offers) == 1 {
+			row: offers[0].row
+			binding: (#BindDependencySymbol & {
+				graph: selectedGraph
+				key:   symbol
+				input: [{via: offers[0].via, original_owner: offers[0].row.owner}]
+			}).binding
+		}
 	}
 }
 
@@ -798,16 +824,28 @@ _mixedRelay: {
 		}).output
 	}
 }
-_mixedRelayMetricNames: list.Concat([for _ in _mixedRelayPins {[for n, _ in _mixedRelay.candidates.metrics {n}]}])
-_mixedRelayEventNames: list.Concat([for _ in _mixedRelayPins {[for n, _ in _mixedRelay.candidates.events {n}]}])
+_mixedRelayMetricNames: list.Concat([for _ in _mixedRelayPins {[for n, _ in _mixedRelay.offers.metrics {n}]}])
+_mixedRelayEventNames: list.Concat([for _ in _mixedRelayPins {[for n, _ in _mixedRelay.offers.events {n}]}])
 _mixedRelayMetrics: {
 	if _usesMixedRelaySelectors {
-		for name, _ in _selectedMetricNames {(name): _mixedRelay.candidates.metrics[name]}
+		for name, _ in _selectedMetricNames {
+			(name): (#ChooseMixedRelayOffer & {
+				graph: _mixedRelay.dependency_graph
+				key: {kind: "metric", namespace: "base", id: name}
+				offers: _mixedRelay.offers.metrics[name]
+			}).output
+		}
 	}
 }
 _mixedRelayEvents: {
 	if _usesMixedRelaySelectors {
-		for name, _ in _eventNamesSelected {(name): _mixedRelay.candidates.events[name]}
+		for name, _ in _eventNamesSelected {
+			(name): (#ChooseMixedRelayOffer & {
+				graph: _mixedRelay.dependency_graph
+				key: {kind: "event", namespace: "base", id: name}
+				offers: _mixedRelay.offers.events[name]
+			}).output
+		}
 	}
 }
 
@@ -834,7 +872,7 @@ registry: close({
 		patterns: [string & !="", ...string & !=""]
 	}
 	mixed_relay_selectors?: {
-		providers: [#DependencyGraphURL, #DependencyGraphURL] & list.UniqueItems()
+		providers: #MixedRelayProviders
 		metrics: [string & !="", ...string & !=""]
 		events: [string & !="", ...string & !=""]
 	}
@@ -1371,7 +1409,8 @@ _availableGroupIDs: list.Concat([_declaredGroupIDs, [for id, _ in _externalGroup
 #IsExcluded: {
 	input: {...}
 	value: len([for field, annotation in input if field == "annotations"
-		for key, setting in annotation if key == "dependency_resolution" && setting.exclude {true}]) > 0
+		for key, setting in annotation if key == "dependency_resolution"
+		if setting.exclude {true}]) > 0
 }
 #EntryTargets: {
 	entries: #SpanGroupEntries
@@ -1721,14 +1760,8 @@ _metricRefinementInputs: {
 			for field, val in decl if field == "entity_associations" {
 				entity_associations: (#ResolveAssociations & {input: val}).value
 			}
-			_annotations: {
-				for field, val in parentMetric if field == "annotations"
-				for k, v in val if !list.Contains([for f, obj in decl if f == "annotations" for x, _ in obj {x}], k) {
-					(k): v
-				}
-				for field, val in decl if field == "annotations" {val}
-			}
-			if len(_annotations) > 0 {annotations: _annotations}
+			_mergedAnnotations: (#MergeTypedPolicyAnnotations & {parent: parentMetric, child: decl}).value
+			if len(_mergedAnnotations) > 0 {annotations: _mergedAnnotations}
 			attributes: (#RefineSignalAttributes & {
 				parent:       parentMetric.attributes
 				instructions: decl.attributes
@@ -2088,6 +2121,27 @@ _semanticEntityRefinements: {
 	}
 }
 
+#MergeTypedPolicyAnnotations: {
+	parent: {...}
+	child: {...}
+	value: #SignalPolicyAnnotations & {
+		let parentAnnotations = [for k, v in parent if k == "annotations" {v}]
+		let childAnnotations = [for k, v in child if k == "annotations" {v}]
+		let namespaces = list.Concat([
+			for entry in list.Concat([parentAnnotations, childAnnotations]) {[for ns, _ in entry {ns}]},
+		])
+		for annotation, _ in {for ns in namespaces {(ns): true}} {
+			(annotation): {
+				let childNamespace = [for x in childAnnotations for k, v in x if k == annotation {v}]
+				let childKeys = list.Concat([for x in childNamespace {[for k, _ in x {k}]}])
+				for x in parentAnnotations for ns, body in x if ns == annotation
+				for key, leaf in body if !list.Contains(childKeys, key) {(key): leaf}
+				for body in childNamespace {body}
+			}
+		}
+	}
+}
+
 #EventRefinementProjection: {
 	refinementID: string
 	base: {...}
@@ -2099,27 +2153,8 @@ _semanticEntityRefinements: {
 		for k, v in base if k != "provenance" && k != "annotations" && !list.Contains(fields, k) {(k): v}
 		for k, v in input if list.Contains(["brief", "note", "stability"], k) {(k): v}
 
-		// Only the named, typed annotation namespaces are supported. All
-		// modeled leaves are lists or booleans, so child leaves replace parent
-		// leaves, and an explicit empty namespace preserves parent leaves.
-		let parentAnnotations = [for k, v in base if k == "annotations" {v}]
-		let childAnnotations = [for k, v in input if k == "annotations" {v}]
-		let namespaces = list.Concat([
-			for entry in list.Concat([parentAnnotations, childAnnotations]) {[for ns, _ in entry {ns}]},
-		])
-		if len(namespaces) > 0 {
-			annotations: {
-				for annotation, _ in {for ns in namespaces {(ns): true}} {
-					(annotation): {
-						let childNamespace = [for x in childAnnotations for k, v in x if k == annotation {v}]
-						let childKeys = list.Concat([for x in childNamespace {[for k, _ in x {k}]}])
-						for x in parentAnnotations for ns, body in x if ns == annotation
-						for key, leaf in body if !list.Contains(childKeys, key) {(key): leaf}
-						for body in childNamespace {body}
-					}
-				}
-			}
-		}
+		_mergedAnnotations: (#MergeTypedPolicyAnnotations & {parent: base, child: input}).value
+		if len(_mergedAnnotations) > 0 {annotations: _mergedAnnotations}
 		for k, v in input if k == "deprecated" {
 			deprecated: (#AuthoredEventDeprecation & {
 				id: refinementID
@@ -2385,7 +2420,7 @@ _semanticSpanRefinements: {
 	attributes: #PolicyAttributeFacts
 	span_types: [...string] & list.UniqueItems()
 	metrics: [string]: {
-		stability:  "stable" | "development"
+		stability:  #V2SignalStability
 		instrument: #Instrument
 		unit:       string & !=""
 		non_opt_in_bindings: [...string] & list.UniqueItems()
@@ -2423,9 +2458,10 @@ _semanticSpanRefinements: {
 }
 
 #ResolvedMetric: {
-	#ResolvedSignal
+	#ResolvedSignalMetadata
+	stability:    #V2SignalStability
 	note?:        string
-	annotations?: #DependencyExclusion
+	annotations?: #SignalPolicyAnnotations
 	name:         string
 	instrument:   #Instrument
 	unit:         string & !=""

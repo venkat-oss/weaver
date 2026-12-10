@@ -12,7 +12,7 @@ their semantic-convention decisions to CUE where they actually consume them.
 | `weaver` | Rust host | Keep CLI parsing and configuration plumbing; audit defaults and diagnostics after cutover. |
 | `weaver registry` | Rust host | Keep dispatch; remove alternate execution paths only once their workflows have replacements. |
 | `weaver registry check` | Partial | CUE v2 check and scoped policy, including span removals and previously stable metric unit/instrument, non-opt-in binding additions, stable local attribute type changes, and event binding/disappearance/stability checks against a separate CUE baseline. Broader comparisons and policy coverage remain. |
-| `weaver registry generate` | Partial | CUE registry index, metric/attribute namespace pages, and bounded stock-compatible span and active-event pages match pinned fixtures. Richer namespace pages, examples, external generators, and template compatibility remain. |
+| `weaver registry generate` | Partial | CUE registry index, metric/attribute namespace pages, and bounded stock-compatible span, active-event, and entity pages match pinned fixtures. Richer namespace pages, examples, external generators, and template compatibility remain. |
 | `weaver registry resolve` | Deprecated; scoped CUE compatibility | Materialized v2 browse/export view for a dependency-free CUE registry, using built-in YAML, JSON, JSONL, or mute. Reports policy failures before writing. Prefer `registry package` for distribution. |
 | `weaver registry search` | Legacy deprecated | Decide its retirement or route it to the CUE-resolved model; do not silently drop it. |
 | `weaver registry stats` | Partial | CUE v2 metric, span, and event fixtures across output formats. Re-audit on a complete real registry. |
@@ -38,7 +38,9 @@ observations and public schema formats as separate boundary types.
 
 The CUE dependency selection kernel distinguishes observed manifest edges
 from the selected wire closure and drives pinned, no-upgrade metric-only
-resolution. The staged [mixed relay selector](MIXED-RELAY.md) covers two disjoint event/metric branches; general dependency discovery and graph shapes remain open. The mixed YAML importer
+resolution. The staged [mixed relay selector](MIXED-RELAY.md) covers up to
+three disjoint event/metric branches and checks selected same-kind rivals.
+General dependency discovery and graph shapes remain open. The mixed YAML importer
 normalizes supported local V1/V2 attributes, metrics, base spans, and
 named events through the same CUE type and resolution path as V2.
 Unsupported legacy constructs fail rather than being dropped.
@@ -100,7 +102,7 @@ native parity for those workflows.
 ### Optional build without the legacy jq evaluator
 
 The default binary still preserves arbitrary jq behavior. Use
-`cargo build --locked -p weaver --bin weaver --no-default-features --features crypto-ring,legacy-jinja`
+`cargo build --locked -p weaver --bin weaver --no-default-features --features crypto-ring,legacy-jinja,legacy-rego`
 for a narrower CUE-first binary without the jaq dependency graph. It keeps
 built-in structured output and identity templates with no jq modules, but
 refuses executable template filters, `when`, configured jq modules, legacy
@@ -116,7 +118,7 @@ Set `WEAVER` to pinned stock Weaver 0.29.0 for the HTTP parity control.
 
 ### Optional build without legacy Jinja or jq
 
-Use `cargo build --locked -p weaver --bin weaver --no-default-features --features crypto-ring`
+Use `cargo build --locked -p weaver --bin weaver --no-default-features --features crypto-ring,legacy-rego`
 to remove both MiniJinja crates as well as the jaq evaluator from the CLI's
 build graph. Supported CUE projections and direct JSON, YAML, JSONL, or mute
 output don't need the template engine. Choosing a legacy template, including
@@ -133,3 +135,22 @@ anything. If an ANSI policy context contains structured values, the
 profile uses JSON on the requested stream to preserve the finding.
 Run `cue-native/qualify-diagnostic-no-jinja.sh` with the same profile to
 check these boundaries.
+
+
+### Optional build without legacy Rego
+
+The default build still runs legacy registry policies and Rego advice. Build
+with `--no-default-features --features crypto-ring,legacy-jinja,legacy-jq` to
+exclude only Regorus, or use `--no-default-features --features crypto-ring` to
+exclude all three legacy engines. This changes build capabilities, not the
+meaning of an enabled policy: unsupported Rego paths must refuse rather
+than report an empty set of findings. The shared finding schema remains
+available to CUE policy and advice consumers.
+
+Run `WEAVER_NO_REGO_CLI=/absolute/restricted WEAVER_LEGACY_CLI=/absolute/default cue-native/qualify-no-rego.sh`
+against separately built executables. The restricted profile refuses required
+legacy policy before opening a registry or writing artifacts, and refuses
+legacy live advice and its MCP mode before startup. Explicit CUE check,
+package, replay, and read-only MCP paths remain available. Full stock policy
+and advice parity, all-feature-profile unit coverage, and default engine
+retirement are separate gates.

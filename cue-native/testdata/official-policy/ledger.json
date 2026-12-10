@@ -62,7 +62,7 @@
       "status": 1,
       "findings": 6,
       "diagnostic_rows": 9,
-      "native_mapping": "unported"
+      "native_mapping": "native_metric_policy"
     },
     {
       "id": "backwards-compatibility/metrics",
@@ -70,7 +70,7 @@
       "status": 1,
       "findings": 5,
       "diagnostic_rows": 9,
-      "native_mapping": "scoped_only"
+      "native_mapping": "native_metric_policy"
     },
     {
       "id": "backwards-compatibility/span_refinement_exceptions",
@@ -78,7 +78,7 @@
       "status": 1,
       "findings": 5,
       "diagnostic_rows": 7,
-      "native_mapping": "scoped_only"
+      "native_mapping": "native_span_removal_policy"
     },
     {
       "id": "backwards-compatibility/spans",

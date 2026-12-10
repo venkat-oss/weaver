@@ -76,11 +76,20 @@ impl<'a> WeaverEngine<'a> {
         }
     }
 
+    /// Refuse unavailable policy evaluation before opening registry or policy locations.
+    pub(crate) fn preflight_policy(&self) -> Result<(), Error> {
+        if !self.policy_config.skip_policies && !weaver_checker::REGO_AVAILABLE {
+            return Err(weaver_checker::Error::RegoUnavailable.into());
+        }
+        Ok(())
+    }
+
     /// Loads and resolves the main configured registry repository, running any `before_resolution` policies.
     pub fn load_and_resolve_main(
         &self,
         diag_msgs: &mut DiagnosticMessages,
     ) -> Result<Resolved, Error> {
+        self.preflight_policy()?;
         let registry_path = &self.registry_config.registry;
         let mut nfes = vec![];
         let main_registry_repo =
@@ -96,6 +105,7 @@ impl<'a> WeaverEngine<'a> {
         repo: RegistryRepo,
         diag_msgs: &mut DiagnosticMessages,
     ) -> Result<Resolved, Error> {
+        self.preflight_policy()?;
         let registry_path_repr: String = repo.registry_path_repr().to_owned();
         let policy_engine = prepare_policy_engine(self.policy_config, &repo, self.vdir_loader)?;
 

@@ -100,7 +100,8 @@ lru = "0.18.0"
 
 # Features definition =========================================================
 [features]
-default = ["crypto-ring", "legacy-jinja", "legacy-jq"]
+default = ["crypto-ring", "legacy-jinja", "legacy-jq", "legacy-rego"]
+legacy-rego = ["weaver_checker/rego", "weaver_live_check/legacy-rego", "weaver_mcp/legacy-rego"]
 legacy-jinja = ["weaver_forge/jinja"]
 legacy-jq = ["weaver_forge/jq"]
 experimental = []
@@ -126,7 +127,7 @@ weaver_semconv = { path = "crates/weaver_semconv", features = ["openapi"] }
 weaver_resolved_schema = { path = "crates/weaver_resolved_schema" }
 weaver_semconv_gen = { path = "crates/weaver_semconv_gen", default-features = false }
 weaver_forge = { path = "crates/weaver_forge", default-features = false, features = ["openapi"] }
-weaver_checker = { path = "crates/weaver_checker" }
+weaver_checker = { path = "crates/weaver_checker", default-features = false }
 weaver_emit = { path = "crates/weaver_emit" }
 weaver_live_check = { path = "crates/weaver_live_check", default-features = false }
 weaver_config = { path = "crates/weaver_config" }

@@ -275,6 +275,17 @@ model. Exact selectors can also update the qualified obsoleted-event
 shape (single-line deprecation note and supported string attribute
 bindings). Other deprecated event shapes are refused before editing files.
 
+## Generate entity namespace pages
+
+Use `registry generate --v2 --skip-policies --cue-file registry.cue
+cue-otel-entity-markdown output` to create a fresh tree of
+`<namespace>/entities.md` pages. The bounded target renders active entities
+and supported renamed and obsoleted entities in their namespace. It rejects
+unsupported enum examples, deprecated-only namespaces, and legacy template
+options before writing. Exact entity snippet updates are not part of this
+target. Use `qualify-otel-entity-pages.sh --native` with the pinned packages
+checkout for stock parity and the documented import normalization boundary.
+
 ## Generate metric documentation without templates
 
 The `cue-metric-markdown` target generates the same metric namespace pages

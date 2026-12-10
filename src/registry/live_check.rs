@@ -647,6 +647,19 @@ pub(crate) fn command(
     let mut exit_code = 0;
 
     let cmd_config = load_config(args, cfg)?;
+    // Registry --skip-policies does not disable the separate default live advice.
+    // Decide before creating an output processor, reading input, or booting OTLP.
+    // The checker dependency can have Rego via Cargo feature unification
+    // while this CLI and its live runtime are built without it.
+    if args.cue_file.is_none() && !cfg!(feature = "legacy-rego") {
+        return Err(crate::registry::Error::Config {
+            error: "Legacy live-check advice requires the legacy-rego build feature; \
+                    --skip-policies only skips registry policy evaluation. \
+                    Use explicitly scoped CUE replay or a build with legacy-rego."
+                .to_owned(),
+        }
+        .into());
+    }
     let config = &cmd_config.config;
     if config.advice_preprocessor.is_some() {
         weaver_forge::require_jq()?;

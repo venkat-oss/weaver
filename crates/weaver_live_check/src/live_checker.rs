@@ -5,7 +5,9 @@
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap};
+#[cfg(feature = "legacy-rego")]
+use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use weaver_semconv::v1::{attribute::AttributeType, group::GroupType};
@@ -23,7 +25,10 @@ use crate::{
 use weaver_config::live_check::{LiveCheckCoverageConfig, MatcherConfig};
 use weaver_forge::v2::attribute::Attribute as V2Attribute;
 use weaver_forge::v2::attribute_group::AttributeGroup;
-use weaver_forge::v2::entity::{Entity as V2Entity, EntityRef, EntityRefinement};
+#[cfg(feature = "legacy-rego")]
+use weaver_forge::v2::entity::EntityRefinement;
+use weaver_forge::v2::entity::{Entity as V2Entity, EntityRef};
+#[cfg(feature = "legacy-rego")]
 use weaver_forge::v2::registry::{Refinements, Registry};
 
 use crate::CumulativeStatistics;
@@ -99,6 +104,7 @@ fn index_attributes<'a>(
 /// Data available to Rego policies using the default preprocessor.
 /// Use maps of true rather than arrays to preserve the existing policy contract.
 #[derive(Serialize)]
+#[cfg(feature = "legacy-rego")]
 pub(crate) struct DefaultAdviceData<'a> {
     attributes_set: BTreeMap<&'a str, bool>,
     deprecated_attributes_set: BTreeMap<&'a str, bool>,
@@ -110,11 +116,13 @@ pub(crate) struct DefaultAdviceData<'a> {
 
 #[derive(Serialize)]
 #[serde(untagged)]
+#[cfg(feature = "legacy-rego")]
 enum AdviceEntity<'a> {
     Base(&'a V2Entity),
     Refinement(&'a EntityRefinement),
 }
 
+#[cfg(feature = "legacy-rego")]
 fn advice_entities<'a>(
     definitions: &'a Registry,
     refinements: &'a Refinements,
@@ -574,6 +582,7 @@ impl LiveChecker {
     }
 
     /// Projects the exact known-attribute and entity data used by default advice.
+    #[cfg(feature = "legacy-rego")]
     pub(crate) fn default_advice_data(&self) -> DefaultAdviceData<'_> {
         // Use the same selection as custom preprocessor input. In particular,
         // search_all_attributes can add dependency definitions.
@@ -712,14 +721,13 @@ impl LiveChecker {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "legacy-rego")]
+    use crate::advice::{AdvicePolicySource, RegoAdvisor};
     use std::fs::File;
     use std::path::Path;
 
     use crate::{
-        advice::{
-            AdvicePolicySource, DeprecatedAdvisor, EnumAdvisor, RegoAdvisor, StabilityAdvisor,
-            TypeAdvisor,
-        },
+        advice::{DeprecatedAdvisor, EnumAdvisor, StabilityAdvisor, TypeAdvisor},
         sample_attribute::SampleAttribute,
         sample_instrumentation_scope::SampleInstrumentationScope,
         sample_metric::{
@@ -782,16 +790,19 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "legacy-rego")]
     #[test]
     fn test_attribute_live_checker() {
         run_attribute_live_checker_test(false);
     }
 
+    #[cfg(feature = "legacy-rego")]
     #[test]
     fn test_attribute_live_checker_v2() {
         run_attribute_live_checker_test(true);
     }
 
+    #[cfg(feature = "legacy-rego")]
     fn run_attribute_live_checker_test(use_v2: bool) {
         let registry = make_registry(use_v2);
 
@@ -1096,6 +1107,7 @@ mod tests {
     /// A key that extends a template's name without the namespace separator
     /// between them is not an instance of that template.
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_template_match_requires_the_namespace_separator() {
         for use_v2 in [false, true] {
             let mut live_checker =
@@ -1759,16 +1771,19 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "legacy-rego")]
     #[test]
     fn test_custom_rego() {
         run_custom_rego_test(false);
     }
 
+    #[cfg(feature = "legacy-rego")]
     #[test]
     fn test_custom_rego_v2() {
         run_custom_rego_test(true);
     }
 
+    #[cfg(feature = "legacy-rego")]
     fn run_custom_rego_test(use_v2: bool) {
         let registry = make_custom_rego_registry(use_v2);
 
@@ -1848,16 +1863,19 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "legacy-rego")]
     #[test]
     fn test_json_input_output() {
         run_json_input_output_test(false);
     }
 
+    #[cfg(feature = "legacy-rego")]
     #[test]
     fn test_json_input_output_v2() {
         run_json_input_output_test(true);
     }
 
+    #[cfg(feature = "legacy-rego")]
     fn run_json_input_output_test(use_v2: bool) {
         let registry = make_registry(use_v2);
 
@@ -1922,16 +1940,19 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "legacy-rego")]
     #[test]
     fn test_json_span_rego() {
         run_json_span_rego_test(false);
     }
 
+    #[cfg(feature = "legacy-rego")]
     #[test]
     fn test_json_span_rego_v2() {
         run_json_span_rego_test(true);
     }
 
+    #[cfg(feature = "legacy-rego")]
     fn run_json_span_rego_test(use_v2: bool) {
         let registry = make_registry(use_v2);
 
@@ -1978,16 +1999,19 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "legacy-rego")]
     #[test]
     fn test_json_metric() {
         run_json_metric_test(false);
     }
 
+    #[cfg(feature = "legacy-rego")]
     #[test]
     fn test_json_metric_v2() {
         run_json_metric_test(true);
     }
 
+    #[cfg(feature = "legacy-rego")]
     fn run_json_metric_test(use_v2: bool) {
         let registry = make_metrics_registry(use_v2);
 
@@ -2072,16 +2096,19 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "legacy-rego")]
     #[test]
     fn test_json_metric_custom_rego() {
         run_json_metric_custom_rego_test(false);
     }
 
+    #[cfg(feature = "legacy-rego")]
     #[test]
     fn test_json_metric_custom_rego_v2() {
         run_json_metric_custom_rego_test(true);
     }
 
+    #[cfg(feature = "legacy-rego")]
     fn run_json_metric_custom_rego_test(use_v2: bool) {
         let registry = make_metrics_registry(use_v2);
 
@@ -2127,16 +2154,19 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "legacy-rego")]
     #[test]
     fn test_json_log_custom_rego() {
         run_json_log_custom_rego_test(false);
     }
 
+    #[cfg(feature = "legacy-rego")]
     #[test]
     fn test_json_log_custom_rego_v2() {
         run_json_log_custom_rego_test(true);
     }
 
+    #[cfg(feature = "legacy-rego")]
     fn run_json_log_custom_rego_test(use_v2: bool) {
         let registry = make_events_registry(use_v2);
 
@@ -2425,16 +2455,19 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "legacy-rego")]
     #[test]
     fn test_json_log() {
         run_json_log_test(false);
     }
 
+    #[cfg(feature = "legacy-rego")]
     #[test]
     fn test_json_log_v2() {
         run_json_log_test(true);
     }
 
+    #[cfg(feature = "legacy-rego")]
     fn run_json_log_test(use_v2: bool) {
         let registry = make_events_registry(use_v2);
 
@@ -2518,16 +2551,19 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "legacy-rego")]
     #[test]
     fn test_bad_custom_rego() {
         run_bad_custom_rego_test(false);
     }
 
+    #[cfg(feature = "legacy-rego")]
     #[test]
     fn test_bad_custom_rego_v2() {
         run_bad_custom_rego_test(true);
     }
 
+    #[cfg(feature = "legacy-rego")]
     fn run_bad_custom_rego_test(use_v2: bool) {
         let registry = make_custom_rego_registry(use_v2);
 
@@ -2655,16 +2691,19 @@ mod tests {
         assert_eq!(advice.signal_type, Some("metric".to_owned()));
     }
 
+    #[cfg(feature = "legacy-rego")]
     #[test]
     fn test_gauge_exemplar_rego() {
         run_gauge_exemplar_rego_test(false);
     }
 
+    #[cfg(feature = "legacy-rego")]
     #[test]
     fn test_gauge_exemplar_rego_v2() {
         run_gauge_exemplar_rego_test(true);
     }
 
+    #[cfg(feature = "legacy-rego")]
     fn run_gauge_exemplar_rego_test(use_v2: bool) {
         let registry = make_metrics_registry(use_v2);
 
@@ -3295,6 +3334,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_custom_rego_can_inspect_span_instrumentation_scope() {
         let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
         let policy_path = temp_dir.path().join("scope.rego");
@@ -4029,6 +4069,7 @@ mod tests {
     }
 
     /// Compare the entire typed document against the bundled jq oracle.
+    #[cfg(all(feature = "legacy-rego", feature = "legacy-jq"))]
     fn rego_data(live_checker: &LiveChecker) -> serde_json::Value {
         let old = weaver_forge::jq::execute_jq(
             &serde_json::to_value(live_checker).expect("the live checker serializes"),
@@ -4043,6 +4084,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(all(feature = "legacy-rego", feature = "legacy-jq"))]
     fn test_rego_data_v1_and_v2_attribute_sets() {
         for use_v2 in [false, true] {
             let live_checker = LiveChecker::new(Arc::new(make_registry(use_v2)), vec![]);
@@ -4065,6 +4107,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(all(feature = "legacy-rego", feature = "legacy-jq"))]
     fn test_rego_data_search_all_attributes_respects_local_precedence() {
         const DEP_URL: &str = "https://example.com/base/1.0.0";
         let VersionedRegistry::V2(mut registry) = make_registry(true) else {
@@ -4102,6 +4145,7 @@ mod tests {
     }
 
     /// The entity definitions of one registry, from that data document.
+    #[cfg(all(feature = "legacy-rego", feature = "legacy-jq"))]
     fn rego_entities_of(
         data: &serde_json::Value,
         schema_url: &str,
@@ -4113,6 +4157,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(all(feature = "legacy-rego", feature = "legacy-jq"))]
     fn test_rego_data_holds_the_v2_entities() {
         // A Rego policy under live-check cannot look an entity up for itself, so
         // the jq preprocessor derives the definitions from the registry. Both
@@ -4172,6 +4217,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(all(feature = "legacy-rego", feature = "legacy-jq"))]
     fn test_rego_data_holds_transitive_entities() {
         // `core` is two hops away: only `base` depends on it.
         const TOP_URL: &str = "https://example.com/top/1.0.0";
@@ -4202,6 +4248,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_rego_policy_reads_the_entities() {
         // End to end: the default jq preprocessor hands the entity view to a
         // policy, which reads an annotation from the definition of an entity that
@@ -4292,6 +4339,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_default_advice_policy_knows_dependency_attributes_v2() {
         const DEP_URL: &str = "https://example.com/base/1.0.0";
         let method = v2_attribute(
@@ -4411,6 +4459,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(all(feature = "legacy-rego", feature = "legacy-jq"))]
     fn test_rego_data_sets_hold_dependency_attributes_only_when_searching_all_v2() {
         let mut deprecated = v2_attribute(
             "url.full",
@@ -4477,6 +4526,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(all(feature = "legacy-rego", feature = "legacy-jq"))]
     fn test_rego_data_holds_no_entities_for_v1() {
         // The view is derived from the v2 registry shape, which a v1 registry
         // does not have, so a v1 policy sees an empty object rather than an error.
@@ -4730,6 +4780,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_live_checker_loads_only_custom_policies() {
         let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
         let temp_path = temp_dir.path();
@@ -4792,6 +4843,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "legacy-rego")]
     fn custom_advice_policy(dir: &Path, advice_type: &str) {
         let rego = format!(
             r#"
@@ -4813,6 +4865,7 @@ mod tests {
         std::fs::write(dir.join("custom.rego"), rego).expect("Failed to write custom policy");
     }
 
+    #[cfg(feature = "legacy-rego")]
     fn rego_advice_ids(policies: &[AdvicePolicySource]) -> Vec<String> {
         let mut live_checker = LiveChecker::new(Arc::new(make_registry(false)), vec![]);
         let rego_advisor = RegoAdvisor::new(&live_checker, policies, &None, &None)
@@ -4838,6 +4891,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_rego_advisor_loads_every_policy_source() {
         let first = tempfile::tempdir().expect("Failed to create temp dir");
         let second = tempfile::tempdir().expect("Failed to create temp dir");
@@ -4851,6 +4905,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_rego_advisor_loads_builtin_policies_with_custom_policies() {
         let custom = tempfile::tempdir().expect("Failed to create temp dir");
         custom_advice_policy(custom.path(), "first_custom");
@@ -4863,6 +4918,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_custom_policy_defines_make_advice_alongside_builtin_policies() {
         let custom = tempfile::tempdir().expect("Failed to create temp dir");
         let rego = r#"
@@ -4892,6 +4948,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_custom_policy_imports_builtin_helpers_without_builtin_policies() {
         let custom = tempfile::tempdir().expect("Failed to create temp dir");
         let rego = r#"
@@ -4915,6 +4972,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_rego_input_has_attributes_by_key() {
         let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
         let policy_path = temp_dir.path().join("custom.rego");
@@ -4990,6 +5048,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_rego_input_resource_follows_the_signal() {
         let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
         let policy_path = temp_dir.path().join("custom.rego");
@@ -5060,6 +5119,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_live_checker_loads_advice_data() {
         let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
         let temp_path = temp_dir.path();
@@ -5139,6 +5199,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_live_checker_loads_advice_data_with_glob() {
         let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
         let temp_path = temp_dir.path();
@@ -5222,6 +5283,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "legacy-rego")]
     fn test_rego_advisor_advice_data_invalid_path() {
         let registry = make_registry(false);
         let live_checker = LiveChecker::new(Arc::new(registry), vec![]);

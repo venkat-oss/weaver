@@ -31,5 +31,6 @@ log.workspace = true
 rmcp = { version = "3.0", features = ["client"] }
 
 [features]
-default = ["legacy-jq"]
+default = ["legacy-jq", "legacy-rego"]
+legacy-rego = ["weaver_live_check/legacy-rego"]
 legacy-jq = ["weaver_forge/jq"]

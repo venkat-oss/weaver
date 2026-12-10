@@ -2,25 +2,35 @@
 
 //! Rego policy-based advisor
 
-use serde::Serialize;
-use serde_json::{to_value, Map, Value};
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-    rc::Rc,
-    time::Duration,
-};
-use weaver_checker::{Engine, InputValue, PolicyFinding};
-use weaver_forge::jq;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
+use weaver_checker::PolicyFinding;
 
-use super::{emit_findings, Advisor};
+use super::Advisor;
 use crate::{
-    live_checker::LiveChecker, otlp_logger::OtlpEmitter,
+    live_checker::LiveChecker, otlp_logger::OtlpEmitter, Error, Sample, SampleRef,
+    VersionedAttribute, VersionedSignal,
+};
+
+#[cfg(feature = "legacy-rego")]
+use super::emit_findings;
+#[cfg(feature = "legacy-rego")]
+use crate::{
     sample_instrumentation_scope::SampleInstrumentationScope, sample_resource::SampleResource,
-    Error, Sample, SampleRef, VersionedAttribute, VersionedSignal, DEFAULT_LIVE_CHECK_REGO,
-    DEFAULT_LIVE_CHECK_REGO_HELPERS, DEFAULT_LIVE_CHECK_REGO_HELPERS_PATH,
+    DEFAULT_LIVE_CHECK_REGO, DEFAULT_LIVE_CHECK_REGO_HELPERS, DEFAULT_LIVE_CHECK_REGO_HELPERS_PATH,
     DEFAULT_LIVE_CHECK_REGO_POLICY_PATH,
 };
+#[cfg(feature = "legacy-rego")]
+use serde::Serialize;
+#[cfg(feature = "legacy-rego")]
+use serde_json::{to_value, Map, Value};
+#[cfg(feature = "legacy-rego")]
+use std::collections::BTreeMap;
+#[cfg(feature = "legacy-rego")]
+use weaver_checker::{Engine, InputValue};
+#[cfg(feature = "legacy-rego")]
+use weaver_forge::jq;
 
 /// The `--advice-policies` value that names the built-in policies.
 pub const BUILTIN_ADVICE_POLICIES: &str = "builtin://otel.rego";
@@ -67,12 +77,14 @@ impl From<&Path> for AdvicePolicySource {
 
 /// An advisor which runs a rego policy on the attribute
 #[derive(Clone)]
+#[cfg(feature = "legacy-rego")]
 pub struct RegoAdvisor {
     engine: Engine,
     resource: SharedInput<SampleResource>,
     instrumentation_scope: SharedInput<SampleInstrumentationScope>,
 }
 
+#[cfg(feature = "legacy-rego")]
 impl RegoAdvisor {
     /// Creates a RegoAdvisor from `policies`, or from the built-in policies when there are none.
     pub fn new(
@@ -172,15 +184,18 @@ impl RegoAdvisor {
 }
 
 /// Attribute list fields of a sample, each with the name of its by-key map.
+#[cfg(feature = "legacy-rego")]
 const ATTRIBUTE_LISTS: [(&str, &str); 2] = [
     ("attributes", "attributes_by_key"),
     ("filtered_attributes", "filtered_attributes_by_key"),
 ];
 
 /// Fields that are not searched for attribute lists.
+#[cfg(feature = "legacy-rego")]
 const SKIPPED_FIELDS: [&str; 3] = ["attributes", "filtered_attributes", "live_check_result"];
 
 /// Adds a key-to-value map next to every attribute list in a serialized sample.
+#[cfg(feature = "legacy-rego")]
 fn add_attributes_by_key(value: &mut Value) {
     match value {
         Value::Object(object) => {
@@ -209,12 +224,14 @@ fn add_attributes_by_key(value: &mut Value) {
 
 /// Whether the by-name attribute maps are added to an input value.
 #[derive(Clone, Copy, PartialEq)]
+#[cfg(feature = "legacy-rego")]
 enum AttributeMaps {
     Add,
     Omit,
 }
 
 /// Converts a value for the policy input.
+#[cfg(feature = "legacy-rego")]
 fn input_value<T: Serialize>(value: &T, maps: AttributeMaps) -> Result<InputValue, Error> {
     let mut json = to_value(value).map_err(|e| Error::AdviceError {
         error: e.to_string(),
@@ -229,9 +246,11 @@ fn input_value<T: Serialize>(value: &T, maps: AttributeMaps) -> Result<InputValu
 
 /// The converted input of the last shared value. The `Rc` keeps its allocation
 /// alive, so pointer equality identifies it.
+#[cfg(feature = "legacy-rego")]
 type SharedInput<T> = Option<(Rc<T>, InputValue)>;
 
 /// Returns the input of `shared`, converted only when it differs from the cached one.
+#[cfg(feature = "legacy-rego")]
 fn shared_input_value<T: Serialize>(
     cache: &mut SharedInput<T>,
     shared: &Rc<T>,
@@ -246,6 +265,7 @@ fn shared_input_value<T: Serialize>(
     Ok(input)
 }
 
+#[cfg(feature = "legacy-rego")]
 impl Advisor for RegoAdvisor {
     fn advise(
         &mut self,
@@ -301,7 +321,47 @@ impl Advisor for RegoAdvisor {
     }
 }
 
-#[cfg(test)]
+/// Uninhabited in a build which omits Rego. Constructing this advisor fails.
+#[cfg(not(feature = "legacy-rego"))]
+#[derive(Clone)]
+pub struct RegoAdvisor(std::convert::Infallible);
+
+#[cfg(not(feature = "legacy-rego"))]
+impl RegoAdvisor {
+    /// Refuses legacy advice before reading any policy/preprocessor paths.
+    pub fn new(
+        _live_checker: &LiveChecker,
+        _policies: &[AdvicePolicySource],
+        _jq_preprocessor: &Option<PathBuf>,
+        _advice_data: &Option<String>,
+    ) -> Result<Self, Error> {
+        Err(Error::AdviceError {
+            error: weaver_checker::Error::RegoUnavailable.to_string(),
+        })
+    }
+
+    /// Unreachable: the engine-free advisor cannot be constructed.
+    #[must_use]
+    pub fn with_policy_timeout(self, _timeout: Option<Duration>) -> Self {
+        match self.0 {}
+    }
+}
+
+#[cfg(not(feature = "legacy-rego"))]
+impl Advisor for RegoAdvisor {
+    fn advise(
+        &mut self,
+        _sample: SampleRef<'_>,
+        _signal: &Sample,
+        _registry_attribute: Option<Rc<VersionedAttribute>>,
+        _registry_group: Option<Rc<VersionedSignal>>,
+        _otlp_emitter: Option<Rc<OtlpEmitter>>,
+    ) -> Result<Vec<PolicyFinding>, Error> {
+        match self.0 {}
+    }
+}
+
+#[cfg(all(test, feature = "legacy-rego"))]
 mod tests {
     use super::*;
     use serde_json::json;

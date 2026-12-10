@@ -135,6 +135,7 @@ impl FindingModifier {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "rego")]
     use crate::{Engine, PolicyStage};
     use serde_json::json;
 
@@ -173,6 +174,7 @@ mod tests {
         assert!(modifier.apply(unmatched).is_some());
     }
 
+    #[cfg(feature = "rego")]
     #[test]
     fn engine_filters_by_signal_name() {
         let mut engine = Engine::new();
