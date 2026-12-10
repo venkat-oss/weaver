@@ -101,7 +101,7 @@ import "list"
 	#EntityRefinement
 	id: string & !=""
 }
-source: close({
+#V2Source: {
 	file_format: "definition/2"
 	attributes: *[] | [...#SourceAttribute]
 	attribute_groups: *[] | [...#SourceAttributeGroup]
@@ -113,7 +113,8 @@ source: close({
 	event_refinements: *[] | [...#SourceEventRefinement]
 	span_refinements: *[] | [...#SourceSpanRefinement]
 	entity_refinements: *[] | [...#SourceEntityRefinement]
-})
+}
+source: #V2Source
 
 _attributeKeys: [for a in source.attributes {a.key}] & list.UniqueItems()
 _metricNames: [for m in source.metrics {m.name}] & list.UniqueItems()

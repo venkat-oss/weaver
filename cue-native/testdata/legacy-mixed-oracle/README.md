@@ -24,3 +24,27 @@ This is a stock oracle, not an implementation or blanket V1 conversion
 guarantee. V1 group extensions, prefixes, imports, includes, arbitrary legacy
 metadata and compatibility of diagnostics beyond the fallback warning are
 outside this fixture.
+
+## Native input for this subset
+
+Pass local, single-document definition files explicitly (not the manifest):
+
+```sh
+cue-native/import-mixed.sh legacy.yaml modern.yaml > registry.cue
+weaver registry package --v2 --skip-policies --cue-file registry.cue \
+  --cue-file publication.cue --resolved-registry-uri resolved.yaml -o packaged
+```
+
+Supply the publication schema URL and stability in `publication.cue` as for
+any other native package. The importer preserves one typed registry authority
+and does not run policies or perform repository or manifest discovery.
+`--with-sources` also exports an ordered sidecar containing input paths and
+original YAML values (not comments or byte-for-byte formatting); this includes
+local absolute paths. The sidecar is not used to resolve the registry.
+
+This lane accepts local scalar/array attribute definitions and plain metric
+references with explicit binding requirements. It requires at least one V1
+definition, and does not replace the direct V2 importer. Unsupported source
+formats, constructs and duplicate declarations are rejected rather than
+silently stripped. Stock and native package equivalence is qualified by the
+fixture, not asserted for arbitrary legacy registries.
