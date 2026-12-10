@@ -309,3 +309,18 @@ recursively; arrays and scalar values are replaced. One authored owner
 override can preserve an old inherited region and array while adding new
 keys. This is a stock compatibility rule, not a recovery of authored
 leaf-level intent.
+
+## Named published event refinement parents
+
+This bounded lane selects a refinement by its publication ID, not by the
+embedded base event name. It never adds the parent to the consumer's base
+event registry. Stock Weaver's wildcard event imports enumerate base events
+only; named lookup and wildcard enumeration are not interchangeable.
+
+Read an exact snapshot with `read-event-refinement.sh PACKAGE_DIR REFINEMENT_ID`.
+Its explicit signal requirement, binding order, and resolved values are
+separate from the published ID and owner. `registry.event_refinement_parent`
+pins the provider schema and ID; the model checks both before use. This lane
+supports one dependency-free provider, owner-local bindings in canonical key
+order, and no simultaneous dependency modes or external associations. It
+does not implement native wildcard event selection.

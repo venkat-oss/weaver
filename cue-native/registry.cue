@@ -498,6 +498,7 @@ registry: close({
 	entity_refinements: [string & !=""]: #EntityRefinement
 	event_refinements: {[string & !=""]: #EventRefinement}
 	event_parent?:             #EventParentPin
+	event_refinement_parent?:  #NamedEventRefinementPin
 	attribute_dependency?:     #SchemaURL
 	group_dependency?:         #GroupDependency
 	group_attribute_upgrade?:  #SchemaURL
@@ -520,10 +521,11 @@ dependencyInputs: close({
 	metricProvider?: #MetricProvider
 	metricPeer?:     #MetricProvider
 	metricCatalogs: {[string & !=""]: #MetricBranch}
-	attributeUpgrade?:      #AttributeUpgrade
-	groupAttributeUpgrade?: #AttributeUpgrade
-	eventParentSnapshot?:   #PublishedEventParent
-	eventParentUpgrade?:    #EventParentUpgrade
+	attributeUpgrade?:        #AttributeUpgrade
+	groupAttributeUpgrade?:   #AttributeUpgrade
+	eventParentSnapshot?:     #PublishedEventParent
+	eventRefinementSnapshot?: #PublishedEventRefinementSnapshot
+	eventParentUpgrade?:      #EventParentUpgrade
 })
 _providerInputs: [for k, provider in dependencyInputs if k == "attributeProvider" {provider}]
 _metricProviderInputs: [
@@ -693,7 +695,7 @@ _groupProviderScope: [
 	},
 ]
 _groupProviderURLs: [for pin in _groupPins {pin.schema_url}]
-_directDependencyURLs: list.SortStrings(list.Concat([_providerURLs, _expectedProviderURLs, catalogURLs, selectedUpgradeURLs, _groupProviderURLs, selectedGroupURLs, _eventParentURLs]))
+_directDependencyURLs: list.SortStrings(list.Concat([_providerURLs, _expectedProviderURLs, catalogURLs, selectedUpgradeURLs, _groupProviderURLs, selectedGroupURLs, _eventParentURLs, _namedEventRefinementURLs]))
 _dependencyURLSet: {
 	for url in _directDependencyURLs {(url): true}
 	for provider in _effectiveMetricBranches {(provider.leaf_schema_url): true}
@@ -863,6 +865,7 @@ _requiredSignals: [string, ...string] & list.Concat([
 	[for candidate in _importedMetrics {candidate.name}],
 	_metricSelectorPatterns,
 	[for pin in _eventParentPins {pin.event}],
+	[for pin in _namedEventRefinementPins {pin.id}],
 	_declaredGroupIDs,
 ])
 
@@ -922,7 +925,7 @@ _entityAttributeRefs: {
 	}
 }
 _eventRefinementRefs: {
-	let names = list.Concat([_localEventNames, [for pin in _eventParentPins {pin.event}]])
+	let names = list.Concat([_localEventNames, [for pin in _eventParentPins {pin.event}], [for pin in _namedEventRefinementPins {pin.id}]])
 	for id, ref in registry.event_refinements {
 		(id): {
 			parent:   true & list.Contains(names, ref.ref)
@@ -1688,9 +1691,37 @@ _selectedEventParentInputs: [for eventPin in _eventParentPins {
 	}
 }]
 
+// Named refinement lookup is independent of base-event enumeration.
+#NamedEventRefinementPin: {
+	schema_url: #SchemaURL
+	id:         string & !=""
+}
+_namedEventRefinementPins: [for k, v in registry if k == "event_refinement_parent" {v}]
+_namedEventRefinementSnapshots: [for k, v in dependencyInputs if k == "eventRefinementSnapshot" {v}]
+_namedEventRefinementURLs: [for pin in _namedEventRefinementPins {pin.schema_url}]
+_namedEventRefinementInputs: [for refPin in _namedEventRefinementPins {
+	pin:      refPin
+	snapshot: _namedEventRefinementSnapshots[0]
+	checks: {
+		providerDependencies: snapshot.dependencies & []
+		orderedBindings: snapshot.binding_order & list.SortStrings([for key, _ in snapshot.resolved.attributes {key}])
+		id:       pin.id & snapshot.id & !=snapshot.resolved.name
+		provider: pin.schema_url & snapshot.schema_url & snapshot.signal_source
+		unshadowed: false & list.Contains(list.Concat([_localEventNames, _localEventRefinementIDs]), pin.id)
+		used: true & list.Contains([for _, decl in registry.event_refinements {decl.ref}], pin.id)
+		noOtherDependencies: _directDependencyURLs & [pin.schema_url]
+		owners: [for _, attr in snapshot.resolved.attributes {attr.provenance.source & pin.schema_url}]
+		noAssociations: [for k, refs in snapshot.resolved if k == "entity_associations" {len(refs)}] & [...0]
+	}
+	selected: #ResolvedEvent & {
+		if len(json.Marshal(checks)) > 0 {snapshot.resolved}
+	}
+}]
+
 _eventRefinementBases: {
 	_semanticEvents
 	for input in _selectedEventParentInputs {(input.pin.event): input.selectedParent}
+	for input in _namedEventRefinementInputs {(input.pin.id): input.selected}
 }
 
 _semanticEventRefinements: {
@@ -1824,6 +1855,17 @@ listBaselineSpanTypes: list.SortStrings([for name, _ in resolvedRegistry.spans {
 	attributes: [string]: #ResolvedAttributeUse
 }
 
+// The lookup identity may differ from the embedded event name.
+#PublishedEventRefinementSnapshot: {
+	schema_url:    #SchemaURL
+	id:            string & !=""
+	signal_source: #SchemaURL
+	dependencies: [...#SchemaURL] & list.UniqueItems()
+	explicit_requirement: {requirement_level?: #SignalRequirement}
+	binding_order: [...string] & list.UniqueItems()
+	resolved: #ResolvedEvent
+}
+
 // Package snapshot only. A selected owner and an old canonical definition
 // are separate resolution inputs, not reconstructible authored declarations.
 #PublishedEventParent: {
@@ -1871,6 +1913,7 @@ publication?: #Publication
 		published: #PublishedEventParent
 		selected:  #ResolvedEvent
 	}
+	selected_event_refinement_parent?: {pin: #NamedEventRefinementPin, published: #PublishedEventRefinementSnapshot}
 	attribute_groups?: [string]: {
 		declaration: #AttributeGroup
 		exclusions: [...string]
@@ -1943,6 +1986,14 @@ let sourcePublication = publication
 _localEnumKeys: [for key, attr in registry.attributes if attr.type.members != _|_ {key}]
 
 resolvedRegistry: #ResolvedRegistry & {
+	if len(_namedEventRefinementSnapshots) != len(_namedEventRefinementPins) {
+		error("named event refinement parent pin and snapshot must be supplied together")
+	}
+	for input in _namedEventRefinementInputs {
+		if len(json.Marshal(input.selected)) > 0 {
+			selected_event_refinement_parent: {pin: input.pin, published: input.snapshot}
+		}
+	}
 	if sourcePublication != _|_ {
 		publication: sourcePublication
 	}
@@ -1961,6 +2012,7 @@ resolvedRegistry: #ResolvedRegistry & {
 					for upgrade in groupUpgrades {(upgrade.selected.schema_url): []}
 				}
 			}
+			for input in _namedEventRefinementInputs {(input.pin.schema_url): []}
 			for input in _selectedEventParentInputs {
 				(input.pin.schema_url): [input.snapshot.member_schema_url]
 				(input.snapshot.member_schema_url): []
@@ -2025,6 +2077,7 @@ resolvedRegistry: #ResolvedRegistry & {
 		events: {
 			for id, item in registry.events {(id): {for k, v in item if k == "requirement_level" {(k): v}}}
 			for input in _selectedEventParentInputs {(input.pin.event): input.snapshot.explicit_requirement}
+			for input in _namedEventRefinementInputs {(input.pin.id): input.snapshot.explicit_requirement}
 		}
 		entities: {for id, item in registry.entities {(id): {for k, v in item if k == "requirement_level" {(k): v}}}}
 	}
