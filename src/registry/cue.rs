@@ -22,10 +22,22 @@ pub(crate) fn cue_error(error: impl std::fmt::Display) -> DiagnosticMessages {
     .into()
 }
 
-#[derive(serde::Deserialize)]
-struct MetricSelectorInput {
+#[derive(Deserialize)]
+struct SelectorInput {
     patterns: Vec<String>,
     names: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct DependencySelectorInput {
+    metrics: SelectorInput,
+    events: SelectorInput,
+}
+
+#[derive(Deserialize)]
+struct UnmatchedDependencySelectors {
+    metrics: Vec<String>,
+    events: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -130,38 +142,52 @@ impl CueRegistry {
             required_policy_baseline_rule: None,
             policy_baseline_attached: false,
         };
-        registry.match_metric_selectors()?;
+        registry.match_dependency_selectors()?;
         if registry.policy.is_some() {
             registry.prepare_policy()?;
         }
         Ok(registry)
     }
 
-    fn match_metric_selectors(&mut self) -> Result<(), DiagnosticMessages> {
-        let MetricSelectorInput { patterns, names } = self.export("metricSelectorInput")?;
-        if patterns.is_empty() {
+    fn match_dependency_selectors(&mut self) -> Result<(), DiagnosticMessages> {
+        let DependencySelectorInput { metrics, events } = self.export("dependencySelectorInput")?;
+        if metrics.patterns.is_empty() && events.patterns.is_empty() {
             return Ok(());
+        }
+
+        let metrics =
+            serde_json::to_string(&Self::match_selector_input(metrics)?).map_err(cue_error)?;
+        let events =
+            serde_json::to_string(&Self::match_selector_input(events)?).map_err(cue_error)?;
+        let path = self.staging.path().join("selector_matches.cue");
+        fs::write(
+            &path,
+            format!(
+                "package registry\n_metricGlobMatches: {metrics}\n_eventGlobMatches: {events}\n"
+            ),
+        )
+        .map_err(cue_error)?;
+        self.paths.push(path);
+        Ok(())
+    }
+
+    fn match_selector_input(input: SelectorInput) -> Result<Vec<Vec<String>>, DiagnosticMessages> {
+        let SelectorInput { patterns, names } = input;
+        let mut matches = vec![Vec::new(); patterns.len()];
+        if patterns.is_empty() {
+            return Ok(matches);
         }
         let mut builder = GlobSetBuilder::new();
         for pattern in &patterns {
             let _ = builder.add(Glob::new(pattern).map_err(cue_error)?);
         }
         let matcher = builder.build().map_err(cue_error)?;
-        let mut matches = vec![Vec::new(); patterns.len()];
         for name in &names {
             for index in matcher.matches(name) {
-                matches[index].push(name);
+                matches[index].push(name.clone());
             }
         }
-        let encoded = serde_json::to_string(&matches).map_err(cue_error)?;
-        let path = self.staging.path().join("selector_matches.cue");
-        fs::write(
-            &path,
-            format!("package registry\n_metricGlobMatches: {encoded}\n"),
-        )
-        .map_err(cue_error)?;
-        self.paths.push(path);
-        Ok(())
+        Ok(matches)
     }
 
     fn prepare_policy(&mut self) -> Result<(), DiagnosticMessages> {
@@ -295,15 +321,18 @@ impl CueRegistry {
                 ));
             }
         }
-        let unmatched: Vec<String> = self.export("unmatchedMetricSelectors")?;
-        Ok((!unmatched.is_empty()).then(|| {
+        let UnmatchedDependencySelectors { metrics, events } =
+            self.export("unmatchedDependencySelectors")?;
+        Ok((!metrics.is_empty() || !events.is_empty()).then(|| {
             DiagnosticMessages::new(
-                unmatched
+                [("metrics", metrics), ("events", events)]
                     .into_iter()
-                    .map(|pattern| {
-                        DiagnosticMessage::new(weaver_resolver::Error::UnmatchedImport {
-                            pattern,
-                            signal: "metrics".to_owned(),
+                    .flat_map(|(signal, patterns)| {
+                        patterns.into_iter().map(move |pattern| {
+                            DiagnosticMessage::new(weaver_resolver::Error::UnmatchedImport {
+                                pattern,
+                                signal: signal.to_owned(),
+                            })
                         })
                     })
                     .collect(),

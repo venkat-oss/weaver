@@ -287,7 +287,8 @@ _spanRefinementWire: {
 	requirement: {requirement_level?: #SignalRequirement}
 	rows: {...}
 	value: {
-		for k, v in input if !list.Contains(["attributes", "requirement_level", "entity_associations"], k) {(k): v}
+		for k, v in input if !list.Contains(["attributes", "requirement_level", "entity_associations", "provenance"], k) {(k): v}
+		for k, origin in input if k == "provenance" {provenance: source: _dependencyIndices[origin.source]}
 		for k, v in requirement if k == "requirement_level" {(k): v}
 		for k, refs in input if k == "entity_associations" && len(refs) > 0 {(k): refs}
 		let keys = list.SortStrings([for k, _ in input.attributes {k}])

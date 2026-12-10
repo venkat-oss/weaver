@@ -150,3 +150,93 @@ assert collisions["DuplicateGroupName"]["group_name"] == "lab.visible"
 for details in collisions.values():
     assert {p["schema_url"] for p in details["provenances"]} == {provider, consumer}
 PY
+
+# The native host matches globs while CUE owns event visibility, package
+# pins, stable symbol ownership and the resolved signal definitions.
+native=${WEAVER_CLI:-target/debug/weaver}
+CUE="$cue" cue-native/read-event-catalog.sh "$tmp/provider-pkg" >"$tmp/catalog.json"
+"$cue" import -p registry "$tmp/catalog.json" -o "$tmp/catalog.cue"
+cat >"$tmp/selection.cue" <<CUE
+package registry
+publication: {schema_url: "$consumer", stability: "stable"}
+registry: event_selectors: {
+    provider_schema_url: "$provider"
+    patterns: ["lab.vis?ble", "lab.{visible,default}", "lab.visible.special", "lab.hid*", "lab.fault*", "lab.fault*"]
+}
+CUE
+native_package() {
+    output=$1
+    source=$2
+    shift 2
+    "$native" --quiet registry package --v2 --skip-policies --diagnostic-format json --diagnostic-stdout \
+        --resolved-registry-uri resolved.yaml --cue-file "$tmp/catalog.cue" \
+        --cue-file "$source" -o "$tmp/$output" "$@" >"$tmp/$output-diagnostics.json"
+}
+native_package native-pkg "$tmp/selection.cue"
+
+for artifact in manifest resolved; do
+    "$cue" import -p registry -l expected: "$tmp/imports-pkg/$artifact.yaml" -o "$tmp/expected.cue" -f
+    "$cue" import -p registry -l actual: "$tmp/native-pkg/$artifact.yaml" -o "$tmp/actual.cue" -f
+    "$cue" export cue-native/testdata/package/cli-parity.cue "$tmp/actual.cue" "$tmp/expected.cue" -e parity >/dev/null
+done
+# Diagnostic parity compares only unmatched-pattern occurrences. The
+# stock YAML unstable-format warning is absent for native CUE input.
+python3 - "$tmp" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+def warnings(name):
+    items = json.loads((root / f"{name}-diagnostics.json").read_text())
+    return [d["error"]["UnmatchedImport"] for d in items if "UnmatchedImport" in d["error"]]
+assert len(warnings("imports-pkg")) == 4
+assert warnings("native-pkg") == warnings("imports-pkg")
+PY
+
+sed 's/"lab.vis?ble", "lab.{visible,default}", //g' "$tmp/selection.cue" >"$tmp/misses.cue"
+native_package native-misses "$tmp/misses.cue"
+"$cue" export "$tmp/native-misses/resolved.yaml" -e registry.events >"$tmp/miss-events.json"
+test "$(cat "$tmp/miss-events.json")" = '[]'
+
+native_refuse() {
+    name=$1
+    expected=$2
+    shift 2
+    if native_package "$name" "$@" >"$tmp/refused-stdout.txt" 2>"$tmp/refused-stderr.txt"; then
+        printf 'Native event import unexpectedly accepted: %s\n' "$name" >&2
+        exit 1
+    fi
+    grep -F "$expected" "$tmp/$name-diagnostics.json" "$tmp/refused-stderr.txt" >/dev/null
+    test ! -e "$tmp/$name"
+}
+sed "s|$provider|https://events.example/wrong/1.0.0|" "$tmp/selection.cue" >"$tmp/wrong-pin.cue"
+native_refuse native-wrong-pin _eventImportChecks "$tmp/wrong-pin.cue"
+cat >"$tmp/refinement.cue" <<'CUE'
+package registry
+registry: event_refinements: "lab.child": {ref: "lab.visible", note: "Outside this lane."}
+CUE
+native_refuse native-mixed-refinement noRefinements "$tmp/selection.cue" --cue-file "$tmp/refinement.cue"
+cat >"$tmp/rival.cue" <<'CUE'
+package registry
+registry: events: "lab.visible": {brief: "Local rival.", stability: "stable"}
+CUE
+native_refuse native-rival noLocalDuplicates "$tmp/selection.cue" --cue-file "$tmp/rival.cue"
+
+# A tree with dependency indices or hidden rows masquerading as selected
+# names must not publish artifacts through the bounded adapter.
+if CUE="$cue" cue-native/read-event-catalog.sh "$tmp/imports-pkg" >"$tmp/dependent.json" 2>&1; then
+    printf 'Catalog reader accepted a package with dependencies.\n' >&2
+    exit 1
+fi
+cat >"$tmp/forged.cue" <<'CUE'
+package registry
+_eventGlobMatches: [["lab.hidden"], [], [], [], [], []]
+CUE
+if "$cue" export cue-native/registry.cue "$tmp/catalog.cue" "$tmp/selection.cue" "$tmp/forged.cue" \
+    -e resolvedRegistry >"$tmp/forged.json" 2>"$tmp/forged-error.txt"; then
+    printf 'Canonical model accepted an excluded event in the selector output.\n' >&2
+    exit 1
+fi
+test ! -s "$tmp/forged.json"
+grep -F _eventImportChecks "$tmp/forged-error.txt" >/dev/null

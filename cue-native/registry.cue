@@ -675,6 +675,15 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	metric:             #ImportedMetric
 }
 
+#EventImportCatalog: {
+	schema_url: #DependencyGraphURL
+	events: [ID=string]: {
+		explicit_requirement: {requirement_level?: #SignalRequirement}
+		binding_order: [...string] & list.UniqueItems()
+		resolved: #ResolvedEvent & {name: ID, provenance?: _|_, entity_associations?: _|_}
+	}
+}
+
 registry: close({
 	attributes: [string]:              #LocalAttribute
 	attribute_groups: [string & !=""]: #AttributeGroup
@@ -693,6 +702,10 @@ registry: close({
 	group_attribute_upgrade?:  #SchemaURL
 	metric_attribute_upgrade?: #SchemaURL
 	metric_import?:            #MetricImportRequest
+	event_selectors?: {
+		provider_schema_url: #DependencyGraphURL
+		patterns: [string & !="", ...string & !=""]
+	}
 	metric_selectors?: {
 		providers: [#SchemaURL, ...#SchemaURL] & list.UniqueItems()
 		patterns: [string & !="", ...string & !=""]
@@ -712,6 +725,7 @@ dependencyInputs: close({
 	metricCatalogs: {[string & !=""]: #MetricBranch}
 	attributeUpgrade?:        #AttributeUpgrade
 	groupAttributeUpgrade?:   #AttributeUpgrade
+	eventImportCatalog?:      #EventImportCatalog
 	eventParentSnapshot?:     #PublishedEventParent
 	eventRefinementSnapshot?: #PublishedEventRefinementSnapshot
 	eventParentUpgrade?:      #EventParentUpgrade
@@ -884,7 +898,7 @@ _groupProviderScope: [
 	},
 ]
 _groupProviderURLs: [for pin in _groupPins {pin.schema_url}]
-_directDependencyURLs: list.SortStrings(list.Concat([_providerURLs, _expectedProviderURLs, catalogURLs, selectedUpgradeURLs, _groupProviderURLs, selectedGroupURLs, _eventParentURLs, _namedEventRefinementURLs]))
+_directDependencyURLs: list.SortStrings(list.Concat([_providerURLs, _expectedProviderURLs, catalogURLs, selectedUpgradeURLs, _groupProviderURLs, selectedGroupURLs, _eventParentURLs, _namedEventRefinementURLs, _eventSelectorURLs]))
 _dependencyURLSet: {
 	for url in _directDependencyURLs {(url): true}
 	for provider in _effectiveMetricBranches {(provider.leaf_schema_url): true}
@@ -1102,6 +1116,7 @@ _requiredSignals: [string, ...string] & list.Concat([
 	[for id, _ in registry.spans {id}],
 	[for candidate in _importedMetrics {candidate.name}],
 	_metricSelectorPatterns,
+	_eventSelectorPatterns,
 	[for pin in _eventParentPins {pin.event}],
 	[for pin in _namedEventRefinementPins {pin.id}],
 	_declaredGroupIDs,
@@ -1706,7 +1721,96 @@ _localEventRefinementIDs: [for id, _ in registry.event_refinements {id}]
 	}
 }
 
+// Wildcard selection sees base events only. Named refinement parents use
+// their own exact lookup lane and cannot be supplied as wildcard candidates.
+_eventSelectorPins: [for field, pin in registry if field == "event_selectors" {pin}]
+_eventImportCatalogs: [for field, catalog in dependencyInputs if field == "eventImportCatalog" {catalog}]
+_usesEventSelectors: len(_eventSelectorPins)+len(_eventImportCatalogs) > 0
+_eventSelectorURLs: [for pin in _eventSelectorPins {pin.provider_schema_url}]
+_eventSelectorPatterns: list.Concat([for pin in _eventSelectorPins {pin.patterns}])
+_eventSelectorNames: list.SortStrings([
+	for catalog in _eventImportCatalogs for name, row in catalog.events
+	if !(#IsExcluded & {input: row.resolved}).value {name},
+])
+eventSelectorInput: {patterns: _eventSelectorPatterns, names: _eventSelectorNames}
+_eventGlobMatches: [...[...string]]
+if len(_eventSelectorPatterns) == 0 {_eventGlobMatches: []}
+unmatchedEventSelectors: [
+	for i, pattern in _eventSelectorPatterns if len(_eventGlobMatches[i]) == 0 {pattern},
+]
+_eventNamesSelected: {
+	for row in _eventGlobMatches for name in row {(name): true}
+}
+_eventImportChecks: {
+	if _usesEventSelectors {
+		onePinnedCatalog: 1 & len(_eventSelectorPins) & len(_eventImportCatalogs)
+		let catalog = _eventImportCatalogs[0]
+		provider: catalog.schema_url & _eventSelectorURLs[0]
+		direct: _directDependencyURLs & [provider]
+		matchCount: len(_eventGlobMatches) & len(_eventSelectorPatterns)
+		matches: [for name, _ in _eventNamesSelected {
+			true & list.Contains(_eventSelectorNames, name)
+		}]
+		noRefinements: 0 & len(_localEventRefinementIDs)
+		noLocalDuplicates: [for name, _ in _eventNamesSelected {
+			false & list.Contains(_localEventNames, name)
+		}]
+		noOtherDependencyMode: 0 & len(list.Concat([_providerInputs, _expectedMetricProviders, _metricProviderInputs,
+			[for field, value in registry if list.Contains(["metric_selectors", "group_dependency",
+				"group_attribute_upgrade", "metric_attribute_upgrade", "event_parent", "event_refinement_parent"], field) {value}]]))
+		bindings: {
+			for name, row in catalog.events {
+				(name): {
+					order: row.binding_order & list.SortStrings([for key, _ in row.resolved.attributes {key}])
+					sources: [for _, attr in row.resolved.attributes {attr.provenance.source & provider}]
+					requirement: row.resolved.requirement_level
+					let provided = [for field, value in row.explicit_requirement if field == "requirement_level" {value}]
+					if len(provided) == 0 {requirement: "recommended"}
+					for requirementValue in provided {requirement: requirementValue}
+				}
+			}
+		}
+	}
+}
+_eventImportGraph: {
+	if _usesEventSelectors && len(json.Marshal(_eventImportChecks)) > 0 {
+		(#SelectDependencyGraph & {
+			input: {
+				direct: _eventSelectorURLs
+				if publication != _|_ {root_schema_url: publication.schema_url}
+				packages: (_eventSelectorURLs[0]): {direct: [], wire_closure: []}
+			}
+		}).output
+	}
+}
+_eventImportBindings: {
+	if _usesEventSelectors && len(json.Marshal(_eventImportChecks)) > 0 {
+		let owner = _eventSelectorURLs[0]
+		for eventName, _ in _eventNamesSelected {
+			(eventName): (#BindDependencySymbol & {
+				graph: _eventImportGraph
+				key: {kind: "event", namespace: "base", id: eventName}
+				input: [{via: owner, original_owner: owner}]
+			}).binding
+		}
+	}
+}
+dependencySelectorInput: {metrics: metricSelectorInput, events: eventSelectorInput}
+unmatchedDependencySelectors: {
+	metrics: unmatchedMetricSelectors
+	events:  unmatchedEventSelectors
+}
+
 _semanticEvents: {
+	if _usesEventSelectors && len(json.Marshal(_eventImportChecks)) > 0 {
+		let catalog = _eventImportCatalogs[0]
+		for eventName, binding in _eventImportBindings {
+			(eventName): {
+				json.Unmarshal(json.Marshal(catalog.events[eventName].resolved))
+				provenance: source: binding.selected_owner
+			}
+		}
+	}
 	for eventName, event in registry.events {
 		(eventName): {
 			name: eventName
@@ -2102,6 +2206,8 @@ _semanticSpanRefinements: {
 	note?: string
 	entity_associations?: [...#ResolvedAssociation]
 	attributes: [string]: #ResolvedAttributeUse
+	annotations?: #DependencyExclusion
+	provenance?: {source: #SchemaURL}
 }
 
 // The lookup identity may differ from the embedded event name.
@@ -2149,6 +2255,7 @@ publication?: #Publication
 	}
 	dependency_symbols?: {
 		metrics: [ID=string]: {#DependencySymbolBinding, symbol: {kind: "metric", namespace: "base", id: ID}}
+		events: [ID=string]: {#DependencySymbolBinding, symbol: {kind: "event", namespace: "base", id: ID}}
 	}
 	attributes: {
 		local: [string]: #ResolvedAttributeDefinition
@@ -2270,7 +2377,15 @@ resolvedRegistry: #ResolvedRegistry & {
 	if _pinnedMetricUsesDependencyKernel {
 		dependency_symbols: metrics: _pinnedMetricSymbolBindings
 	}
-	if !_pinnedMetricUsesDependencyKernel {
+	if _usesEventSelectors {
+		dependency_symbols: events: _eventImportBindings
+		dependencies: {
+			direct:   _eventImportGraph.direct
+			closure:  _eventImportGraph.closure
+			observed: _eventImportGraph.observed
+		}
+	}
+	if !_pinnedMetricUsesDependencyKernel && !_usesEventSelectors {
 		dependencies: {
 			direct:  _directDependencyURLs
 			closure: _dependencyURLs
@@ -2350,6 +2465,9 @@ resolvedRegistry: #ResolvedRegistry & {
 		metrics: _metricSourceRequirements
 		spans: {for id, item in registry.spans {(id): {for k, v in item if k == "requirement_level" {(k): v}}}}
 		events: {
+			if _usesEventSelectors && len(json.Marshal(_eventImportChecks)) > 0 {
+				for name, _ in _eventImportBindings {(name): _eventImportCatalogs[0].events[name].explicit_requirement}
+			}
 			for id, item in registry.events {(id): {for k, v in item if k == "requirement_level" {(k): v}}}
 			for input in _selectedEventParentInputs {(input.pin.event): input.snapshot.explicit_requirement}
 			for input in _namedEventRefinementInputs {(input.pin.id): input.snapshot.explicit_requirement}
