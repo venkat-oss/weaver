@@ -1,0 +1,4 @@
+file_format: definition_manifest/2.0
+schema_url: https://test.example/live-check/1.0.0
+stability: stable
+description: Offline named span live-check oracle.

@@ -1,0 +1,5 @@
+[
+  {"span":{"name":"checkout-good","kind":"internal","type":"demo.checkout","attributes":[{"name":"demo.checkout.id","value":"abc"}]}},
+  {"span":{"name":"checkout-missing","kind":"internal","type":"demo.checkout"}},
+  {"span":{"name":"checkout-invalid","kind":"internal","type":"demo.checkout","attributes":[{"name":"demo.checkout.id","value":42}]}}
+]

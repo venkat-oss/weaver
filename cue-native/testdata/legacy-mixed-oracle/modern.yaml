@@ -1,0 +1,18 @@
+file_format: definition/2
+attributes:
+  - key: lab.new
+    type: string
+    brief: Modern field.
+    stability: stable
+    examples: ["three", "four"]
+metrics:
+  - name: lab.modern
+    instrument: counter
+    unit: "1"
+    brief: Modern metric.
+    requirement_level: recommended
+    stability: stable
+    attributes:
+      - ref: lab.old
+        requirement_level: recommended
+        examples: ["two", "one"]

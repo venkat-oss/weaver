@@ -1,0 +1,8 @@
+file_format: definition/2
+metric_refinements:
+  - id: lab.consumer.modern
+    ref: lab.modern
+    brief: Downstream refinement.
+  - id: lab.consumer.legacy
+    ref: lab.legacy
+    brief: Downstream legacy refinement.

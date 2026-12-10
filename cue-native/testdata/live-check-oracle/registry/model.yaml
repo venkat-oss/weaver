@@ -1,0 +1,16 @@
+file_format: definition/2
+attributes:
+  - key: demo.checkout.id
+    type: string
+    stability: stable
+    brief: Checkout identifier.
+spans:
+  - type: demo.checkout
+    name: {note: The checkout operation.}
+    kind: internal
+    stability: stable
+    brief: Checkout operation.
+    requirement_level: recommended
+    attributes:
+      - ref: demo.checkout.id
+        requirement_level: required

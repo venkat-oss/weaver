@@ -12,19 +12,19 @@ their semantic-convention decisions to CUE where they actually consume them.
 | `weaver` | Rust host | Keep CLI parsing and configuration plumbing; audit defaults and diagnostics after cutover. |
 | `weaver registry` | Rust host | Keep dispatch; remove alternate execution paths only once their workflows have replacements. |
 | `weaver registry check` | Partial | CUE v2 check and scoped policy, including span removals against a separate CUE baseline. Broader comparisons and policy coverage remain. |
-| `weaver registry generate` | Partial | CUE registry index and metric/attribute namespace pages match complete stock v2 fixture trees in scope. Rendering attribute groups, richer namespaces, examples, external generators, and template compatibility remain. |
+| `weaver registry generate` | Partial | CUE registry index (including public attribute groups) and metric/attribute namespace pages match complete stock v2 fixture trees in scope. Richer namespace pages, examples, external generators, and template compatibility remain. |
 | `weaver registry resolve` | Legacy deprecated | Decide the retirement or compatibility path with an explicit diagnostic and package replacement. |
 | `weaver registry search` | Legacy deprecated | Decide its retirement or route it to the CUE-resolved model; do not silently drop it. |
 | `weaver registry stats` | Partial | CUE v2 metric, span, and event fixtures across output formats. Re-audit on a complete real registry. |
 | `weaver registry update-markdown` | Partial | Exact metric markers and opt-in span attribute references share generated CUE blocks. Other markers, legacy arguments, jq queries, and broad downstream parity remain. |
 | `weaver registry json-schema` | Rust schema output | Preserve diagnostic/config/registry schema output and verify it against the new authoritative CUE contract. |
 | `weaver registry diff` | Partial | Local v2 JSON and built-in Markdown reports cover add/remove/deprecation with deterministic ordering. Local public group identities use the same subject projection. Dependency-backed inputs, deeper group comparisons, ANSI, and custom formats remain. |
-| `weaver registry emit` | Rust effects, legacy input | Keep OTLP transport; verify emitted telemetry from the CUE registry, including validation failures. |
+| `weaver registry emit` | Partial; Rust transport | Opt-in CUE input reaches the existing SDK. Stock stdout parity covers event and histogram examples and refusal before emission. Span and OTLP endpoint parity still need qualification. |
 | `weaver registry live-check` | Rust effects, legacy input | Keep receiver/transport; verify checks consume CUE declarations and preserve findings. |
 | `weaver registry mcp` | Rust effects, legacy input | Keep MCP protocol; compare query and generation results using the same CUE registry. |
 | `weaver registry infer` | Rust effects, legacy output | Compare inferred conventions and errors, and validate their CUE representation. |
-| `weaver registry package` | Partial | Pinned CUE v2 dependency, signal, override, and provenance fixtures. General graphs, other imports, rich attributes, and full policy gate remain. |
-| `weaver diagnostic` | Rust host, legacy formatter | Preserve format contracts and audit custom formatter engine dependencies. |
+| `weaver registry package` | Partial | Pinned CUE v2 dependency, signal, override, provenance, and exact published event-parent fixtures. General graphs, other imports, rich attributes, and full policy gate remain. |
+| `weaver diagnostic` | Partial | Bundled lowercase JSON diagnostics use typed host serialization. Custom JSON and other formats retain the template path; audit before retirement. |
 | `weaver diagnostic init` | Rust host, legacy assets | Verify bundled diagnostic assets match the final formatter. |
 | `weaver completion` | Rust host | Regenerate and verify against the final command surface. |
 | `weaver serve` | Experimental Rust service, legacy input | Verify the CUE data path for registry browse/query/generation or document any intentional scope change. |
@@ -68,3 +68,19 @@ observations and public schema formats as separate boundary types.
 by this inventory and prints the engines that are still reachable in the
 default build dependency graph. A successful inventory check is not a release
 gate pass.
+
+## Remaining legacy engine entry points
+
+The default locked CLI build still reaches all three engines. Removing a
+bundled use is not the same as removing a dependency.
+
+| Engine | Runtime entry points still to migrate or explicitly retain |
+| --- | --- |
+| MiniJinja | Forge `TemplateEngine`/output processor: template-backed generation, snippets, custom formatters, non-JSON diagnostics, and public generation-library consumers. |
+| jaq | Forge template `filter` and `when`, local/module jq scripts, experimental registry HTTP filter, and live-check/MCP advice preprocessing (bundled or custom). |
+| Regorus | Checker policy stages and baseline comparison; live-check and MCP per-sample advice, including bundled helpers and configured policies. |
+
+Focused pinned-stock oracles cover mixed V1/V2 packaging, ANSI diff detail
+and summary, exact versus wildcard event selection, and offline live-check
+findings and filters. These qualify behavior to migrate; they do not imply
+native parity for those workflows.

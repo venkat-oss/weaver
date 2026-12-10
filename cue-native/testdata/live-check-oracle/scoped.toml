@@ -1,0 +1,12 @@
+# Attribute findings scope by the parent signal type but the attribute's name,
+# not by the reported signal name ("checkout-invalid").
+[[live-check.finding_level_overrides]]
+ids = ["type_mismatch"]
+level = "information"
+signal_type = "span"
+sample_names = ["demo.checkout.*"]
+
+[[live-check.finding_filters]]
+signal_type = "span"
+sample_names = ["demo.checkout.*"]
+min_level = "violation"
