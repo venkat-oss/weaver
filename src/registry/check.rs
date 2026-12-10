@@ -75,29 +75,24 @@ pub(crate) fn command(
             &args.policy,
             cfg,
         )?;
-        let baseline_projection = if let Some(baseline_files) = &cmd_config.config.cue_baseline_file
-        {
+        let mut registry = CueRegistry::snapshot(files, cue_policy, &[])?;
+        if let Some(baseline_files) = &cmd_config.config.cue_baseline_file {
             if baseline_files.is_empty() || cue_policy.is_none() {
                 return Err(cue_error(
                     "--cue-baseline-file requires a baseline and an explicit CUE policy",
                 ));
             }
-            let baseline = CueRegistry::snapshot(baseline_files, None, &[])?;
-            let _ = baseline.validate()?;
-            let span_types: Vec<String> = baseline.export("listBaselineSpanTypes")?;
-            Some(format!(
-                "package registry\nbaselineSpanTypes: {}\n",
-                serde_json::to_string(&span_types).map_err(cue_error)?
-            ))
-        } else {
-            None
-        };
-        let projections: Vec<_> = baseline_projection
-            .as_deref()
-            .map(|source| ("baseline.cue", source))
-            .into_iter()
-            .collect();
-        let warnings = CueRegistry::snapshot(files, cue_policy, &projections)?.validate()?;
+            let baseline = CueRegistry::snapshot(
+                baseline_files,
+                None,
+                &[(
+                    "baseline_policy_source.cue",
+                    include_str!("../../cue-native/policy-baseline.cue"),
+                )],
+            )?;
+            registry.attach_policy_baseline(&baseline)?;
+        }
+        let warnings = registry.validate()?;
         return Ok(ExitDirectives {
             exit_code: 0,
             warnings,

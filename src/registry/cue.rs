@@ -30,6 +30,13 @@ struct MetricSelectorInput {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct PolicyPreflight {
+    glob_input: PolicyNameGlobInput,
+    required_baseline_rules: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PolicyNameGlobInput {
     names: Vec<String>,
     rules: Vec<PolicyNameGlobRule>,
@@ -52,6 +59,8 @@ pub(crate) struct CueRegistry {
     staging: tempfile::TempDir,
     paths: Vec<PathBuf>,
     policy: Option<PathBuf>,
+    required_policy_baseline_rule: Option<String>,
+    policy_baseline_attached: bool,
 }
 
 impl CueRegistry {
@@ -118,10 +127,12 @@ impl CueRegistry {
             staging,
             paths,
             policy: policy.map(Path::to_path_buf),
+            required_policy_baseline_rule: None,
+            policy_baseline_attached: false,
         };
         registry.match_metric_selectors()?;
         if registry.policy.is_some() {
-            registry.match_policy_name_globs()?;
+            registry.prepare_policy()?;
         }
         Ok(registry)
     }
@@ -153,8 +164,12 @@ impl CueRegistry {
         Ok(())
     }
 
-    fn match_policy_name_globs(&mut self) -> Result<(), DiagnosticMessages> {
-        let PolicyNameGlobInput { names, rules } = self.export("policyNameGlobInput")?;
+    fn prepare_policy(&mut self) -> Result<(), DiagnosticMessages> {
+        let PolicyPreflight {
+            glob_input: PolicyNameGlobInput { names, rules },
+            required_baseline_rules,
+        } = self.export("policyPreflight")?;
+        self.required_policy_baseline_rule = required_baseline_rules.into_iter().next();
         if rules.is_empty() {
             return Ok(());
         }
@@ -221,7 +236,33 @@ impl CueRegistry {
         self.run(&["export", "-e", expression, "--out", format])
     }
 
+    pub(crate) fn attach_policy_baseline(
+        &mut self,
+        baseline: &Self,
+    ) -> Result<(), DiagnosticMessages> {
+        let _ = baseline.validate()?;
+        let facts: serde_json::Value = baseline.export("policyBaselineFacts")?;
+        let encoded = serde_json::to_string(&facts).map_err(cue_error)?;
+        let path = self.staging.path().join("policy_baseline.cue");
+        fs::write(
+            &path,
+            format!("package registry\n_policyBaselineFacts: close({encoded})\n"),
+        )
+        .map_err(cue_error)?;
+        self.paths.push(path);
+        self.policy_baseline_attached = true;
+        Ok(())
+    }
+
     pub(crate) fn validate(&self) -> Result<Option<DiagnosticMessages>, DiagnosticMessages> {
+        if let (Some(rule), false) = (
+            &self.required_policy_baseline_rule,
+            self.policy_baseline_attached,
+        ) {
+            return Err(cue_error(format!(
+                "{rule}_requires_CUE_baseline: supply --cue-baseline-file to registry check"
+            )));
+        }
         let _ = self.run(&["vet", "-c"])?;
         if let Some(policy) = &self.policy {
             let findings: Vec<PolicyFinding> = self.export("packageFindings")?;

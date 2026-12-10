@@ -19,7 +19,8 @@ import "list"
 
 packagePolicy: close({
 	forbidden_required_metric_attributes: {[string]: true}
-	span_removals: *false | bool
+	span_removals:        *false | bool
+	metric_shape_changes: *false | bool
 	exclude: *[] | [...#MetricFindingException]
 })
 
@@ -52,10 +53,18 @@ _policyNameGlobBound: true & (len([
 ]) == 0)
 
 // Set by the check host after independently validating the baseline snapshot.
-baselineSpanTypes?: [...string] & list.UniqueItems()
-_hasAttributeRestrictions:                              len(packagePolicy.forbidden_required_metric_attributes) > 0
-_forbidden_required_metric_attributes_or_span_removals: true & (_hasAttributeRestrictions || packagePolicy.span_removals)
-_span_removals_requires_CUE_baseline:                   packagePolicy.span_removals & (baselineSpanTypes != _|_)
+_policyBaselineFacts?: #PolicyBaselineFacts
+requiredPolicyBaselineRules: [
+	if packagePolicy.span_removals {"span_removals"},
+	if packagePolicy.metric_shape_changes {"metric_shape_changes"},
+]
+policyPreflight: {
+	glob_input:              policyNameGlobInput
+	required_baseline_rules: requiredPolicyBaselineRules
+}
+_hasAttributeRestrictions:                               len(packagePolicy.forbidden_required_metric_attributes) > 0
+_forbidden_required_metric_attributes_or_baseline_rules: true & (_hasAttributeRestrictions || len(requiredPolicyBaselineRules) != 0)
+_policy_requires_CUE_baseline:                           true & (len(requiredPolicyBaselineRules) == 0 || _policyBaselineFacts != _|_)
 
 _rawPackageFindings: [
 	for m in materialized.metrics
@@ -79,7 +88,7 @@ _spanRemovalExceptions: [
 ]
 _spanRemovalFindings: [
 	if packagePolicy.span_removals
-	for span in baselineSpanTypes
+	for span in _policyBaselineFacts.span_types
 	if !list.Contains([for name, _ in resolvedRegistry.spans {name}], span)
 	if !list.Contains(_spanRemovalExceptions, span)
 	if !list.Contains(_spanRemovalExceptions, "span."+span) {
@@ -92,8 +101,41 @@ _spanRemovalFindings: [
 	},
 ]
 
+_metricShapeFindings: list.Concat([
+	if packagePolicy.metric_shape_changes
+	for name, previous in _policyBaselineFacts.metrics
+	if previous.stability == "stable"
+	if resolvedRegistry.metrics[name] != _|_
+	let current = resolvedRegistry.metrics[name] {
+		[
+			if previous.unit != current.unit {
+				id: "compatibility_metric_changed_unit"
+				context: {
+					previous_unit: previous.unit
+					current_unit:  current.unit
+				}
+				message:     "Metric '\(name)' cannot change unit (was '\(previous.unit)', now: '\(current.unit)')"
+				level:       "violation"
+				signal_type: "metric"
+				signal_name: name
+			},
+			if previous.instrument != current.instrument {
+				id: "compatibility_metric_changed_instrument"
+				context: {
+					previous_instrument: previous.instrument
+					current_instrument:  current.instrument
+				}
+				message:     "Metric '\(name)' cannot change instrument (was '\(previous.instrument)', now: '\(current.instrument)')"
+				level:       "violation"
+				signal_type: "metric"
+				signal_name: name
+			},
+		]
+	},
+])
+
 packageFindings: {
-	if _policyNameGlobReady && _policyNameGlobBound {
+	if _policyNameGlobReady && _policyNameGlobBound && _policy_requires_CUE_baseline {
 		list.Concat([[
 			for f in _rawPackageFindings
 			if len([
@@ -114,6 +156,6 @@ packageFindings: {
 				]
 				if len(matches) != 0 {true}
 			]) == 0 {f},
-		], _spanRemovalFindings])
+		], _spanRemovalFindings, _metricShapeFindings])
 	}
 }

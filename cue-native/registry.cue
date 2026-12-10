@@ -2026,7 +2026,15 @@ _semanticSpanRefinements: {
 	}
 }
 
-listBaselineSpanTypes: list.SortStrings([for name, _ in resolvedRegistry.spans {name}])
+// Export only the effective facts that the supported baseline rules compare.
+#PolicyBaselineFacts: {
+	span_types: [...string] & list.UniqueItems()
+	metrics: [string]: {
+		stability:  "stable" | "development"
+		instrument: #Instrument
+		unit:       string & !=""
+	}
+}
 
 // Shared semantic contract. Source references above resolve once into
 // this graph; wire indices, template contexts and diagnostics are projections.
