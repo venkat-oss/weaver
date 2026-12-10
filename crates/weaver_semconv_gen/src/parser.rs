@@ -301,9 +301,15 @@ pub fn parse_weaver_snippet_directive(line: &str) -> Result<WeaverGenerateMarkdo
 // The CUE package-compatible lane uses an index lookup, not a jq interpreter.
 // Mirror its CUE span-ID scope: ASCII lowercase dot-delimited words with digits.
 pub(crate) fn parse_exact_otel_span_query(query: &str) -> Option<&str> {
-    let id = query
-        .strip_prefix(".registry.spans[] | select(.type == \"")?
-        .strip_suffix("\")")?;
+    parse_exact_otel_signal_query(query, r#".registry.spans[] | select(.type == ""#)
+}
+
+pub(crate) fn parse_exact_otel_event_query(query: &str) -> Option<&str> {
+    parse_exact_otel_signal_query(query, r#".registry.events[] | select(.name == ""#)
+}
+
+fn parse_exact_otel_signal_query<'a>(query: &'a str, prefix: &str) -> Option<&'a str> {
+    let id = query.strip_prefix(prefix)?.strip_suffix(r#"")"#)?;
     id.split('.')
         .all(|part| {
             let mut bytes = part.bytes();

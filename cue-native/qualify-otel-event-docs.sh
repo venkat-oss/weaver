@@ -3,8 +3,13 @@
 
 # Qualify a scoped event page and exact snippet against stock package templates.
 set -eu
+native=
+if [ "${1:-}" = "--native" ]; then
+    native=$(realpath "${WEAVER_CLI:-$(dirname "$0")/../target/debug/weaver}")
+    shift
+fi
 if [ "$#" -ne 1 ]; then
-    echo "Usage: WEAVER=/path/to/stock-weaver $0 WEAVER_PACKAGES_CHECKOUT" >&2
+    echo "Usage: WEAVER=/path/to/stock-weaver $0 [--native] WEAVER_PACKAGES_CHECKOUT" >&2
     exit 2
 fi
 stock=$(realpath "$(command -v "${WEAVER:-weaver}")")
@@ -124,3 +129,74 @@ for scenario, event, source in (
 assert json.loads((root / "reason.json").read_bytes()) == "obsoleted"
 PYTHON
 printf '%s\n' "CUE active event docs: exact stock generated events.md and named snippets ($pin); empty-attribute and deprecation boundaries verified."
+
+
+# Optional native CLI acceptance reuses the exact pinned stock fixture above.
+if [ -n "$native" ]; then
+    extract_marker() {
+        awk -v marker="$2" '$0 == marker {emit=1}; emit {print};
+            emit && /^<!-- endweaver -->$/ {exit}' "$1"
+    }
+    for scenario in stock bare; do
+        case "$scenario" in
+            stock) event=myapp.session.started; page=myapp.md ;;
+            bare) event=myapp.bare; page=page.md ;;
+        esac
+        marker="<!-- weaver .registry.events[] | select(.name == \"$event\") -->"
+        output="$tmp/$scenario-cli-pages"
+        "$native" --quiet registry generate --v2 --skip-policies \
+            --cue-file "$tmp/$scenario.cue" cue-otel-event-markdown "$output"
+        test "$(find "$output" -type f | wc -l)" -eq 1
+        cmp "$output/myapp/events.md" "$tmp/$scenario-pages/myapp/events.md"
+        if "$native" --quiet registry generate --v2 --skip-policies \
+            --cue-file "$tmp/$scenario.cue" cue-otel-event-markdown "$output" >"$tmp/error.log" 2>&1; then
+            echo "Existing output directory was not refused" >&2
+            exit 1
+        fi
+
+        update="$tmp/$scenario-cli-update"
+        mkdir "$update"
+        printf 'Leading bytes.\n%s\nstale snippet\n<!-- endweaver -->\nTrailing bytes.\n' "$marker" >"$update/page.md"
+        cp "$update/page.md" "$tmp/stale.md"
+        {
+            printf 'Leading bytes.\n'
+            extract_marker "$tmp/$scenario-snippets/$page" "$marker"
+            printf 'Trailing bytes.\n'
+        } >"$tmp/expected.md"
+        if "$native" --quiet registry update-markdown --v2 --dry-run \
+            --cue-file "$tmp/$scenario.cue" --target cue-otel-event-markdown "$update" >"$tmp/error.log" 2>&1; then
+            echo "Stale event snippet dry-run was not refused" >&2
+            exit 1
+        fi
+        cmp "$update/page.md" "$tmp/stale.md"
+        "$native" --quiet registry update-markdown --v2 \
+            --cue-file "$tmp/$scenario.cue" --target cue-otel-event-markdown "$update"
+        cmp "$update/page.md" "$tmp/expected.md"
+        "$native" --quiet registry update-markdown --v2 --dry-run \
+            --cue-file "$tmp/$scenario.cue" --target cue-otel-event-markdown "$update"
+    done
+
+    # Valid preceding files must remain unchanged on any refusal.
+    update="$tmp/negative-cli-update"
+    mkdir "$update"
+    printf '%s\nstale\n<!-- endweaver -->\n' \
+        '<!-- weaver .registry.events[] | select(.name == "myapp.session.started") -->' >"$update/a.md"
+    cp "$update/a.md" "$tmp/preceding.md"
+    refuses() {
+        printf '%s\nstale\n<!-- endweaver -->\n' "$1" >"$update/z.md"
+        cp "$update/z.md" "$tmp/refused.md"
+        if "$native" --quiet registry update-markdown --v2 --diagnostic-format json \
+            --cue-file "$tmp/stock.cue" --target cue-otel-event-markdown "$update" >"$tmp/error.log" 2>&1; then
+            echo "An unsupported event marker was not refused" >&2
+            exit 1
+        fi
+        grep -F "$2" "$tmp/error.log" >/dev/null
+        cmp "$update/a.md" "$tmp/preceding.md"
+        cmp "$update/z.md" "$tmp/refused.md"
+    }
+    refuses '<!-- weaver .registry.events[] | select(.name == "myapp.session.ended") -->' 'Deprecated event snippet is not supported'
+    refuses '<!-- weaver .registry.events[] | select(.name == "myapp.unknown") -->' 'Could not find'
+    refuses '<!-- weaver .registry.events[] | select(.name == "myapp.session.started") | .attributes -->' 'Could not parse snippet header'
+    refuses '<!-- weaver .registry.spans[] | select(.type == "myapp.session.started") -->' 'Could not parse snippet header'
+    printf '%s\n' "Native event docs CLI: byte parity, exact marker refusals, and dry-run/no-edit boundaries verified."
+fi

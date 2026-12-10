@@ -6,7 +6,10 @@
 
 use miette::Diagnostic;
 use serde::Serialize;
-use std::{collections::BTreeMap, fmt, fs};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt, fs,
+};
 use weaver_common::diagnostic::{DiagnosticMessage, DiagnosticMessages};
 use weaver_common::error::{format_errors, WeaverError};
 use weaver_diff::diff_output;
@@ -33,6 +36,13 @@ pub enum Error {
     #[error("Could not find: {id}")]
     GroupNotFound {
         /// The id of the semconv lookup
+        id: String,
+    },
+
+    /// The scoped CUE renderer cannot render a deprecated event.
+    #[error("Deprecated event snippet is not supported: {id}")]
+    DeprecatedEventSnippet {
+        /// The event lookup ID.
         id: String,
     },
 
@@ -227,16 +237,32 @@ pub fn replace_static_otel_span_snippets(
     replace_static_snippets_with_mode(contents, snippets, StaticMarkerMode::OtelSpan)
 }
 
+/// Fill exact stock event markers from pre-rendered active CUE event bodies.
+///
+/// A known deprecated ID is distinguished from an unknown ID.
+pub fn replace_static_otel_event_snippets(
+    contents: &str,
+    snippets: &BTreeMap<String, String>,
+    deprecated_events: &BTreeSet<String>,
+) -> Result<String, Error> {
+    replace_static_snippets_with_mode(
+        contents,
+        snippets,
+        StaticMarkerMode::OtelEvent(deprecated_events),
+    )
+}
+
 #[derive(Clone, Copy)]
-enum StaticMarkerMode {
+enum StaticMarkerMode<'a> {
     Semconv,
     OtelSpan,
+    OtelEvent(&'a BTreeSet<String>),
 }
 
 fn replace_static_snippets_with_mode(
     contents: &str,
     snippets: &BTreeMap<String, String>,
-    mode: StaticMarkerMode,
+    mode: StaticMarkerMode<'_>,
 ) -> Result<String, Error> {
     fn reserved_marker(line: &str) -> Option<&str> {
         let comment = line.trim_start().strip_prefix("<!--")?;
@@ -258,7 +284,10 @@ fn replace_static_snippets_with_mode(
         if opening.is_some() {
             let closes = match (mode, marker) {
                 (StaticMarkerMode::Semconv, Some("endsemconv")) => parser::is_semconv_trailer(text),
-                (StaticMarkerMode::OtelSpan, Some("endweaver")) => parser::is_weaver_trailer(text),
+                (
+                    StaticMarkerMode::OtelSpan | StaticMarkerMode::OtelEvent(_),
+                    Some("endweaver"),
+                ) => parser::is_weaver_trailer(text),
                 _ => false,
             };
             if closes {
@@ -278,14 +307,24 @@ fn replace_static_snippets_with_mode(
                 }
                 args.id
             }
-            (StaticMarkerMode::OtelSpan, Some("weaver")) => {
+            (StaticMarkerMode::OtelSpan | StaticMarkerMode::OtelEvent(_), Some("weaver")) => {
                 let args = parser::parse_weaver_snippet_directive(text)?;
                 if args.template.is_some() {
                     return Err(invalid());
                 }
-                parser::parse_exact_otel_span_query(&args.query)
-                    .ok_or_else(invalid)?
-                    .to_owned()
+                let id = match mode {
+                    StaticMarkerMode::OtelEvent(_) => {
+                        parser::parse_exact_otel_event_query(&args.query)
+                    }
+                    _ => parser::parse_exact_otel_span_query(&args.query),
+                }
+                .ok_or_else(invalid)?;
+                if let StaticMarkerMode::OtelEvent(deprecated_events) = mode {
+                    if deprecated_events.contains(id) {
+                        return Err(Error::DeprecatedEventSnippet { id: id.to_owned() });
+                    }
+                }
+                id.to_owned()
             }
             (_, Some(_)) => return Err(invalid()),
             (_, None) => continue,
@@ -306,9 +345,11 @@ fn replace_static_snippets_with_mode(
             StaticMarkerMode::Semconv => Error::UnclosedSemconvSnippet {
                 header: header.to_owned(),
             },
-            StaticMarkerMode::OtelSpan => Error::InvalidSnippetHeader {
-                header: header.to_owned(),
-            },
+            StaticMarkerMode::OtelSpan | StaticMarkerMode::OtelEvent(_) => {
+                Error::InvalidSnippetHeader {
+                    header: header.to_owned(),
+                }
+            }
         });
     }
     Ok(result)

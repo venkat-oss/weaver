@@ -5,8 +5,9 @@
 
 use crate::registry::cue::{cue_error, guard_cue_inputs, CueRegistry};
 use crate::registry::generate::{
-    cue_markdown_projections, cue_otel_span_projections, generate_params_shared,
-    resolve_templates_root, CUE_OTEL_SPAN_MARKDOWN,
+    cue_markdown_projections, cue_otel_event_projections, cue_otel_span_projections,
+    generate_params_shared, resolve_templates_root, CUE_OTEL_EVENT_MARKDOWN,
+    CUE_OTEL_SPAN_MARKDOWN,
 };
 use crate::registry::{load_config, RegistryArgs};
 use crate::weaver::WeaverEngine;
@@ -15,7 +16,7 @@ use clap::Args;
 use miette::Diagnostic;
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -29,8 +30,8 @@ use weaver_forge::file_loader::FileSystemFileLoader;
 use weaver_forge::{OutputProcessor, OutputTarget};
 use weaver_macros::weaver_command;
 use weaver_semconv_gen::{
-    replace_static_otel_span_snippets, replace_static_snippets, MarkdownSnippetGenerator,
-    SnipperGeneratorV2, SnippetGenerator,
+    replace_static_otel_event_snippets, replace_static_otel_span_snippets, replace_static_snippets,
+    MarkdownSnippetGenerator, SnipperGeneratorV2, SnippetGenerator,
 };
 
 #[derive(thiserror::Error, Debug, serde::Serialize, Diagnostic)]
@@ -120,6 +121,8 @@ fn update_cue_markdown(
             include_str!("../../cue-native/otel-span-snippets.cue"),
         ));
         projections
+    } else if target == CUE_OTEL_EVENT_MARKDOWN {
+        cue_otel_event_projections()
     } else {
         cue_markdown_projections(target != "cue-metric-markdown")
     };
@@ -127,10 +130,16 @@ fn update_cue_markdown(
     let warnings = cue.validate()?;
     let expression = match target {
         CUE_OTEL_SPAN_MARKDOWN => "otelSpanSnippets",
+        CUE_OTEL_EVENT_MARKDOWN => "otelEventSnippets",
         "cue-registry-markdown" => "registrySnippets",
         _ => "metricSnippets",
     };
     let snippets: BTreeMap<String, String> = cue.export(expression)?;
+    let deprecated_events: BTreeSet<String> = if target == CUE_OTEL_EVENT_MARKDOWN {
+        cue.export("[for id, event in resolvedRegistry.events for field, _ in event if field == \"deprecated\" {id}]")?
+    } else {
+        BTreeSet::new()
+    };
 
     let mut edits = Vec::new();
     let mut stale = false;
@@ -157,6 +166,8 @@ fn update_cue_markdown(
         let original = fs::read_to_string(path).map_err(|e| with_path(&e))?;
         let updated = if otel_span {
             replace_static_otel_span_snippets(&original, &snippets)
+        } else if target == CUE_OTEL_EVENT_MARKDOWN {
+            replace_static_otel_event_snippets(&original, &snippets, &deprecated_events)
         } else {
             replace_static_snippets(&original, &snippets)
         }
@@ -231,11 +242,14 @@ pub(crate) fn command(
     })?;
     if let Some(files) = &config.cue_file {
         let Some(
-            target @ ("cue-metric-markdown" | "cue-registry-markdown" | CUE_OTEL_SPAN_MARKDOWN),
+            target @ ("cue-metric-markdown"
+            | "cue-registry-markdown"
+            | CUE_OTEL_SPAN_MARKDOWN
+            | CUE_OTEL_EVENT_MARKDOWN),
         ) = config.target.as_deref()
         else {
             return Err(cue_error(
-                "--cue-file requires --target cue-metric-markdown, cue-registry-markdown, or cue-otel-span-markdown",
+                "--cue-file requires --target cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, or cue-otel-event-markdown",
             ));
         };
         guard_cue_inputs(files, cmd_config.registry.v2, &args.registry, cfg)?;
@@ -257,7 +271,10 @@ pub(crate) fn command(
         return update_cue_markdown(files, path, config.dry_run, target);
     }
     if let Some(
-        target @ ("cue-metric-markdown" | "cue-registry-markdown" | CUE_OTEL_SPAN_MARKDOWN),
+        target @ ("cue-metric-markdown"
+        | "cue-registry-markdown"
+        | CUE_OTEL_SPAN_MARKDOWN
+        | CUE_OTEL_EVENT_MARKDOWN),
     ) = config.target.as_deref()
     {
         return Err(cue_error(format!("{target} requires --cue-file")));

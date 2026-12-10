@@ -124,6 +124,19 @@ pub(crate) fn cue_markdown_projections(
 
 pub(crate) const CUE_OTEL_SPAN_MARKDOWN: &str = "cue-otel-span-markdown";
 
+pub(crate) const CUE_OTEL_EVENT_MARKDOWN: &str = "cue-otel-event-markdown";
+
+pub(crate) fn cue_otel_event_projections() -> Vec<(&'static str, &'static str)> {
+    // The shared table/title helpers live with the span body. Do not add span
+    // pages here: their scoped registry guard refuses event registries.
+    let mut projections = cue_otel_span_projections();
+    projections.push((
+        "otel_event_markdown.cue",
+        include_str!("../../cue-native/otel-event-markdown.cue"),
+    ));
+    projections
+}
+
 pub(crate) fn cue_otel_span_projections() -> Vec<(&'static str, &'static str)> {
     let mut projections = cue_markdown_projections(true);
     projections.push((
@@ -241,6 +254,8 @@ fn generate_cue_markdown(
             include_str!("../../cue-native/otel-span-pages.cue"),
         ));
         projections
+    } else if target == CUE_OTEL_EVENT_MARKDOWN {
+        cue_otel_event_projections()
     } else {
         cue_markdown_projections(include_index)
     };
@@ -248,6 +263,22 @@ fn generate_cue_markdown(
     let warnings = cue.validate()?;
     let tree = if otel_span {
         otel_span_markdown_tree(cue.export("otelSpanPages")?)?
+    } else if target == CUE_OTEL_EVENT_MARKDOWN {
+        let pages: BTreeMap<String, String> = cue.export("otelEventPages")?;
+        if pages.is_empty() || !pages.keys().all(|key| safe_namespace(key)) {
+            return Err(cue_error(
+                "expected non-empty OTel event Markdown with safe namespace names",
+            ));
+        }
+        MarkdownTree {
+            index: None,
+            directories: pages
+                .into_iter()
+                .map(|(namespace, body)| {
+                    (namespace, BTreeMap::from([("events.md".to_owned(), body)]))
+                })
+                .collect(),
+        }
     } else {
         let pages = if include_index {
             cue.export("registryMarkdown")?
@@ -299,7 +330,10 @@ pub(crate) fn command(
     let config = &cmd_config.config;
     if matches!(
         config.target.as_str(),
-        "cue-metric-markdown" | "cue-registry-markdown" | CUE_OTEL_SPAN_MARKDOWN
+        "cue-metric-markdown"
+            | "cue-registry-markdown"
+            | CUE_OTEL_SPAN_MARKDOWN
+            | CUE_OTEL_EVENT_MARKDOWN
     ) {
         let Some(files) = &config.cue_file else {
             return Err(cue_error(format!("{} requires --cue-file", config.target)));
@@ -329,7 +363,7 @@ pub(crate) fn command(
     }
     if config.cue_file.is_some() || config.cue_policy_file.is_some() {
         return Err(cue_error(
-            "CUE inputs require cue-metric-markdown, cue-registry-markdown, or cue-otel-span-markdown",
+            "CUE inputs require cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, or cue-otel-event-markdown",
         ));
     }
     info!(
