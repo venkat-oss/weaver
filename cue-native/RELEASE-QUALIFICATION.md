@@ -52,7 +52,9 @@ exact statuses and raw stdout/stderr digests for all 38 matched stock.
 This tests legacy parity only, not native, and identifies the current binary
 by digest rather than claiming it tied to a Git source SHA.
 
-Start by making a hard-count wrapper around official archived fixtures
-recording every outcome and classification, with native mapping coverage as
-an explicit red gate. Feed failing rows back into bounded slices. Do not let
+`qualify-official-policy.py` now locks the exact fixture IDs and records raw
+streams and outcomes per lane. See `testdata/official-policy/README.md`.
+`--require-native` deliberately fails while those cases lack executed native
+mappings. Scoped comparisons (such as same-name event binding removals) are
+separate evidence, not a substitute for an original corpus row. Do not let
 unported external-language checkers or custom templates silently become green.

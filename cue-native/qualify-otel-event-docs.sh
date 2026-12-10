@@ -101,6 +101,18 @@ for scenario in stock bare; do
     projection export "$scenario" -e otelEventSnippets >"$tmp/$scenario-native-snippets.json"
 done
 projection export stock -e 'resolvedRegistry.events."myapp.session.ended".deprecated.reason' >"$tmp/reason.json"
+cat >"$tmp/unsupported.cue" <<'CUE'
+package registry
+registry: events: "myapp.unsupported": {
+    stability: "development"
+    brief: "An event with an unqualified deprecation shape."
+    deprecated: {reason: "uncategorized", note: "Outside this renderer's scope."}
+}
+CUE
+projection export stock "$tmp/unsupported.cue" -e otelEventSnippets >"$tmp/unsupported-snippets.json"
+projection export stock "$tmp/unsupported.cue" -e otelEventPages >"$tmp/unsupported-pages.json"
+cmp "$tmp/unsupported-pages.json" "$tmp/stock-native-pages.json"
+cmp "$tmp/unsupported-snippets.json" "$tmp/stock-native-snippets.json"
 python3 - "$tmp" <<'PYTHON'
 import json
 import sys
@@ -119,12 +131,17 @@ for scenario, event, source in (
     assert pages["myapp"].encode() == (root / f"{scenario}-pages/myapp/events.md").read_bytes()
 
     snippets = read_json("snippets")
-    assert list(snippets) == [event]
+    assert set(snippets) == ({event, "myapp.session.ended"} if scenario == "stock" else {event})
     expected = (root / f"{scenario}-snippets" / source).read_bytes()
     marker = f'<!-- weaver .registry.events[] | select(.name == "{event}") -->\n'.encode()
     assert expected.count(marker) == 1
     body = expected.split(marker, 1)[1].split(b"<!-- endweaver -->", 1)[0]
     assert snippets[event].encode() == body
+
+deprecated = (root / "deprecated/page.md").read_bytes()
+marker = b'<!-- weaver .registry.events[] | select(.name == "myapp.session.ended") -->\n'
+dep_body = deprecated.split(marker, 1)[1].split(b"<!-- endweaver -->", 1)[0]
+assert json.loads((root / "stock-native-snippets.json").read_bytes())["myapp.session.ended"].encode() == dep_body
 
 assert json.loads((root / "reason.json").read_bytes()) == "obsoleted"
 PYTHON
@@ -176,6 +193,14 @@ if [ -n "$native" ]; then
             --cue-file "$tmp/$scenario.cue" --target cue-otel-event-markdown "$update"
     done
 
+    dep_update="$tmp/dep-cli-update"
+    mkdir "$dep_update"
+    printf '%s\n' '<!-- weaver .registry.events[] | select(.name == "myapp.session.ended") -->' \
+        'stale' '<!-- endweaver -->' >"$dep_update/page.md"
+    "$native" --quiet registry update-markdown --v2 --cue-file "$tmp/stock.cue" \
+        --target cue-otel-event-markdown "$dep_update"
+    cmp "$dep_update/page.md" "$tmp/deprecated/page.md"
+
     # Valid preceding files must remain unchanged on any refusal.
     update="$tmp/negative-cli-update"
     mkdir "$update"
@@ -186,7 +211,8 @@ if [ -n "$native" ]; then
         printf '%s\nstale\n<!-- endweaver -->\n' "$1" >"$update/z.md"
         cp "$update/z.md" "$tmp/refused.md"
         if "$native" --quiet registry update-markdown --v2 --diagnostic-format json \
-            --cue-file "$tmp/stock.cue" --target cue-otel-event-markdown "$update" >"$tmp/error.log" 2>&1; then
+            --cue-file "$tmp/stock.cue" --cue-file "$tmp/unsupported.cue" \
+            --target cue-otel-event-markdown "$update" >"$tmp/error.log" 2>&1; then
             echo "An unsupported event marker was not refused" >&2
             exit 1
         fi
@@ -194,7 +220,7 @@ if [ -n "$native" ]; then
         cmp "$update/a.md" "$tmp/preceding.md"
         cmp "$update/z.md" "$tmp/refused.md"
     }
-    refuses '<!-- weaver .registry.events[] | select(.name == "myapp.session.ended") -->' 'Deprecated event snippet is not supported'
+    refuses '<!-- weaver .registry.events[] | select(.name == "myapp.unsupported") -->' 'Deprecated event snippet is not supported'
     refuses '<!-- weaver .registry.events[] | select(.name == "myapp.unknown") -->' 'Could not find'
     refuses '<!-- weaver .registry.events[] | select(.name == "myapp.session.started") | .attributes -->' 'Could not parse snippet header'
     refuses '<!-- weaver .registry.spans[] | select(.type == "myapp.session.started") -->' 'Could not parse snippet header'

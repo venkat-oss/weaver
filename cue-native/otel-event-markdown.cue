@@ -9,12 +9,28 @@ import (
 
 // Scoped stock documentation projection for active base events. Deprecation
 // filtering here is a publication rule, not a mutation of the registry model.
-// Stock can render explicitly selected deprecated events in snippets; this
-// limited snippet map intentionally makes no claim about those lookups.
+// The exact snippet index can additionally render the qualified obsoleted case.
 _otelDocumentedEvents: {
 	for id, event in resolvedRegistry.events
 	let deprecation = [for k, _ in event if k == "deprecated" {k}]
 	if len(deprecation) == 0 {(id): event}
+}
+
+#OtelObsoletedEvent: #ResolvedEvent & {
+	provenance?: _|_
+	entity_associations?: []
+	deprecated: {reason: "obsoleted", note: #OtelDeprecationText}
+	attributes: [string]: {
+		type: "string"
+		deprecated?: {reason: "renamed", note: #OtelDeprecationText}
+	}
+}
+
+_otelExactEvents: {
+	_otelDocumentedEvents
+	for id, event in resolvedRegistry.events
+	for field, _ in event if field == "deprecated"
+	if (event & #OtelObsoletedEvent) != _|_ {(id): event & #OtelObsoletedEvent}
 }
 
 #OtelEventBody: {
@@ -24,20 +40,29 @@ _otelDocumentedEvents: {
 		if field == "entity_associations" if len(value) > 0 {
 			text: error("unsupported OTel event entity associations for \(current.name)")
 		}
-		if field == "provenance" || field == "deprecated" {
+		if field == "provenance" {
 			text: error("unsupported OTel event Markdown field \(field) for \(current.name)")
 		}
 	}
+	let obsolete = [for field, item in current if field == "deprecated" {
+		item & {reason: "obsoleted", note: #OtelDeprecationText}
+	}]
+	let status = strings.Join([
+		if len(obsolete) > 0 {_otelDeprecatedBadge + " "},
+		_otelSpanBadges[current.stability],
+		for item in obsolete {"<br>**Obsoleted:** \(item.note)"},
+	], "")
 	let table = (#OtelSignalAttributeTable & {
-		input:      current.attributes
-		tableScope: "event.\(current.name)"
+		allowRenamed: len(obsolete) > 0
+		input:        current.attributes
+		tableScope:   "event.\(current.name)"
 	}).text
-	let note = strings.Join([
+	let bodyNote = strings.Join([
 		for key, value in current if key == "note" && value != "" {"\n\n\(strings.TrimSpace(value))"},
 	], "")
-	let header = "**Status:** \(_otelSpanBadges[current.stability])\n\n" +
+	let header = "**Status:** \(status)\n\n" +
 	"**Event name:** MUST be `\(current.name)`.\n\n" +
-	strings.TrimSpace(current.brief) + note + "\n\n" +
+	strings.TrimSpace(current.brief) + bodyNote + "\n\n" +
 	"**Requirement Level:** \(_otelSpanRequirements[current.requirement_level].label)"
 	text: {
 		if table == "" {header + "\n"}
@@ -51,13 +76,14 @@ otelEventBodies: {
 	}
 }
 otelEventSnippets: {
-	for id, event in _otelDocumentedEvents {
-		let attributeKeys = [for key, _ in event.attributes {key}]
+	for id, event in _otelExactEvents {
+		let inputEvent = event
+		let attributeKeys = [for key, _ in inputEvent.attributes {key}]
 		let snippetBody = {
 			// The stock snippet dispatcher omits the event header for empty
 			// attribute lists; the generated event page still includes it.
 			if len(attributeKeys) == 0 {"\n"}
-			if len(attributeKeys) > 0 {otelEventBodies[id] + "\n"}
+			if len(attributeKeys) > 0 {(#OtelEventBody & {event: inputEvent}).text + "\n"}
 		}
 		(id): (#OtelPackageSnippet & {body: snippetBody}).text
 	}

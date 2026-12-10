@@ -245,6 +245,13 @@ nonempty enum. An empty enum keeps its stock diagnostic type
 stability changes are separate compatibility rules, not covered by this
 switch. Run `test-attribute-type-baseline.sh` for stock finding parity.
 
+`packagePolicy: event_binding_removals: true` reports dropped effective
+binding keys on a same-name event that was stable in the independently
+validated baseline. It protects all baseline binding keys, including
+opt-in, conditional, and development attributes. A change to a retained
+binding's requirement or the disappearance of the whole event is outside
+this rule. Run `test-event-binding-baseline.sh` for stock finding parity.
+
 ## Generate and update stock-compatible span documentation
 
 Use the `cue-otel-span-markdown` target with `registry generate` to write a
@@ -255,14 +262,15 @@ Both use the same CUE span body. Optional `otelSpanMarkdown` title and
 acronym settings can humanize headings with matching links. Unsupported annotations and directives
 are refused before output. This is not a general jq or template replacement.
 
-## Generate and update active event documentation
+## Generate active event pages and update exact event snippets
 
 The `cue-otel-event-markdown` target writes scoped namespace `events.md`
 pages or updates the exact stock marker
 `<!-- weaver .registry.events[] | select(.name == "myapp.job.completed") -->`.
 Default generation omits deprecated events without deleting them from the
-model. Exact deprecated snippets are not supported by this target and
-refuse before editing files.
+model. Exact selectors can also update the qualified obsoleted-event
+shape (single-line deprecation note and supported string attribute
+bindings). Other deprecated event shapes are refused before editing files.
 
 ## Generate metric documentation without templates
 

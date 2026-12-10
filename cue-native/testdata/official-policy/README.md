@@ -1,0 +1,30 @@
+# Pinned policy qualification ledger
+
+The 38 IDs name untouched cases from OpenTelemetry Weaver Packages commit
+40f160908195fe8042daeaddfdc6e7e2036aa986. They include 36 policy cases (31 deny,
+five allow) and two expected resolver rejections that supersede old policy
+expectations. All 38 are required even for a stock-only run. The original
+fixture tree cannot be edited by the runner.
+
+Run from anywhere with Python 3.12 or newer and an existing local packages
+checkout and stock Weaver 0.29.0 executable:
+
+    cue-native/qualify-official-policy.py /path/to/weaver-packages /fresh/evidence \
+      --stock /path/to/stock-weaver --current-legacy /path/to/built-weaver
+
+The optional legacy lane requires exact process and raw stream parity; if a
+candidate deliberately changes diagnostics, first review and explicitly
+record that difference rather than weakening this gate. For fixture comparison
+only, the script matches finding payloads as an unordered multiset and
+normalizes the upstream empty-context convention. The evidence still contains
+the actual ordered diagnostic streams and per-case process outcomes, separate
+from result.json, which records digests and the native mapping state. Source
+artifact-to-commit attestation is outside this runner; its binary digest is not
+a source or feature-profile assertion.
+
+The native outcome is deliberately blocked: no complete native execution is
+wired into these fixture IDs yet, even where a scoped native projection exists.
+Use --require-native to return exit 3 for that known incomplete gate. Stock-only
+success is not full parity and does not qualify Rego retirement. The two entity
+association fixtures have no expected findings; add a nonempty violation
+control before claiming that rule family is qualified.

@@ -109,7 +109,12 @@ _otelAcronymTitles: {
 	separator: {if block {"\n\n"}, if !block {" "}}
 }
 
+#OtelDeprecationText: string & !="" & !~"^[ \t]|[ \t]$|[\r\n|<>]"
+_otelDeprecatedBadge: "![Deprecated](https://img.shields.io/badge/-deprecated-red)"
+
 #OtelNumberedAttributes: {
+	allowRenamed: *false | bool
+	let includeRenamed = allowRenamed
 	ordered: [...string]
 	attributes: [string]: _
 	scope: string
@@ -117,7 +122,7 @@ _otelAcronymTitles: {
 		for key in ordered {
 			let object = attributes[key]
 			input: object
-			numbered: (#OtelSpanAttribute & {attribute: object}).needsFootnote
+			numbered: (#OtelSpanAttribute & {attribute: object, allowRenamed: includeRenamed}).needsFootnote
 		},
 	]
 	rows: [
@@ -125,6 +130,7 @@ _otelAcronymTitles: {
 			let earlier = [for j, prior in sourceRows if j < i if prior.numbered {j}]
 			#OtelSpanAttribute & {
 				attribute:     source.input
+				allowRenamed:  includeRenamed
 				footnoteScope: scope
 				if source.numbered {footnoteNumber: len(earlier) + 1}
 				if !source.numbered {footnoteNumber: 0}
@@ -139,6 +145,7 @@ _otelAcronymTitles: {
 }
 
 #OtelSpanAttribute: {
+	allowRenamed: *false | bool
 	attribute: {
 		key:               #OtelSpanDocKey
 		type:              #ConcreteAttributeType
@@ -153,7 +160,7 @@ _otelAcronymTitles: {
 	}
 	let a = attribute
 	for field, item in a {
-		if field == "deprecated" || (field == "sampling_relevant" && item == true) {
+		if (field == "deprecated" && !allowRenamed) || (field == "sampling_relevant" && item == true) {
 			row:          error("unsupported OTel Markdown attribute field \(field) for \(a.key)")
 			namespaceRow: error("unsupported OTel Markdown attribute field \(field) for \(a.key)")
 		}
@@ -216,7 +223,11 @@ _otelAcronymTitles: {
 		], "") + "\n"
 	}
 	if !needsFootnote {footnote: ""}
-	let badge = _otelSpanBadges[a.stability]
+	let renamed = [for field, item in a if field == "deprecated" && allowRenamed {
+		item & {reason: "renamed", note: #OtelDeprecationText}
+	}]
+	let badge = strings.Join([if len(renamed) > 0 {_otelDeprecatedBadge}, _otelSpanBadges[a.stability]], " ")
+	let deprecationTail = strings.Join([for item in renamed {"<br>**Renamed:** \(item.note)"}], "")
 	let exampleText = strings.Join([
 		for field, values in a if field == "examples" {
 			let examples = {
@@ -235,17 +246,19 @@ _otelAcronymTitles: {
 		},
 	], "")
 	position:     ordinal.position
-	row:          "| \(link) | \(badge) | \(ordinal.label)\(requirementTail) | \(a.type) | \(cell)\(noteTail) | \(exampleText)|\n"
+	row:          "| \(link) | \(badge) | \(ordinal.label)\(requirementTail) | \(a.type) | \(cell)\(noteTail)\(deprecationTail) | \(exampleText)|\n"
 	namespaceRow: "| <a id=\"\(anchor.id)\">\(display)</a> | \(badge) | \(a.type) | \(cell)\(noteTail) | \(exampleText)|\n"
 }
 
 // The Forge attribute table is the same for supported spans and events.
 #OtelSignalAttributeTable: {
+	allowRenamed: *false | bool
+	let includeRenamed = allowRenamed
 	input: [string]: _
 	tableScope: string
 	let attrs = {
 		for attributeKey, value in input {
-			(attributeKey): (#OtelSpanAttribute & {attribute: {key: attributeKey, value}})
+			(attributeKey): (#OtelSpanAttribute & {attribute: {key: attributeKey, value}, allowRenamed: includeRenamed})
 		}
 	}
 	let chosenOrder = list.Sort([for key, _ in attrs {key}], {
@@ -256,7 +269,7 @@ _otelAcronymTitles: {
 		less: a < b || (a == b && x < y)
 	})
 	let original = {for key, item in attrs {(key): item.attribute}}
-	let layout = #OtelNumberedAttributes & {ordered: chosenOrder, attributes: original, scope: tableScope}
+	let layout = #OtelNumberedAttributes & {ordered: chosenOrder, attributes: original, scope: tableScope, allowRenamed: includeRenamed}
 	text: strings.Join([
 		if len(chosenOrder) > 0 {
 			"**Attributes:**\n\n" +

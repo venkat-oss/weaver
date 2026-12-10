@@ -320,7 +320,7 @@ fn replace_static_snippets_with_mode(
                 }
                 .ok_or_else(invalid)?;
                 if let StaticMarkerMode::OtelEvent(deprecated_events) = mode {
-                    if deprecated_events.contains(id) {
+                    if !snippets.contains_key(id) && deprecated_events.contains(id) {
                         return Err(Error::DeprecatedEventSnippet { id: id.to_owned() });
                     }
                 }

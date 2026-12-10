@@ -26,6 +26,7 @@ packagePolicy: close({
 	span_removals:            *false | bool
 	metric_shape_changes:     *false | bool
 	metric_binding_additions: *false | bool
+	event_binding_removals:   *false | bool
 	attribute_type_changes:   *false | bool
 	exclude: *[] | [...#MetricFindingException]
 })
@@ -65,6 +66,7 @@ requiredPolicyBaselineRules: [
 	if packagePolicy.metric_shape_changes {"metric_shape_changes"},
 	if packagePolicy.metric_binding_additions {"metric_binding_additions"},
 	if packagePolicy.attribute_type_changes {"attribute_type_changes"},
+	if packagePolicy.event_binding_removals {"event_binding_removals"},
 ]
 policyPreflight: {
 	glob_input:              policyNameGlobInput
@@ -191,6 +193,25 @@ _attributeTypeFindings: [
 	},
 ]
 
+_eventBindingRemovalFindings: [
+	if packagePolicy.event_binding_removals
+	let current = (#ProjectPolicyEventFacts & {input: resolvedRegistry.events}).value
+	for name in list.SortStrings([for key, _ in _policyBaselineFacts.events {key}])
+	let previous = _policyBaselineFacts.events[name]
+	if previous.stability == "stable"
+	if current[name] != _|_
+	let removed = [for key in previous.binding_keys if !list.Contains(current[name].binding_keys, key) {key}]
+	if len(removed) > 0 {
+		let formatted = strings.Join([for key in removed {json.Marshal(key)}], ", ")
+		id: "compatibility_event_dropped_attributes"
+		context: missing_attributes: removed
+		message:     "Event '\(name)' cannot remove stable attributes (missing '{\(formatted)}')"
+		level:       "violation"
+		signal_type: "event"
+		signal_name: name
+	},
+]
+
 packageFindings: {
 	if _policyNameGlobReady && _policyNameGlobBound && _policy_requires_CUE_baseline {
 		list.Concat([[
@@ -213,6 +234,6 @@ packageFindings: {
 				]
 				if len(matches) != 0 {true}
 			]) == 0 {f},
-		], _spanRemovalFindings, _metricShapeFindings, _metricBindingAdditionFindings, _attributeTypeFindings])
+		], _spanRemovalFindings, _metricShapeFindings, _metricBindingAdditionFindings, _attributeTypeFindings, _eventBindingRemovalFindings])
 	}
 }

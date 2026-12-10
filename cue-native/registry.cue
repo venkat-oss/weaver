@@ -2192,8 +2192,26 @@ _semanticSpanRefinements: {
 	})
 }
 
+// Stock protects every binding key of a baseline-stable event.
+#PolicyEventFacts: [string]: {
+	stability: "stable" | "development"
+	binding_keys: [...string] & list.UniqueItems()
+}
+#ProjectPolicyEventFacts: {
+	input: [string]: #ResolvedEvent
+	value: #PolicyEventFacts & close({
+		for name, event in input {
+			(name): {
+				stability: event.stability
+				binding_keys: list.SortStrings([for key, _ in event.attributes {key}])
+			}
+		}
+	})
+}
+
 // Export only the effective facts that the supported baseline rules compare.
 #PolicyBaselineFacts: {
+	events:     #PolicyEventFacts
 	attributes: #PolicyAttributeFacts
 	span_types: [...string] & list.UniqueItems()
 	metrics: [string]: {

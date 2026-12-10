@@ -1,0 +1,316 @@
+{
+  "corpus_commit": "40f160908195fe8042daeaddfdc6e7e2036aa986",
+  "stock_version": "weaver 0.29.0",
+  "count_by_family": {
+    "backwards-compatibility": 10,
+    "entity_associations": 2,
+    "naming_conventions": 13,
+    "stability": 13
+  },
+  "cases": [
+    {
+      "id": "backwards-compatibility/attribute",
+      "stage": "policy",
+      "status": 1,
+      "findings": 6,
+      "diagnostic_rows": 8,
+      "native_mapping": "scoped_only"
+    },
+    {
+      "id": "backwards-compatibility/attribute_groups",
+      "stage": "policy",
+      "status": 1,
+      "findings": 4,
+      "diagnostic_rows": 5,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "backwards-compatibility/entities",
+      "stage": "policy",
+      "status": 1,
+      "findings": 4,
+      "diagnostic_rows": 7,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "backwards-compatibility/entity_refinement_exceptions",
+      "stage": "policy",
+      "status": 1,
+      "findings": 6,
+      "diagnostic_rows": 9,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "backwards-compatibility/event_refinement_exceptions",
+      "stage": "policy",
+      "status": 1,
+      "findings": 6,
+      "diagnostic_rows": 9,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "backwards-compatibility/events",
+      "stage": "policy",
+      "status": 1,
+      "findings": 3,
+      "diagnostic_rows": 6,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "backwards-compatibility/metric_refinement_exceptions",
+      "stage": "policy",
+      "status": 1,
+      "findings": 6,
+      "diagnostic_rows": 9,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "backwards-compatibility/metrics",
+      "stage": "policy",
+      "status": 1,
+      "findings": 5,
+      "diagnostic_rows": 9,
+      "native_mapping": "scoped_only"
+    },
+    {
+      "id": "backwards-compatibility/span_refinement_exceptions",
+      "stage": "policy",
+      "status": 1,
+      "findings": 5,
+      "diagnostic_rows": 7,
+      "native_mapping": "scoped_only"
+    },
+    {
+      "id": "backwards-compatibility/spans",
+      "stage": "policy",
+      "status": 1,
+      "findings": 4,
+      "diagnostic_rows": 7,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "entity_associations/nested_entity_association",
+      "stage": "policy",
+      "status": 0,
+      "findings": 0,
+      "diagnostic_rows": 4,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "entity_associations/valid_entity_association",
+      "stage": "policy",
+      "status": 0,
+      "findings": 0,
+      "diagnostic_rows": 3,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "naming_conventions/all_valid",
+      "stage": "policy",
+      "status": 0,
+      "findings": 0,
+      "diagnostic_rows": 4,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "naming_conventions/attribute_complex_type_violation",
+      "stage": "policy",
+      "status": 1,
+      "findings": 3,
+      "diagnostic_rows": 6,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "naming_conventions/attribute_constant_collision",
+      "stage": "policy",
+      "status": 1,
+      "findings": 2,
+      "diagnostic_rows": 3,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "naming_conventions/enum_member_constant_collision",
+      "stage": "policy",
+      "status": 1,
+      "findings": 2,
+      "diagnostic_rows": 3,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "naming_conventions/enum_member_id_collision",
+      "stage": "policy",
+      "status": 1,
+      "findings": 2,
+      "diagnostic_rows": 3,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "naming_conventions/enum_member_value_collision",
+      "stage": "policy",
+      "status": 1,
+      "findings": 2,
+      "diagnostic_rows": 3,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "naming_conventions/metric_brief_period",
+      "stage": "policy",
+      "status": 1,
+      "findings": 1,
+      "diagnostic_rows": 3,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "naming_conventions/metric_constant_collision",
+      "stage": "policy",
+      "status": 1,
+      "findings": 2,
+      "diagnostic_rows": 5,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "naming_conventions/metric_namespace_collision",
+      "stage": "policy",
+      "status": 1,
+      "findings": 1,
+      "diagnostic_rows": 6,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "naming_conventions/names_violations",
+      "stage": "policy",
+      "status": 1,
+      "findings": 7,
+      "diagnostic_rows": 12,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "naming_conventions/reference_attribute_violations",
+      "stage": "policy",
+      "status": 1,
+      "findings": 11,
+      "diagnostic_rows": 24,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "naming_conventions/span_constant_collision",
+      "stage": "policy",
+      "status": 1,
+      "findings": 2,
+      "diagnostic_rows": 5,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "naming_conventions/unbounded_attribute_required",
+      "stage": "policy",
+      "status": 1,
+      "findings": 4,
+      "diagnostic_rows": 11,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "stability/attribute_group_experimental_attribute",
+      "stage": "policy",
+      "status": 1,
+      "findings": 1,
+      "diagnostic_rows": 2,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "stability/attribute_renamed_to_invalid",
+      "stage": "model-rejection",
+      "status": 1,
+      "findings": 0,
+      "diagnostic_rows": 1,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "stability/attribute_renamed_to_type_mismatch",
+      "stage": "policy",
+      "status": 1,
+      "findings": 2,
+      "diagnostic_rows": 3,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "stability/attribute_renamed_to_valid",
+      "stage": "policy",
+      "status": 0,
+      "findings": 0,
+      "diagnostic_rows": 1,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "stability/entity_experimental_attribute",
+      "stage": "policy",
+      "status": 1,
+      "findings": 1,
+      "diagnostic_rows": 3,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "stability/enum_member_higher_stability",
+      "stage": "policy",
+      "status": 1,
+      "findings": 1,
+      "diagnostic_rows": 2,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "stability/enum_member_renamed_to_invalid",
+      "stage": "policy",
+      "status": 1,
+      "findings": 1,
+      "diagnostic_rows": 2,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "stability/event_experimental_attribute",
+      "stage": "policy",
+      "status": 1,
+      "findings": 1,
+      "diagnostic_rows": 3,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "stability/metric_experimental_attribute",
+      "stage": "policy",
+      "status": 1,
+      "findings": 1,
+      "diagnostic_rows": 3,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "stability/metric_experimental_attribute_exception",
+      "stage": "policy",
+      "status": 0,
+      "findings": 0,
+      "diagnostic_rows": 2,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "stability/metric_lower_stability_release_candidate",
+      "stage": "policy",
+      "status": 1,
+      "findings": 1,
+      "diagnostic_rows": 3,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "stability/metric_renamed_to_invalid",
+      "stage": "model-rejection",
+      "status": 1,
+      "findings": 0,
+      "diagnostic_rows": 1,
+      "native_mapping": "unported"
+    },
+    {
+      "id": "stability/span_experimental_attribute",
+      "stage": "policy",
+      "status": 1,
+      "findings": 1,
+      "diagnostic_rows": 3,
+      "native_mapping": "unported"
+    }
+  ]
+}
