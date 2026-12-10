@@ -28,7 +28,7 @@ materialized: {
 				stability:         m.stability
 				brief:             m.brief
 				requirement_level: m.requirement_level
-				for k, v in m if k == "entity_associations" || k == "provenance" || k == "deprecated" || k == "annotations" {(k): v}
+				for k, v in m if k == "entity_associations" || k == "provenance" || k == "deprecated" || k == "annotations" || k == "note" {(k): v}
 				attributes: [for attributeKey, a in m.attributes {{key: attributeKey, a}}]
 			}
 		},

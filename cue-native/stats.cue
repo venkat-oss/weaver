@@ -48,6 +48,7 @@ _units: {
 	}
 }
 _metricCount: len([for _, m in resolvedRegistry.metrics {m}])
+_metricNotesCount: len([for _, metric in resolvedRegistry.metrics for field, note in metric if field == "note" && note != "" {1}])
 _attrCount: len([for _, a in resolvedRegistry.attributes.local {a}])
 
 _spanStability: {
@@ -139,7 +140,7 @@ statsText: """
 	  - count: \(_metricCount)
 	  - deprecated: 0
 	  - stability breakdown:
-	\((#Lines & {counts: _metricStability, sortByCount: false}).value)  - total with note: 0
+	\((#Lines & {counts: _metricStability, sortByCount: false}).value)  - total with note: \(_metricNotesCount)
 	  - instrument breakdown:
 	\((#Lines & {counts: _instruments, sortByCount: true}).value)  - unit breakdown:
 	\((#Lines & {counts: _units, sortByCount: true}).value)- Spans
@@ -175,7 +176,7 @@ statsStructured: {
 				count:               _metricCount
 				stability_breakdown: _metricStability
 				deprecated_count:    0
-				total_with_note:     0
+				total_with_note:     _metricNotesCount
 			}
 			metric_names:         _statsMetricNames
 			instrument_breakdown: _instruments

@@ -134,13 +134,10 @@ pub struct RegistryLiveCheckArgs {
     cue_skip_live_advice: bool,
 
     /// Admit a bounded loopback OTLP stream of scalar spans with optional context against a frozen CUE model.
-    #[arg(
-        long,
-        requires_all = ["cue_file", "cue_skip_live_advice"]
-    )]
+    #[arg(long, requires = "cue_file")]
     cue_otlp_spans: bool,
 
-    /// Enable CUE illegal-namespace advice during replay; do not invoke Rego.
+    /// Enable CUE illegal-namespace advice for span attributes in replay or loopback OTLP; no Rego.
     #[arg(long, requires = "cue_file")]
     cue_illegal_namespace_advice: bool,
 
@@ -552,12 +549,14 @@ fn cue_replay_registry(
         if !matches!(input_source, InputSource::Otlp)
             || !matches!(input_format, InputFormat::Json)
             || config.no_stream
-            || !args.cue_skip_live_advice
-            || args.has_cue_live_advice()
         {
             return Err(cue_error(
-                "CUE OTLP spans require --input-source otlp, --input-format json, \
-                 streaming JSON, and --cue-skip-live-advice",
+                "CUE OTLP spans require --input-source otlp, --input-format json, and streaming JSON",
+            ));
+        }
+        if args.cue_invalid_attribute_format_advice || args.cue_namespace_shape_advice {
+            return Err(cue_error(
+                "CUE OTLP spans support only --cue-illegal-namespace-advice or --cue-skip-live-advice",
             ));
         }
         if config.otlp.grpc_address != "127.0.0.1" {
@@ -603,16 +602,35 @@ fn cue_replay_registry(
             include_str!("../../cue-native/live-advice-namespace-shape.cue"),
         ));
     }
-    let registry = CueRegistry::snapshot(files, None, &projections)?;
+    let mut registry = CueRegistry::snapshot(files, None, &projections)?;
     let _ = registry.validate()?;
+    if args.cue_otlp_spans && args.cue_illegal_namespace_advice {
+        // Run the same projection before listening. Unknown observations are
+        // supplied by the host only after valid frames enter the queue.
+        let keys = BTreeMap::new();
+        let _ = cue_illegal_namespace_for_keys(&mut registry, &keys)?;
+    }
     let input: CueReplayRegistry = registry.export("liveCheckRegistry")?;
     Ok(Some((input.into(), registry)))
+}
+
+type CueFindingsByKey = BTreeMap<String, Vec<PolicyFinding>>;
+
+fn cue_illegal_namespace_for_keys(
+    snapshot: &mut CueRegistry,
+    keys: &BTreeMap<&str, bool>,
+) -> Result<CueFindingsByKey, DiagnosticMessages> {
+    snapshot.attach_live_advice_keys(keys)?;
+    let findings = snapshot.export("liveAdviceByAttribute")?;
+    replay_key_coverage(&findings, keys)?;
+    Ok(findings)
 }
 
 /// Attach batched CUE findings to individual occurrences before the normal
 /// finding filter, stats, and threshold paths. No policy decisions live here.
 enum CueReplayAdvisor {
-    ByKey(BTreeMap<String, Vec<PolicyFinding>>),
+    ByKey(CueFindingsByKey),
+    OtlpSpanByKey(Rc<RefCell<CueFindingsByKey>>),
     NamespaceShape(BTreeMap<String, CueNamespaceShapeAdvice>),
 }
 
@@ -653,6 +671,17 @@ impl Advisor for CueReplayAdvisor {
         };
         let mut findings = match self {
             Self::ByKey(by_key) => by_key.get(&attribute.name).ok_or_else(missing)?.clone(),
+            Self::OtlpSpanByKey(by_key) => {
+                if !matches!(signal, Sample::Span(_)) {
+                    // Standalone resource/scope context keeps only base checks.
+                    return Ok(Vec::new());
+                }
+                by_key
+                    .borrow()
+                    .get(&attribute.name)
+                    .ok_or_else(missing)?
+                    .clone()
+            }
             Self::NamespaceShape(by_key) => {
                 let row = by_key.get(&attribute.name).ok_or_else(missing)?;
                 let extensions = if registry_attribute.is_some() {
@@ -887,6 +916,17 @@ pub(crate) fn command(
         live_checker.add_advisor(Box::new(rego_advisor));
     }
 
+    // One per-occurrence map, initialized before starting the listener. The
+    // same LiveChecker applies ordinary filters and accounting per occurrence;
+    // only the CUE projection decides whether a key violates the rule.
+    let otlp_advice = (args.cue_otlp_spans && args.cue_illegal_namespace_advice)
+        .then(|| Rc::new(RefCell::new(CueFindingsByKey::new())));
+    if let Some(findings) = &otlp_advice {
+        live_checker.add_advisor(Box::new(CueReplayAdvisor::OtlpSpanByKey(Rc::clone(
+            findings,
+        ))));
+    }
+
     // Prepare the ingester
     let mut listener: Option<ListenerHandle> = None;
     let ingester = match (&input_source, &input_format) {
@@ -1081,6 +1121,13 @@ pub(crate) fn command(
 
     let mut samples = Vec::new();
     for (sample_index, mut sample) in ingester.enumerate() {
+        if let (Some(findings), Sample::Span(span)) = (&otlp_advice, &sample) {
+            let snapshot = cue_advice_snapshot
+                .as_mut()
+                .ok_or_else(|| cue_error("CUE OTLP advice requires a frozen registry"))?;
+            let keys = replay_attribute_keys(span).map(|key| (key, true)).collect();
+            *findings.borrow_mut() = cue_illegal_namespace_for_keys(snapshot, &keys)?;
+        }
         let parent = sample.clone();
         if occurrence_evidence.is_some() {
             let Sample::Span(span) = &mut sample else {

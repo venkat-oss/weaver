@@ -5,6 +5,8 @@ package registry
 import "list"
 
 policyBaselineFacts: #PolicyBaselineFacts & {
+	entities: (#ProjectPolicyEntityFacts & {input: resolvedRegistry.entities}).value
+	attribute_groups: (#ProjectPolicyAttributeGroupFacts & {input: resolvedRegistry}).value
 	events: (#ProjectPolicyEventFacts & {input: resolvedRegistry.events}).value
 	attributes: (#ProjectPolicyAttributeFacts & {input: resolvedRegistry.attributes.local}).value
 	spans: (#ProjectPolicySpanFacts & {input: resolvedRegistry.spans}).value

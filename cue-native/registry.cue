@@ -222,7 +222,7 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	visibility: "public"
 	attributes: *[] | #GroupEntries
 	brief:        string & !=""
-	stability:    "stable" | "development"
+	stability:    #V2SignalStability
 	note?:        string
 	deprecated?:  #V2Deprecation
 	annotations?: #DependencyExclusion
@@ -237,6 +237,7 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	unit:               string & !=""
 	stability:          #V2SignalStability
 	brief:              string & !=""
+	note?:              string
 	requirement_level?: #SignalRequirement
 	attributes: [string]: #Reference
 	if attribute_entries != _|_ {attributes: close({})}
@@ -879,8 +880,8 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	rows: [string]: payload: #ResolvedEvent & {provenance?: _|_, entity_associations?: _|_}
 })
 
-// Up to two relays per signal kind, all with disjoint leaves and no
-// version supersession. Selection still rejects multiple owners per signal.
+// Up to two relays per signal kind, without version supersession. A two-relay
+// metric/event pair may share one exact leaf.
 #MixedRelayProviders: ([#DependencyGraphURL, #DependencyGraphURL] |
 	[#DependencyGraphURL, #DependencyGraphURL, #DependencyGraphURL] |
 	[#DependencyGraphURL, #DependencyGraphURL, #DependencyGraphURL, #DependencyGraphURL]) & list.UniqueItems()
@@ -895,6 +896,16 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	input: #MixedRelayInput
 	let urls = input.providers
 	let branches = [for url in urls {input.catalogs[url]}]
+	let leafURLs = [for url, _ in {for branch in branches {(branch.direct[0]): true}} {url}]
+	let sharedLeaf = len(leafURLs) != len(branches)
+	let uses = [
+		for branch in branches for _, entry in branch.rows for attrKey, attr in entry.payload.attributes {
+			key: attrKey
+			// Keep the independently authored per-use requirement outside the
+			// defining owner's attribute equality proof.
+			definition: {for field, val in attr if field != "requirement_level" {(field): val}}
+		},
+	]
 	let evidence = {
 		direct:          urls
 		root_schema_url: input.root
@@ -909,8 +920,17 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	let checks = {
 		pins: [for i, url in urls {url & branches[i].schema_url}]
 		exactCatalogs: list.SortStrings(urls) & list.SortStrings([for url, _ in input.catalogs {url}])
-		disjoint: [for url in urls {url}, for branch in branches {branch.direct[0]}] & list.UniqueItems()
-		noSupersession: list.SortStrings(disjoint) & selectedGraph.closure
+		distinctNodes: list.Concat([urls, leafURLs]) & list.UniqueItems()
+		noSupersession: list.SortStrings(distinctNodes) & selectedGraph.closure
+		if sharedLeaf {
+			twoOppositeRelays: 2 & len(branches)
+			oneLeaf: 1 & len(leafURLs)
+			sharedAttributeDefinitions: [
+				for i, first in uses for j, second in uses if i < j && first.key == second.key {
+					true & (first.definition == second.definition)
+				},
+			]
+		}
 		bothKinds: ["events", "metrics"] & list.SortStrings([for kind, _ in {for branch in branches {(branch.kind): true}} {kind}])
 		perKind: {
 			for kind in ["events", "metrics"] {
@@ -945,7 +965,7 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 				}
 			}
 		}
-		if checks == _|_ {error("mixed relay graph does not match the pinned disjoint topology")}
+		if len(json.Marshal(checks)) == 0 {error("mixed relay graph does not match the pinned leaf topology")}
 	}
 }
 
@@ -1820,6 +1840,7 @@ _semanticMetrics: {
 			unit:       metric.unit
 			stability:  metric.stability
 			brief:      metric.brief
+			for k, v in metric if k == "note" {(k): v}
 			for k, v in metric if k == "deprecated" || k == "annotations" {(k): v}
 			for k, refs in metric if k == "entity_associations" {
 				entity_associations: (#ResolveAssociations & {input: refs}).value
@@ -2658,8 +2679,52 @@ _semanticSpanRefinements: {
 	})
 }
 
+#PolicyEntityFacts: [string]: {
+	stability: "stable" | "development"
+	identity_keys: [...string] & list.UniqueItems()
+	description_keys: [...string] & list.UniqueItems()
+}
+#ProjectPolicyEntityFacts: {
+	input: [string]: #ResolvedEntity
+	value: #PolicyEntityFacts & close({
+		for name, entity in input {
+			(name): {
+				stability: entity.stability
+				identity_keys: list.SortStrings([for attr in entity.identity {attr.key}])
+				description_keys: list.SortStrings([for key, _ in entity.description {key}])
+			}
+		}
+	})
+}
+
+#PolicyAttributeGroupFact: {
+	stability: #V2SignalStability
+	binding_keys: [...string] & list.UniqueItems()
+	non_opt_in_bindings: [...string] & list.UniqueItems()
+}
+#PolicyAttributeGroupFacts: [string]: #PolicyAttributeGroupFact
+#ProjectPolicyAttributeGroupFacts: {
+	input: #ResolvedRegistry
+	value: #PolicyAttributeGroupFacts & close({
+		for field, groups in input if field == "attribute_groups"
+		for id, group in groups if group.declaration.visibility == "public" {
+			(id): {
+				stability: group.declaration.stability
+				binding_keys: list.SortStrings([for key, _ in group.attributes {key}])
+				non_opt_in_bindings: list.SortStrings([
+					for key, attr in group.attributes
+					// This compatibility policy only exempts the literal form.
+					if attr.requirement_level != "opt_in" {key},
+				])
+			}
+		}
+	})
+}
+
 // Export only the effective facts that the supported baseline rules compare.
 #PolicyBaselineFacts: {
+	entities: #PolicyEntityFacts
+	attribute_groups: #PolicyAttributeGroupFacts
 	events:     #PolicyEventFacts
 	attributes: #PolicyAttributeFacts
 	spans:      #PolicySpanFacts

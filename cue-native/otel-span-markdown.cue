@@ -120,6 +120,7 @@ _otelDeprecatedBadge: "![Deprecated](https://img.shields.io/badge/-deprecated-re
 	ordered: [...string]
 	attributes: [string]: _
 	scope: string
+	priorNotes: *0 | int & >=0
 	let sourceRows = [
 		for key in ordered {
 			let object = attributes[key]
@@ -134,7 +135,7 @@ _otelDeprecatedBadge: "![Deprecated](https://img.shields.io/badge/-deprecated-re
 				attribute:     source.input
 				allowRenamed:  includeRenamed
 				footnoteScope: scope
-				if source.numbered {footnoteNumber: len(earlier) + 1}
+				if source.numbered {footnoteNumber: priorNotes + len(earlier) + 1}
 				if !source.numbered {footnoteNumber: 0}
 			}
 		},
@@ -277,6 +278,7 @@ _otelDeprecatedBadge: "![Deprecated](https://img.shields.io/badge/-deprecated-re
 	let includeRenamed = allowRenamed
 	input: [string]: _
 	tableScope: string
+	priorNotes: *0 | int & >=0
 	enumAnchors: [string]: string
 	let attrs = {
 		for attributeKey, value in input {
@@ -291,7 +293,8 @@ _otelDeprecatedBadge: "![Deprecated](https://img.shields.io/badge/-deprecated-re
 		less: a < b || (a == b && x < y)
 	})
 	let original = {for key, item in attrs {(key): item.attribute}}
-	let layout = #OtelNumberedAttributes & {ordered: chosenOrder, attributes: original, scope: tableScope, allowRenamed: includeRenamed}
+	let notesBeforeTable = priorNotes
+	let layout = #OtelNumberedAttributes & {ordered: chosenOrder, attributes: original, scope: tableScope, allowRenamed: includeRenamed, priorNotes: notesBeforeTable}
 	text: strings.Join([
 		if len(chosenOrder) > 0 {
 			"**Attributes:**\n\n" +

@@ -24,6 +24,7 @@ import "list"
 	unit:               string & !=""
 	stability:          #V2SignalStability
 	brief:              string & !=""
+	note?:              string
 	requirement_level?: #SignalRequirement
 	attributes: *[] | #GroupEntries
 }
@@ -184,6 +185,7 @@ registry: {
 				stability:  m.stability
 				brief:      m.brief
 				if m.requirement_level != _|_ {requirement_level: m.requirement_level}
+				if m.note != _|_ {note: m.note}
 				for k, v in m if k == "deprecated" {(k): v}
 				for k, refs in m if k == "entity_associations" {(k): refs}
 				for key, value in m if key == "annotations" {(key): value}

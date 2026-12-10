@@ -1,9 +1,10 @@
 # Bounded mixed-kind relay selectors
 
 Use this lane to import base metrics and base events from two to four staged
-published relays, at most two per kind. Each relay must have one distinct
+published relays, at most two per kind. Each relay must have one
 dependency-free leaf and offer only metrics or only events; both kinds must
-be represented.
+be represented. Leaves must be disjoint except for one mixed pair of exactly
+two relays pointing to the same leaf.
 This does not discover packages or resolve an arbitrary graph.
 
 Use `read-mixed-relay.sh metrics METRIC_RELAY_PACKAGE METRIC_LEAF_PACKAGE` and
@@ -44,6 +45,14 @@ agree. Unselected rivals do not block unrelated imports. The same attribute key 
 have distinct types, values and owners across different signals without
 unifying those definitions. The four-relay qualification verifies this in both
 direct pin orders without treating wire catalog indices as stable identities.
+
+The two-relay shared leaf has one owner for each common attribute key.
+Every staged use of a common key must agree on the complete definition;
+its per-signal binding requirement may differ. Publication reuses one
+owner-qualified catalog row without making the attribute a new root declaration.
+The opposite-kind pair and both pin orders are covered by
+`test-mixed-relay-shared-leaf.sh`, including disagreement, wrong owner and
+relay-as-leaf refusals.
 
 The lane rejects other dependency modes in the same root. It does not qualify
 mixed-kind offers on a single relay, multi-hop leaves, version supersession, or

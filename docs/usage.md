@@ -522,7 +522,7 @@ Includes: Flexible input ingestion, configurable assessment, and template-based 
 * `--cue-file <CUE_FILE>` — Standalone CUE source for local JSON span replay (repeat for multiple files)
 * `--cue-skip-live-advice` — Acknowledge that CUE replay omits bundled and custom Rego live advice
 * `--cue-otlp-spans` — Admit a bounded loopback OTLP stream of scalar spans with optional context against a frozen CUE model
-* `--cue-illegal-namespace-advice` — Enable CUE illegal-namespace advice during replay; do not invoke Rego
+* `--cue-illegal-namespace-advice` — Enable CUE illegal-namespace advice for span attributes in replay or loopback OTLP; no Rego
 * `--cue-invalid-attribute-format-advice` — Enable CUE invalid attribute name formatting advice for local scalar span replay
 * `--cue-namespace-shape-advice` — Enable CUE missing and extended namespace advice for local scalar span replay
 * `-p`, `--policy <POLICIES>` — Optional list of policy files or directories to check against the files of the semantic convention registry.  If a directory is provided all `.rego` files in the directory will be loaded

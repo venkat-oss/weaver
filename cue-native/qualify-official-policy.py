@@ -7,10 +7,16 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from runpy import run_path
 import shutil
 import subprocess
 import tarfile
 import tempfile
+
+# The qualification checkout must remain clean even with bytecode caching enabled.
+qualify_association = run_path(str(Path(__file__).with_name("association_resolution_evidence.py")))[
+    "qualify_association"
+]
 
 
 def require(condition, message):
@@ -123,6 +129,12 @@ def qualify(row, binary, corpus, fixture, evidence):
 
 
 NATIVE_POLICIES = {
+    "native_typed_association_resolution": {
+        "cases": {"entity_associations/nested_entity_association",
+                  "entity_associations/valid_entity_association"},
+        "rules": [],
+        "baseline": False,
+    },
     "native_signal_binding_stability_policy": {
         "cases": {
             "stability/attribute_group_experimental_attribute",
@@ -143,6 +155,14 @@ NATIVE_POLICIES = {
         "rules": ["enum_member_stability"],
         "baseline": False,
     },
+    "native_entity_compatibility": {
+        "cases": {"backwards-compatibility/entities"},
+        "rules": ["entity_compatibility"],
+    },
+    "native_attribute_group_compatibility": {
+        "cases": {"backwards-compatibility/attribute_groups"},
+        "rules": ["attribute_group_compatibility"],
+    },
     "native_attribute_compatibility_policy": {
         "cases": {"backwards-compatibility/attribute"},
         "rules": ["attribute_compatibility"],
@@ -154,6 +174,21 @@ NATIVE_POLICIES = {
     "native_metric_policy": {
         "cases": {"backwards-compatibility/metrics", "backwards-compatibility/metric_refinement_exceptions"},
         "rules": ["metric_binding_additions", "metric_removals", "metric_shape_changes", "metric_stability_changes"],
+    },
+    "native_signal_constant_policy": {
+        "cases": {"naming_conventions/metric_constant_collision", "naming_conventions/span_constant_collision"},
+        "rules": ["signal_constant_collisions"],
+        "baseline": False,
+    },
+    "native_attribute_constant_policy": {
+        "cases": {"naming_conventions/attribute_constant_collision"},
+        "rules": ["attribute_constant_collisions"],
+        "baseline": False,
+    },
+    "native_enum_member_collision_policy": {
+        "cases": {"naming_conventions/enum_member_constant_collision", "naming_conventions/enum_member_value_collision"},
+        "rules": ["enum_member_collisions"],
+        "baseline": False,
     },
     "native_metric_brief_period_policy": {
         "cases": {"naming_conventions/metric_brief_period"},
@@ -319,7 +354,8 @@ def main():
     source = Path(__file__).resolve().parent
     proof_source_hashes = {
         name: digest(source / name)
-        for name in ("registry.cue", "import-v2.cue", "materialized.cue", "package-policy.cue", "policy-baseline.cue")
+        for name in ("registry.cue", "import-v2.cue", "materialized.cue", "package-policy.cue",
+                     "policy-baseline.cue", "association_resolution_evidence.py")
     }
     evidence = options.evidence.resolve()
     evidence.mkdir(parents=True)
@@ -357,8 +393,11 @@ def main():
             require(matches["stock"]["cases"] == matches["current_legacy"]["cases"],
                     "same-candidate legacy differs from stock; explicit reviewed normalization needed")
         native = [
-            qualify_native(row, native_binary, native_cue, source, corpus,
-                                 discovered[row["id"]], evidence / "native")
+            qualify_association(row, stock, native_binary, native_cue, corpus,
+                                discovered[row["id"]], evidence / "native")
+            if native_cue and row["native_mapping"] == "native_typed_association_resolution"
+            else qualify_native(row, native_binary, native_cue, source, corpus,
+                                discovered[row["id"]], evidence / "native")
             if native_cue and row["id"] in NATIVE_MAPPINGS
             else {"id": row["id"], "mapping": row["native_mapping"], "status": "not_run"}
             for row in cases

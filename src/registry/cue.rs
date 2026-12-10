@@ -277,7 +277,9 @@ impl CueRegistry {
             format!("package registry\n_liveAdviceAttributeKeys: close({encoded})\n"),
         )
         .map_err(cue_error)?;
-        self.paths.push(path);
+        if !self.paths.contains(&path) {
+            self.paths.push(path);
+        }
         Ok(())
     }
 

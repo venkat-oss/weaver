@@ -55,9 +55,12 @@ by digest rather than claiming it tied to a Git source SHA.
 `qualify-official-policy.py` now locks the exact fixture IDs and records raw
 streams and outcomes per lane. See `testdata/official-policy/README.md`.
 `--require-native` deliberately fails until the complete corpus is mapped.
-The native lane maps 17 untouched cases: seven compatibility cases (events,
-metrics, spans and attributes), two metric naming cases, and eight stability
-cases (signal or group maturity, enum members, and scoped exceptions).
+The native lane maps 26 untouched cases: nine compatibility cases, seven
+naming cases, eight stability cases, and two typed association cases. The
+association rows qualify the shared resolver rather than duplicate the legacy
+string-only policy. Their negative control rejects an unresolved nested leaf
+before creating or replacing package files; stock warning streams are kept
+separately from finding parity.
 The canonical attribute-level contract retains explained requirements.
 Stability exempts both opt-in forms; the pinned compatibility rule distinguishes
 the literal form from explained opt-in. A row counts only

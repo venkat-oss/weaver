@@ -167,7 +167,7 @@ _resolvedMetrics: [
 			unit:       m.unit
 			stability:  m.stability
 			brief:      m.brief
-			for k, v in m if k == "deprecated" || k == "annotations" {(k): v}
+			for k, v in m if k == "deprecated" || k == "annotations" || k == "note" {(k): v}
 
 			// A missing source requirement defaults at use time but is omitted on wire.
 			for field, value in resolvedRegistry.explicit_requirements.metrics[n] if field == "requirement_level" {

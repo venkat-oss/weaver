@@ -7,11 +7,15 @@ import (
 	"strings"
 )
 
+// Mixed OTel pages use their own heading and name validation. Skip the
+// unrelated compact projection in that lane, including during cue vet.
+_enableCompactMetricMarkdown: *true | bool
+
 #MetricName: string & =~"^[a-z][a-z0-9]*(\\.[a-z][a-z0-9_]*)+$"
-markdownMetricNames: [for metric in materialized.metrics {metric.name & #MetricName}]
+markdownMetricNames: [for metric in materialized.metrics if _enableCompactMetricMarkdown {metric.name & #MetricName}]
 
 _markdownGroups: {
-	for metric in materialized.metrics {
+	for metric in materialized.metrics if _enableCompactMetricMarkdown {
 		let name = metric.name & #MetricName
 		let root = strings.Split(name, ".")[0]
 		(root): (name): metricSnippets["registry.metrics."+name]
@@ -30,7 +34,7 @@ metricMarkdown: {
 
 // Exact metric markers use the same row as the namespace page.
 metricSnippets: {
-	for metric in materialized.metrics {
+	for metric in materialized.metrics if _enableCompactMetricMarkdown {
 		let name = metric.name & #MetricName
 		("registry.metrics." + name): "- `\(name)` - \(metric.brief)\n"
 	}

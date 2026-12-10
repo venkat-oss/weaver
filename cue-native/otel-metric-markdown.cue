@@ -10,6 +10,8 @@ import (
 // Stock markdown.omit_enum_table is display metadata. The canonical
 // attribute use remains enum-typed and retains its resolved examples.
 otelMetricMarkdown: {
+	// Exact stock mode retains duplicate overview slugs; footnote IDs still use full names.
+	allowDuplicateAnchors: *false | bool
 	omitEnumTable: [#OtelSpanDocKey]: [#OtelSpanDocKey]: true
 }
 
@@ -50,9 +52,12 @@ _otelDocumentedMetrics: {
 	if current.provenance != _|_ || len([for key, value in current if key == "entity_associations" for item in value {item}]) > 0 {
 		body: error("imported metrics and metric entity associations are outside this OTel Markdown scope")
 	}
-	if len([for key, value in current if key == "note" if strings.TrimSpace(value) != "" {value}]) > 0 {
-		body: error("metric-level notes are outside this OTel Markdown scope")
-	}
+	let metricNotes = [for key, value in current if key == "note" if value != "" {
+		#OtelNotePart & {label: "Note", input: value}
+	}]
+	let noteID = "metric.\(current.name)-note-1"
+	let noteMarker = strings.Join([for _ in metricNotes {" [[1]](#\(noteID))"}], "")
+	let renderedNote = strings.Join([for item in metricNotes {"\n<a id=\"\(noteID)\"></a>**[1]:**\(item.separator)\(item.text)\n"}], "")
 	let instrument = {counter: "Counter", updowncounter: "UpDownCounter", gauge: "Gauge", histogram: "Histogram"}[current.instrument]
 	let attributes = {
 		for key, use in current.attributes {
@@ -61,12 +66,12 @@ _otelDocumentedMetrics: {
 		}
 	}
 	let unit = current.unit & =~"^[^\\x60|\\n\\r]+$"
-	let attrTable = (#OtelSignalAttributeTable & {input: attributes, tableScope: "metric.\(current.name)"}).text
+	let attrTable = (#OtelSignalAttributeTable & {input: attributes, tableScope: "metric.\(current.name)", priorNotes: len(metricNotes)}).text
 	body: "## \(heading.text)\n\n" +
 		"| Name | Instrument Type | Unit (UCUM) | Description | Stability | Entity Associations |\n" +
 		"| -------- | --------------- | ----------- | -------------- | --------- | ------ |\n" +
-		"| `\(current.name)` | \(instrument) | `\(unit)` | \(cell) | \(badge) |  |\n\n" +
-		"**Requirement Level:** \(_otelSpanRequirements[current.requirement_level].label)\n" +
+		"| `\(current.name)` | \(instrument) | `\(unit)` | \(cell)\(noteMarker) | \(badge) |  |\n\n" +
+		"**Requirement Level:** \(_otelSpanRequirements[current.requirement_level].label)\n" + renderedNote +
 		strings.Join([if attrTable != "" {"\n" + attrTable}, if attrTable == "" {"\n\n"}], "")
 }
 
@@ -79,7 +84,7 @@ _otelMetricNamespaces: {
 	let ns = namespace
 	let ids = list.SortStrings([for id, metric in _otelDocumentedMetrics if strings.Split(metric.name, ".")[0] == ns.id {id}])
 	let rows = [for id in ids {#OtelMetricPageRow & {metric: _otelDocumentedMetrics[id]}}]
-	if len(ids) > 0 if ([for row in rows {row.anchor}] & list.UniqueItems()) == _|_ {
+	if !otelMetricMarkdown.allowDuplicateAnchors if len(ids) > 0 if ([for row in rows {row.anchor}] & list.UniqueItems()) == _|_ {
 		text: error("metric headings must have unique anchors in namespace \(ns.id)")
 	}
 	text: (#OtelPageHeader & {template: "metric_namespace"}).text +

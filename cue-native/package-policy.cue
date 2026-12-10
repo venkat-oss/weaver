@@ -28,6 +28,9 @@ packagePolicy: close({
 	enum_member_stability:       *false | bool
 	metric_brief_period:         *false | bool
 	metric_namespace_collisions: *false | bool
+	signal_constant_collisions: *false | bool
+	attribute_constant_collisions: *false | bool
+	enum_member_collisions: *false | bool
 	span_removals:               *false | bool
 	metric_shape_changes:        *false | bool
 	metric_removals:             *false | bool
@@ -38,6 +41,8 @@ packagePolicy: close({
 	event_stability_changes:     *false | bool
 	attribute_type_changes:      *false | bool
 	attribute_compatibility:     *false | bool
+	entity_compatibility: *false | bool
+	attribute_group_compatibility: *false | bool
 	exclude: *[] | [...#MetricFindingException]
 })
 
@@ -80,6 +85,8 @@ requiredPolicyBaselineRules: [
 	if packagePolicy.metric_binding_additions {"metric_binding_additions"},
 	if packagePolicy.attribute_type_changes {"attribute_type_changes"},
 	if packagePolicy.attribute_compatibility {"attribute_compatibility"},
+	if packagePolicy.entity_compatibility {"entity_compatibility"},
+	if packagePolicy.attribute_group_compatibility {"attribute_group_compatibility"},
 	if packagePolicy.event_binding_removals {"event_binding_removals"},
 	if packagePolicy.event_removals {"event_removals"},
 	if packagePolicy.event_stability_changes {"event_stability_changes"},
@@ -90,6 +97,7 @@ policyPreflight: {
 }
 _policy_has_enabled_rules: true & (len(packagePolicy.forbidden_required_metric_attributes) > 0 ||
 	len(requiredPolicyBaselineRules) != 0 ||
+	packagePolicy.signal_constant_collisions || packagePolicy.attribute_constant_collisions || packagePolicy.enum_member_collisions ||
 	packagePolicy.metric_brief_period || packagePolicy.metric_namespace_collisions ||
 				packagePolicy.signal_binding_stability || packagePolicy.enum_member_stability)
 _policy_requires_CUE_baseline: true & (len(requiredPolicyBaselineRules) == 0 || _policyBaselineFacts != _|_)
@@ -487,8 +495,109 @@ _metricNamespaceCollisionFindings: [
 	},
 ]
 
+// Generated constant collisions are per signal kind, not global across kinds.
+// The canonical snapshot does not admit arbitrary annotations; accepted
+// projections with an explicit exclusion do not enter the collision buckets.
+#ConstantExcluded: {
+	input: {...}
+	value: len([
+		for k, v in input if k == "annotations"
+		for namespace, entries in v if namespace == "code_generation"
+		for option, flag in entries if option == "exclude" if flag == true {true},
+	]) > 0
+}
+#ConstantCandidates: {
+	input: [string]: {...}
+	buckets: {
+		for name, signal in input
+		if !(#ConstantExcluded & {input: signal}).value {
+			(strings.Replace(name, ".", "_", -1)): {(name): true}
+		}
+	}
+}
+_signalConstantFindings: [
+	if packagePolicy.signal_constant_collisions
+	for kind, signals in {
+		metric: resolvedRegistry.metrics
+		event:  resolvedRegistry.events
+		entity: resolvedRegistry.entities
+		span:   resolvedRegistry.spans
+	}
+	let buckets = (#ConstantCandidates & {input: signals}).buckets
+	for constant in list.SortStrings([for key, _ in buckets {key}])
+	let names = list.SortStrings([for key, _ in buckets[constant] {key}])
+	for name in names for other in names if name != other {
+		id: "naming_convention_\(kind)_constant_collision"
+		context: {colliding_name: other, constant_name: constant}
+		message:     "\(kind) '\(name)' has the same constant name '\(constant)' as '\(other)'."
+		level:       "violation"
+		signal_type: kind
+		signal_name: name
+	},
+]
+_attributeConstantFindings: [
+	if packagePolicy.attribute_constant_collisions
+	let buckets = (#ConstantCandidates & {input: resolvedRegistry.attributes.local}).buckets
+	for constant in list.SortStrings([for key, _ in buckets {key}])
+	let names = list.SortStrings([for key, _ in buckets[constant] {key}])
+	for name in names for other in names if name != other {
+		id: "naming_convention_attribute_constant_collision"
+		context: {attribute_key: name, colliding_attribute_key: other, constant_name: constant}
+		message: "Attribute '\(name)' has the same constant name '\(constant)' as '\(other)'."
+		level:   "violation"
+	},
+]
+#EnumCollisionFinding: {
+	attribute: string
+	member:    string
+	text:      string
+	finding: {
+		id: "naming_convention_enum_member_collision"
+		context: {attribute_key: attribute, member_id: member}
+		message: text
+		level:   "violation"
+	}
+}
+_enumConstantFindings: [
+	if packagePolicy.enum_member_collisions
+	for name in list.SortStrings([for key, _ in resolvedRegistry.attributes.local {key}])
+	let attr = resolvedRegistry.attributes.local[name]
+	if (attr.type & #EnumType) != _|_
+	let members = {for member in attr.type.members {(member.id): member}}
+	let buckets = (#ConstantCandidates & {input: members}).buckets
+	for constant in list.SortStrings([for key, _ in buckets {key}])
+	let entries = list.SortStrings([for key, _ in buckets[constant] {key}])
+	if len(entries) > 1
+	for id in entries {
+		(#EnumCollisionFinding & {
+			attribute: name
+			member:    id
+			text:      "Member with constant name '\(constant)' (id '\(id)') is defined more than once on attribute '\(name)'. Member constant names must be unique."
+		}).finding
+	},
+]
+_enumValueFindings: [
+	if packagePolicy.enum_member_collisions
+	for name in list.SortStrings([for key, _ in resolvedRegistry.attributes.local {key}])
+	let attr = resolvedRegistry.attributes.local[name]
+	if (attr.type & #EnumType) != _|_
+	let members = [for member in attr.type.members if member.deprecated == _|_ {member}]
+	for observed in members
+	if len([for other in members if other.value == observed.value {true}]) > 1 {
+		(#EnumCollisionFinding & {
+			attribute: name
+			member:    observed.id
+			text:      "Member with value '\(observed.value)' (id '\(observed.id)') is defined more than once on attribute '\(name)'. Member values must be unique."
+		}).finding
+	},
+]
+// Duplicate enum IDs already fail canonical resolution; no policy can
+// manufacture the legacy post-resolution findings for such invalid input.
+_namingConventionFindings: list.Concat([
+	_signalConstantFindings, _attributeConstantFindings, _enumConstantFindings, _enumValueFindings,
+])
+
 // Compare effective binding requirements and stability from the CUE snapshot.
-// Only plain opt_in is currently admitted by the shared authoring contract.
 _policyStabilityRank: {development: 1, alpha: 2, beta: 3, release_candidate: 4, stable: 5}
 
 #PolicySignalStabilityInput: {
@@ -584,9 +693,103 @@ _enumMemberStabilityFindings: [
 	},
 ]
 
+// Base entity rules; only base authored entities are admitted here. The
+// pinned refinement exception fixture is separate and not yet qualified.
+_entityCompatibilityFindings: [
+	if packagePolicy.entity_compatibility
+	let current = (#ProjectPolicyEntityFacts & {input: resolvedRegistry.entities}).value
+	for name in list.SortStrings([for key, _ in _policyBaselineFacts.entities {key}])
+	if current[name] == _|_ {
+		id: "compatibility_entity_missing"
+		context: {}
+		message: "Entity '\(name)' no longer exists in semantic conventions"
+		level: "violation"
+		signal_type: "entity"
+		signal_name: name
+	},
+	if packagePolicy.entity_compatibility
+	let current = (#ProjectPolicyEntityFacts & {input: resolvedRegistry.entities}).value
+	for name in list.SortStrings([for key, _ in _policyBaselineFacts.entities {key}])
+	let previous = _policyBaselineFacts.entities[name]
+	if previous.stability == "stable" && current[name] != _|_
+	for section in ["identity", "description"]
+	let field = section + "_keys"
+	let missing = [for key in previous[field] if !list.Contains(current[name][field], key) {key}]
+	if len(missing) > 0 {
+		let formatted = strings.Join([for key in missing {json.Marshal(key)}], ", ")
+		id: "compatibility_entity_missing_attribute"
+		context: (section+"_missing_attributes"): missing
+		message: "Entity '\(name)' cannot remove attributes from \(section) (missing '{\(formatted)}')"
+		level: "violation"
+		signal_type: "entity"
+		signal_name: name
+	},
+	if packagePolicy.entity_compatibility
+	let current = (#ProjectPolicyEntityFacts & {input: resolvedRegistry.entities}).value
+	for name in list.SortStrings([for key, _ in _policyBaselineFacts.entities {key}])
+	let previous = _policyBaselineFacts.entities[name]
+	if previous.stability == "stable" && current[name] != _|_
+	let added = [for key in current[name].identity_keys if !list.Contains(previous.identity_keys, key) {key}]
+	if len(added) > 0 {
+		let formatted = strings.Join([for key in added {json.Marshal(key)}], ", ")
+		id: "compatibility_entity_changed_identity"
+		context: added_attributes: added
+		message: "Entity '\(name)' cannot change identity. (Found new attributes '{\(formatted)}')"
+		level: "violation"
+		signal_type: "entity"
+		signal_name: name
+	},
+]
+
+_attributeGroupCompatibilityFindings: [
+	if packagePolicy.attribute_group_compatibility
+	let current = (#ProjectPolicyAttributeGroupFacts & {input: resolvedRegistry}).value
+	for name in list.SortStrings([for key, _ in _policyBaselineFacts.attribute_groups {key}])
+	for finding in (#PolicyAttributeGroupChange & {
+			id: name
+			before: _policyBaselineFacts.attribute_groups[name]
+			after: [for id, group in current if id == name {group}]
+		}).findings {finding},
+]
+#PolicyAttributeGroupChange: {
+	id: string
+	let groupID = id
+	before: #PolicyAttributeGroupFact
+	after: [] | [#PolicyAttributeGroupFact]
+	findings: [
+		if len(after) == 0 {
+			id: "compatibility_attribute_group_removed"
+			context: attribute_group_id: groupID
+			message: "Attribute group '\(groupID)' no longer exists in semantic conventions"
+		},
+		if len(after) == 1 && before.stability == "stable"
+		if after[0].stability != "stable" {
+			id: "compatibility_attribute_group_changed_stability"
+			context: attribute_group_id: groupID
+			message: "Attribute group '\(groupID)' cannot change from stable"
+		},
+		if len(after) == 1 && before.stability == "stable"
+		let missing = [for key in before.binding_keys if !list.Contains(after[0].binding_keys, key) {key}]
+		if len(missing) != 0 {
+			let formatted = strings.Join([for key in missing {json.Marshal(key)}], ", ")
+			id: "compatibility_attribute_group_dropped_attributes"
+			context: {attribute_group_id: groupID, missing_attributes: missing}
+			message: "Attribute group '\(groupID)' cannot remove attributes (missing '{\(formatted)}')"
+		},
+		if len(after) == 1 && before.stability == "stable"
+		let added = [for key in after[0].non_opt_in_bindings if !list.Contains(before.non_opt_in_bindings, key) {key}]
+		if len(added) != 0 {
+			let formatted = strings.Join([for key in added {json.Marshal(key)}], ", ")
+			id: "compatibility_attribute_group_added_attributes"
+			context: {attribute_group_id: groupID, added_attributes: added}
+			message: "Attribute group '\(groupID)' cannot add required/recommended attributes (added '{\(formatted)}')"
+		},
+	] & [...{level: "violation", signal_type: "attribute_group", signal_name: groupID}]
+}
+
 packageFindings: {
 	if _policyNameGlobReady && _policyNameGlobBound && _policy_requires_CUE_baseline {
-		list.Concat([[
+		list.Concat([_namingConventionFindings, [
 			for f in _rawPackageFindings
 			if len([
 				for index, exception in packagePolicy.exclude
@@ -606,6 +809,6 @@ packageFindings: {
 				]
 				if len(matches) != 0 {true}
 			]) == 0 {f},
-		], _spanRemovalFindings, _spanRetainedCompatibilityFindings, _metricShapeFindings, _metricBindingAdditionFindings, _attributeTypeFindings, _attributeCompatibilityFindings, _eventBindingRemovalFindings, _eventRemovalFindings, _eventStabilityFindings, _metricRemovalFindings, _metricStabilityFindings, _metricBriefPeriodFindings, _metricNamespaceCollisionFindings, _signalBindingStabilityFindings, _enumMemberStabilityFindings])
+		], _spanRemovalFindings, _spanRetainedCompatibilityFindings, _metricShapeFindings, _metricBindingAdditionFindings, _attributeTypeFindings, _attributeCompatibilityFindings, _eventBindingRemovalFindings, _eventRemovalFindings, _eventStabilityFindings, _metricRemovalFindings, _metricStabilityFindings, _metricBriefPeriodFindings, _metricNamespaceCollisionFindings, _signalBindingStabilityFindings, _enumMemberStabilityFindings, _entityCompatibilityFindings, _attributeGroupCompatibilityFindings])
 	}
 }

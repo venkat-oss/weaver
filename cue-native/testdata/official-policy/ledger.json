@@ -22,7 +22,7 @@
       "status": 1,
       "findings": 4,
       "diagnostic_rows": 5,
-      "native_mapping": "unported"
+      "native_mapping": "native_attribute_group_compatibility"
     },
     {
       "id": "backwards-compatibility/entities",
@@ -30,7 +30,7 @@
       "status": 1,
       "findings": 4,
       "diagnostic_rows": 7,
-      "native_mapping": "unported"
+      "native_mapping": "native_entity_compatibility"
     },
     {
       "id": "backwards-compatibility/entity_refinement_exceptions",
@@ -94,7 +94,7 @@
       "status": 0,
       "findings": 0,
       "diagnostic_rows": 4,
-      "native_mapping": "unported"
+      "native_mapping": "native_typed_association_resolution"
     },
     {
       "id": "entity_associations/valid_entity_association",
@@ -102,7 +102,7 @@
       "status": 0,
       "findings": 0,
       "diagnostic_rows": 3,
-      "native_mapping": "unported"
+      "native_mapping": "native_typed_association_resolution"
     },
     {
       "id": "naming_conventions/all_valid",
@@ -126,7 +126,7 @@
       "status": 1,
       "findings": 2,
       "diagnostic_rows": 3,
-      "native_mapping": "unported"
+      "native_mapping": "native_attribute_constant_policy"
     },
     {
       "id": "naming_conventions/enum_member_constant_collision",
@@ -134,7 +134,7 @@
       "status": 1,
       "findings": 2,
       "diagnostic_rows": 3,
-      "native_mapping": "unported"
+      "native_mapping": "native_enum_member_collision_policy"
     },
     {
       "id": "naming_conventions/enum_member_id_collision",
@@ -150,7 +150,7 @@
       "status": 1,
       "findings": 2,
       "diagnostic_rows": 3,
-      "native_mapping": "unported"
+      "native_mapping": "native_enum_member_collision_policy"
     },
     {
       "id": "naming_conventions/metric_brief_period",
@@ -166,7 +166,7 @@
       "status": 1,
       "findings": 2,
       "diagnostic_rows": 5,
-      "native_mapping": "unported"
+      "native_mapping": "native_signal_constant_policy"
     },
     {
       "id": "naming_conventions/metric_namespace_collision",
@@ -198,7 +198,7 @@
       "status": 1,
       "findings": 2,
       "diagnostic_rows": 5,
-      "native_mapping": "unported"
+      "native_mapping": "native_signal_constant_policy"
     },
     {
       "id": "naming_conventions/unbounded_attribute_required",

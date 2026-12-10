@@ -8,6 +8,7 @@ import (
 )
 
 _otelMixedMode: true
+_enableCompactMetricMarkdown: false
 
 // The stock default view omits deprecated definitions without removing them
 // from the resolved registry. The existing per-kind renderers retain their
@@ -71,9 +72,10 @@ _otelSignalNamespaces: {
 	briefs: [string]: string
 	link:  string
 	label: "Name" | "Type"
+	allowDuplicateAnchors: *false | bool
 	let ids = list.SortStrings([for k, _ in rows {k}])
 	let anchors = {for id in ids { let key = id, (id): (#OtelSignalHeading & {id: key}).anchor}}
-	if len(ids) > 0 if ([for id in ids {anchors[id]}] & list.UniqueItems()) == _|_ {
+	if !allowDuplicateAnchors if len(ids) > 0 if ([for id in ids {anchors[id]}] & list.UniqueItems()) == _|_ {
 		text: error("OTel signal index anchors must be unique")
 	}
 	text: "| \(label) | Stability | Description |\n| --- | --- | --- |\n" +
@@ -96,7 +98,7 @@ otelMixedPages: {
 			}
 		}
 	}
-	if len(registry.span_refinements)+len(registry.metric_refinements)+len(registry.event_refinements)+len(registry.entity_refinements)+len(_publicAttributeGroups)+len(resolvedRegistry.dependencies.observed) > 0 {
+	if len(registry.span_refinements)+len(registry.metric_refinements)+len(registry.event_refinements)+len(registry.entity_refinements)+len(resolvedRegistry.dependencies.observed) > 0 {
 		index: error("mixed OTel Markdown supports local base signals and attributes only")
 	}
 	let nsIDs = list.SortStrings([for id, _ in _otelSignalNamespaces {id}])
@@ -119,6 +121,7 @@ otelMixedPages: {
 				anchor: strings.ToLower(name)
 				let view = #OtelOverview & {
 					label: kind.label
+					allowDuplicateAnchors: name == "Metrics" && otelMetricMarkdown.allowDuplicateAnchors
 					link:  "\(ns.url)/\(kind.page)"
 					rows: {for id, item in signals {(id): item.stability}}
 					briefs: {for id, item in signals {(id): item.brief}}
