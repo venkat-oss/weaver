@@ -1,0 +1,21 @@
+groups:
+  - id: attribute_group.lab.base
+    type: attribute_group
+    visibility: public
+    brief: Base group.
+    note: Parent group note.
+    stability: stable
+    attributes:
+      - id: lab.code
+        type: string
+        brief: Code field.
+        note: Base field note.
+        stability: stable
+        examples: ["a", "b"]
+        requirement_level: required
+      - id: lab.keep
+        type: string
+        brief: Inherited field.
+        stability: stable
+        examples: ["retained"]
+        requirement_level: opt_in

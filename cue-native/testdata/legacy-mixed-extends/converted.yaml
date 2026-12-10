@@ -1,0 +1,37 @@
+file_format: definition/2
+attributes:
+  - key: lab.code
+    type: string
+    brief: Code field.
+    note: Base field note.
+    stability: stable
+    examples: ["a", "b"]
+  - key: lab.keep
+    type: string
+    brief: Inherited field.
+    stability: stable
+    examples: ["retained"]
+attribute_groups:
+  - id: lab.base
+    visibility: public
+    brief: Base group.
+    note: Parent group note.
+    stability: stable
+    attributes:
+      - ref: lab.code
+        requirement_level: required
+      - ref: lab.keep
+        requirement_level: opt_in
+  - id: lab.child
+    visibility: public
+    brief: Child group.
+    stability: stable
+    attributes:
+      - ref_group: lab.base
+      - ref: lab.code
+        note: Child field note.
+        examples: ["b", "a"]
+      - ref: lab.keep
+        requirement_level: required
+      - ref: lab.extra
+        requirement_level: recommended

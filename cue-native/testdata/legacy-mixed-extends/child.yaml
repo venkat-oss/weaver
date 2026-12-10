@@ -1,0 +1,15 @@
+groups:
+  - id: attribute_group.lab.child
+    type: attribute_group
+    extends: attribute_group.lab.base
+    visibility: public
+    brief: Child group.
+    stability: stable
+    attributes:
+      - ref: lab.code
+        note: Child field note.
+        examples: ["b", "a"]
+      - ref: lab.keep
+        requirement_level: required
+      - ref: lab.extra
+        requirement_level: recommended

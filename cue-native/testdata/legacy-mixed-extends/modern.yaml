@@ -1,0 +1,7 @@
+file_format: definition/2
+attributes:
+  - key: lab.extra
+    type: string
+    brief: Additional field.
+    stability: stable
+    examples: ["modern-example"]
