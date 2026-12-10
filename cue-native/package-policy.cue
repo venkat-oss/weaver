@@ -24,6 +24,8 @@ import (
 packagePolicy: close({
 	forbidden_required_metric_attributes: {[string]: true}
 	span_retained_compatibility: *false | bool
+	signal_binding_stability:    *false | bool
+	enum_member_stability:       *false | bool
 	metric_brief_period:         *false | bool
 	metric_namespace_collisions: *false | bool
 	span_removals:               *false | bool
@@ -88,7 +90,8 @@ policyPreflight: {
 }
 _policy_has_enabled_rules: true & (len(packagePolicy.forbidden_required_metric_attributes) > 0 ||
 	len(requiredPolicyBaselineRules) != 0 ||
-				packagePolicy.metric_brief_period || packagePolicy.metric_namespace_collisions)
+	packagePolicy.metric_brief_period || packagePolicy.metric_namespace_collisions ||
+				packagePolicy.signal_binding_stability || packagePolicy.enum_member_stability)
 _policy_requires_CUE_baseline: true & (len(requiredPolicyBaselineRules) == 0 || _policyBaselineFacts != _|_)
 
 _rawPackageFindings: [
@@ -484,6 +487,103 @@ _metricNamespaceCollisionFindings: [
 	},
 ]
 
+// Compare effective binding requirements and stability from the CUE snapshot.
+// Only plain opt_in is currently admitted by the shared authoring contract.
+_policyStabilityRank: {development: 1, alpha: 2, beta: 3, release_candidate: 4, stable: 5}
+
+#PolicySignalStabilityInput: {
+	signal_type: "metric" | "event" | "span" | "entity" | "attribute_group"
+	signal_name: string
+	stability:   #V2SignalStability
+	exceptions: [...string]
+	attributes: [...{
+		key:                string
+		stability:          #V2SignalStability
+		requirement_level?: #Requirement
+	}]
+}
+
+_policySignalStabilityInputs: list.Concat([
+	[
+		for m in materialized.metrics {
+			signal_type: "metric"
+			signal_name: m.name
+			stability:   m.stability
+			exceptions: [for k, a in m if k == "annotations" for n, v in a if n == "stability" for e, entries in v if e == "policy_exceptions" for entry in entries {entry}]
+			attributes: [for a in m.attributes {{key: a.key, stability: a.stability, requirement_level: a.requirement_level}}]
+		},
+	],
+	[
+		for event in materialized.events {
+			signal_type: "event"
+			signal_name: event.name
+			stability:   event.stability
+			exceptions: [for k, a in event if k == "annotations" for n, v in a if n == "stability" for e, entries in v if e == "policy_exceptions" for entry in entries {entry}]
+			attributes: [for a in event.attributes {{key: a.key, stability: a.stability, requirement_level: a.requirement_level}}]
+		},
+	],
+	[
+		for span in materialized.spans {
+			signal_type: "span"
+			signal_name: span.type
+			stability:   span.stability
+			exceptions: [for k, a in span if k == "annotations" for n, v in a if n == "stability" for e, entries in v if e == "policy_exceptions" for entry in entries {entry}]
+			attributes: [for a in span.attributes {{key: a.key, stability: a.stability, requirement_level: a.requirement_level}}]
+		},
+	],
+	[
+		for _, group in _publicAttributeGroups {
+			signal_type: "attribute_group"
+			signal_name: group.id
+			stability:   group.stability
+			exceptions: []
+			attributes: [for attrKey, a in group.attributes {{key: attrKey, stability: a.stability, requirement_level: a.requirement_level}}]
+		},
+	],
+	[
+		for entity in materialized.entities {
+			signal_type: "entity"
+			signal_name: entity.type
+			stability:   entity.stability
+			exceptions: []
+			attributes: list.Concat([
+				[for a in entity.identity {{key: a.key, stability: a.stability}}],
+				[for a in entity.description {{key: a.key, stability: a.stability, requirement_level: a.requirement_level}}],
+			])
+		},
+	],
+]) & [...#PolicySignalStabilityInput]
+
+_signalBindingStabilityFindings: [
+	if packagePolicy.signal_binding_stability
+	for signal in _policySignalStabilityInputs
+	let exception = "\(signal.signal_type)_lower_stability_attribute"
+	if !list.Contains(signal.exceptions, exception)
+	for attr in signal.attributes
+	if len([for k, v in attr if k == "requirement_level" if v == "opt_in" {true}]) == 0
+	if _policyStabilityRank[signal.stability] > _policyStabilityRank[attr.stability] {
+		id: "stability_\(exception)"
+		context: {attribute_key: attr.key, attribute_stability: attr.stability, signal_stability: signal.stability}
+		message:     "\(signal.signal_type) '\(signal.signal_name)' has stability '\(signal.stability)' which is higher than the stability '\(attr.stability)' of attribute '\(attr.key)'; lower-stability attributes are only allowed at 'opt_in' requirement level"
+		level:       "violation"
+		signal_type: signal.signal_type
+		signal_name: signal.signal_name
+	},
+]
+
+_enumMemberStabilityFindings: [
+	if packagePolicy.enum_member_stability
+	for key, attr in resolvedRegistry.attributes.local
+	if attr.type.members != _|_
+	for member in attr.type.members
+	if _policyStabilityRank[member.stability] > _policyStabilityRank[attr.stability] {
+		id: "stability_enum_member_higher_than_attribute"
+		context: {attribute_key: key, attribute_stability: attr.stability, member_id: member.id, member_stability: member.stability}
+		message: "Member '\(member.id)' of the attribute '\(key)' has stability '\(member.stability)' which is higher than the attribute stability '\(attr.stability)'"
+		level:   "violation"
+	},
+]
+
 packageFindings: {
 	if _policyNameGlobReady && _policyNameGlobBound && _policy_requires_CUE_baseline {
 		list.Concat([[
@@ -506,6 +606,6 @@ packageFindings: {
 				]
 				if len(matches) != 0 {true}
 			]) == 0 {f},
-		], _spanRemovalFindings, _spanRetainedCompatibilityFindings, _metricShapeFindings, _metricBindingAdditionFindings, _attributeTypeFindings, _attributeCompatibilityFindings, _eventBindingRemovalFindings, _eventRemovalFindings, _eventStabilityFindings, _metricRemovalFindings, _metricStabilityFindings, _metricBriefPeriodFindings, _metricNamespaceCollisionFindings])
+		], _spanRemovalFindings, _spanRetainedCompatibilityFindings, _metricShapeFindings, _metricBindingAdditionFindings, _attributeTypeFindings, _attributeCompatibilityFindings, _eventBindingRemovalFindings, _eventRemovalFindings, _eventStabilityFindings, _metricRemovalFindings, _metricStabilityFindings, _metricBriefPeriodFindings, _metricNamespaceCollisionFindings, _signalBindingStabilityFindings, _enumMemberStabilityFindings])
 	}
 }

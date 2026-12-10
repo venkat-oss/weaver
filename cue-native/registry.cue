@@ -705,13 +705,14 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	note?:              string
 	stability:          "stable" | "development"
 	requirement_level?: #SignalRequirement
-	attributes?: [{base: 0, requirement_level: #Requirement}]
+	attributes?: [{base: 0, requirement_level: #Requirement}] | [{base: 0, requirement_level: #Requirement}, {base: 1, requirement_level: #Requirement}]
 }
 #DiamondAttribute: {
 	#Attribute
 	type: #ScalarType
 	key:  string & !=""
 }
+#DiamondCatalogRow: {#DiamondAttribute, provenance?: {source: int & >=0}}
 #DiamondPackage: {
 	manifest: {
 		file_format:           "manifest/2.0"
@@ -724,9 +725,9 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 		file_format: "resolved/2.0"
 		schema_url:  #DependencyGraphURL & manifest.schema_url
 		dependencies?: [...#DependencyGraphURL]
-		attribute_catalog: [] | [{#DiamondAttribute, provenance?: {source: int & >=0}}]
+		attribute_catalog: [] | [#DiamondCatalogRow] | [#DiamondCatalogRow, #DiamondCatalogRow]
 		registry: {
-			attributes: [] | [0]
+			attributes: [] | [0] | [0, 1]
 			attribute_groups: []
 			spans: []
 			metrics: [{#DiamondMetric, provenance?: {source: int & >=0}}]
@@ -766,8 +767,8 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	}]
 	let uses = [for k, v in clean if k == "attributes" for use in v {use}]
 	let visible = {
-		for i, use in uses {
-			let base = baseAttributes[i]
+		for use in uses {
+			let base = baseAttributes[use.base]
 			(base.key): {
 				for field, val in base if field != "key" {(field): val}
 				requirement_level: use.requirement_level
@@ -777,10 +778,12 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	}
 	let checked = {
 		distinct: urls
-		// The closed wire permits either no binding or exactly one slot-zero
-		// binding. Match the authored presence, without treating catalog rows
-		// unused by the metric as additional public definitions.
-		boundCatalogCount: true & (len(p.leaf.wire.attribute_catalog) == len([for k, _ in p.leaf.wire.registry.metrics[0] if k == "attributes" {k}]))
+		// All rows must be consumed exactly once. Publication sorts by stable
+		// key, so reject reordered or duplicated catalog rows rather than
+		// silently changing their wire indices during replay.
+		boundCatalogCount: true & (len(p.leaf.wire.attribute_catalog) == len([for k, entries in p.leaf.wire.registry.metrics[0] if k == "attributes" for entry in entries {entry}]))
+		let keys = [for row in baseAttributes {row.key}]
+		canonicalCatalogOrder: keys & list.SortStrings(keys) & list.UniqueItems()
 		providerPins: [shortURL, longURL] & list.SortStrings(directURLs) | [longURL, shortURL] & list.SortStrings(directURLs)
 		noSupersession: list.SortStrings([leafURL, middleURL, shortURL, longURL]) & selected.closure
 		nodes: {

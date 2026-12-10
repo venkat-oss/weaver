@@ -55,8 +55,11 @@ by digest rather than claiming it tied to a Git source SHA.
 `qualify-official-policy.py` now locks the exact fixture IDs and records raw
 streams and outcomes per lane. See `testdata/official-policy/README.md`.
 `--require-native` deliberately fails until the complete corpus is mapped.
-The native lane maps eight untouched cases: two event, two metric and two
-span compatibility cases, plus two no-baseline metric naming cases. A row counts only
+The native lane maps 16 untouched cases: seven compatibility cases (events,
+metrics, spans and attributes), two metric naming cases, and seven stability
+cases (signal or group maturity, enum members, and the scoped exception).
+Explanation-bearing opt-in requirements remain unsupported and are not
+flattened for policy evaluation. A row counts only
 after the candidate CLI matches every finding field with verified
 policy-origin normalization, independently of the stock/legacy diagnostic
 envelopes. The direct CUE projection lane is useful for testing without a

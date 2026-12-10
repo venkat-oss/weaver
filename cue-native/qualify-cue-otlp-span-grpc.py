@@ -38,7 +38,7 @@ def main():
                     command, input=struct.pack(">BI", 0, 0), capture_output=True,
                     check=True, timeout=15,
                 ).stdout
-                assert b"grpc-status: 3\r\n" in denied and b"one%20bare%20span" in denied, denied
+                assert b"grpc-status: 3\r\n" in denied and b"exactly%20one%20span" in denied, denied
                 assert helpers["admin_json"](admin, "POST", "/stop") == {
                     "state": "stopped", "report": False,
                 }

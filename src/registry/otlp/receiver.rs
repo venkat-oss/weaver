@@ -3,6 +3,7 @@
 //! The OTLP/gRPC services and the OTLP/HTTP endpoints, as axum routers that
 //! queue exports for the checker.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -42,7 +43,7 @@ use super::grpc_stubs::proto::collector::trace::v1::trace_service_server::{
 use super::grpc_stubs::proto::collector::trace::v1::{
     ExportTraceServiceRequest, ExportTraceServiceResponse,
 };
-use super::grpc_stubs::proto::common::v1::any_value::Value;
+use super::grpc_stubs::proto::common::v1::{any_value::Value, KeyValue};
 use super::OtlpRequest;
 
 /// Export admission is separate from checking and applies before acknowledging a queue write.
@@ -64,23 +65,21 @@ fn check_cue_export(request: &OtlpRequest) -> Result<(), Status> {
     };
     let [resource] = traces.resource_spans.as_slice() else {
         return Err(Status::invalid_argument(
-            "CUE OTLP exports must contain one bare span",
+            "CUE OTLP exports must contain exactly one span",
         ));
     };
     let [scope] = resource.scope_spans.as_slice() else {
         return Err(Status::invalid_argument(
-            "CUE OTLP exports must contain one bare span",
+            "CUE OTLP exports must contain exactly one span",
         ));
     };
     let [span] = scope.spans.as_slice() else {
         return Err(Status::invalid_argument(
-            "CUE OTLP exports must contain one bare span",
+            "CUE OTLP exports must contain exactly one span",
         ));
     };
-    if resource.resource.is_some()
-        || !resource.schema_url.is_empty()
+    if !resource.schema_url.is_empty()
         || scope.scope.is_some()
-        || !scope.schema_url.is_empty()
         || !span.events.is_empty()
         || !span.links.is_empty()
         || span.dropped_attributes_count != 0
@@ -88,7 +87,25 @@ fn check_cue_export(request: &OtlpRequest) -> Result<(), Status> {
         || span.dropped_links_count != 0
     {
         return Err(Status::invalid_argument(
-            "CUE OTLP spans do not accept resource, scope, event, link, or dropped-item context",
+            "CUE OTLP spans do not accept resource schema URLs, explicit scopes, events, links, or dropped span items",
+        ));
+    }
+    let resource_attributes = if let Some(resource) = &resource.resource {
+        if resource.dropped_attributes_count != 0 || !resource.entity_refs.is_empty() {
+            return Err(Status::invalid_argument(
+                "CUE OTLP resources do not accept entity references or dropped attributes",
+            ));
+        }
+        resource.attributes.as_slice()
+    } else {
+        &[]
+    };
+    if scope.schema_url.len() > MAX_CUE_TEXT_BYTES
+        || resource_attributes.len() > MAX_CUE_ATTRIBUTES
+        || span.attributes.len() > MAX_CUE_ATTRIBUTES - resource_attributes.len()
+    {
+        return Err(Status::invalid_argument(
+            "CUE OTLP export exceeds the scope URL or combined attribute bounds",
         ));
     }
     if span.name.is_empty()
@@ -106,13 +123,21 @@ fn check_cue_export(request: &OtlpRequest) -> Result<(), Status> {
             .status
             .as_ref()
             .is_some_and(|status| status.message.len() > MAX_CUE_TEXT_BYTES)
-        || span.attributes.len() > MAX_CUE_ATTRIBUTES
     {
         return Err(Status::invalid_argument(
-            "CUE OTLP span exceeds the bare-span bounds",
+            "CUE OTLP span exceeds the scalar-span bounds",
         ));
     }
-    for attr in &span.attributes {
+    // The pinned ingester emits resource and schema-only scope samples before
+    // their span and binds each context to this envelope, not to the span name.
+    check_cue_attributes(resource_attributes, true)?;
+    check_cue_attributes(&span.attributes, false)?;
+    Ok(())
+}
+
+fn check_cue_attributes(attributes: &[KeyValue], unique: bool) -> Result<(), Status> {
+    let mut keys = HashSet::new();
+    for attr in attributes {
         let supported = match attr.value.as_ref().and_then(|v| v.value.as_ref()) {
             Some(Value::StringValue(value)) => value.len() <= MAX_CUE_TEXT_BYTES,
             Some(Value::IntValue(_) | Value::BoolValue(_)) => true,
@@ -121,7 +146,12 @@ fn check_cue_export(request: &OtlpRequest) -> Result<(), Status> {
         };
         if attr.key.is_empty() || attr.key.len() > MAX_CUE_TEXT_BYTES || !supported {
             return Err(Status::invalid_argument(
-                "CUE OTLP spans require bounded, nonempty attribute keys and scalar values",
+                "CUE OTLP requires bounded, nonempty attribute keys and scalar values",
+            ));
+        }
+        if unique && (attr.key_strindex != 0 || !keys.insert(attr.key.as_str())) {
+            return Err(Status::invalid_argument(
+                "CUE OTLP resource attribute keys must be unique literal strings",
             ));
         }
     }

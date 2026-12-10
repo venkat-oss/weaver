@@ -9,6 +9,7 @@ use miette::Diagnostic;
 use weaver_common::diagnostic::DiagnosticMessages;
 use weaver_resolved_schema::v1::{attribute::Attribute, ResolvedTelemetrySchema};
 
+use crate::registry::cue::{cue_error, guard_cue_inputs, CueRegistry};
 use crate::{registry::RegistryArgs, weaver::WeaverEngine, DiagnosticArgs, ExitDirectives};
 use ratatui::{
     crossterm::{
@@ -24,7 +25,8 @@ use ratatui::{
     Frame,
 };
 use ratatui_textarea::TextArea;
-use std::io::{stdout, IsTerminal};
+use std::io::{stdout, IsTerminal, Write};
+use std::path::PathBuf;
 use weaver_common::vdir::VirtualDirectoryLoader;
 use weaver_config::{
     EffectivePolicyConfig, EffectiveRegistryConfig, EffectiveResolveConfig, WeaverConfig,
@@ -41,6 +43,11 @@ pub struct RegistrySearchArgs {
     /// resolved schema (not yet implemented)
     #[arg(long, default_value = "false")]
     lineage: bool,
+
+    /// Standalone CUE registry source (repeatable). Requires --v2 and a search
+    /// string; matches local attribute keys only, without an interactive UI.
+    #[arg(long, conflicts_with = "registry")]
+    cue_file: Option<Vec<PathBuf>>,
 
     /// Parameters to specify the diagnostic format.
     #[command(flatten)]
@@ -373,6 +380,41 @@ fn run_command_line_search(schema: &ResolvedTelemetrySchema, pattern: &str) {
     println!("{results}");
 }
 
+fn run_cue_search(
+    args: &RegistrySearchArgs,
+    files: &[PathBuf],
+    registry: &EffectiveRegistryConfig,
+    cfg: Option<&WeaverConfig>,
+) -> Result<ExitDirectives, DiagnosticMessages> {
+    guard_cue_inputs(files, registry.v2, &args.registry, cfg)?;
+    if args.lineage || registry.follow_symlinks || registry.include_unreferenced {
+        return Err(cue_error(
+            "CUE search does not support lineage, follow-symlinks, or include-unreferenced",
+        ));
+    }
+    let pattern = args.search_string.as_ref().ok_or_else(|| {
+        cue_error("CUE search needs a search string; interactive mode is unsupported")
+    })?;
+    // The positional value is a serialized scalar, not a user-controlled CUE expression.
+    let pattern = serde_json::to_string(pattern).map_err(cue_error)?;
+    let bindings = format!("package registry\n_searchPattern: {pattern}\n");
+    let cue = CueRegistry::snapshot(
+        files,
+        None,
+        &[
+            ("search.cue", include_str!("../../cue-native/search.cue")),
+            ("search_input.cue", &bindings),
+        ],
+    )?;
+    let warnings = cue.validate()?;
+    let bytes = cue.export_raw("searchText", "text")?;
+    stdout().lock().write_all(&bytes).map_err(cue_error)?;
+    Ok(ExitDirectives {
+        exit_code: 0,
+        warnings,
+    })
+}
+
 pub(crate) fn command(
     args: &RegistrySearchArgs,
     cfg: Option<&WeaverConfig>,
@@ -383,6 +425,9 @@ pub(crate) fn command(
         registry.layer_config(&wc.registry);
     }
     args.registry.apply_to(&mut registry);
+    if let Some(files) = &args.cue_file {
+        return run_cue_search(args, files, &registry, cfg);
+    }
 
     info!("Resolving registry `{}`", registry.registry);
 

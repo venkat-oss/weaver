@@ -392,6 +392,61 @@ mod tests {
     }
 
     #[test]
+    fn scalar_context_stays_with_its_export_even_for_identically_named_spans() {
+        const URL: &str = "https://example.test/scope/v1";
+        let export = |with_context, id| {
+            OtlpRequest::Traces(ExportTraceServiceRequest {
+                resource_spans: vec![ResourceSpans {
+                    resource: if with_context {
+                        Some(Resource {
+                            attributes: vec![string_attribute("service.name", "scope-probe")],
+                            ..Default::default()
+                        })
+                    } else {
+                        None
+                    },
+                    scope_spans: vec![ScopeSpans {
+                        schema_url: if with_context {
+                            URL.to_owned()
+                        } else {
+                            String::new()
+                        },
+                        spans: vec![Span {
+                            name: "same".to_owned(),
+                            span_id: vec![id; 8],
+                            trace_id: vec![3; 16],
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+            })
+        };
+        let samples = collect(vec![export(true, 1), export(false, 2)]);
+        let [Sample::Resource(res), Sample::InstrumentationScope(scope), Sample::Span(first), Sample::Span(second)] =
+            samples.as_slice()
+        else {
+            panic!("expected ordered resource, schema-only scope, and two spans");
+        };
+        assert_eq!(first.name, second.name);
+        assert_eq!(first.span_id.as_deref(), Some("0101010101010101"));
+        assert_eq!(second.span_id.as_deref(), Some("0202020202020202"));
+        assert_eq!(scope.name, "");
+        assert_eq!(scope.schema_url.as_deref(), Some(URL));
+        let attached_scope = first.instrumentation_scope.as_ref().expect("first scope");
+        assert_eq!(attached_scope.schema_url, scope.schema_url);
+        let attached_resource = first.resource.as_ref().expect("first resource");
+        assert_eq!(attached_resource.attributes, res.attributes);
+        assert_eq!(
+            res.attributes[0].value.as_ref(),
+            Some(&json!("scope-probe"))
+        );
+        assert!(second.resource.is_none());
+        assert!(second.instrumentation_scope.is_none());
+    }
+
+    #[test]
     fn spans_without_a_resource_do_not_take_an_earlier_one() {
         let spans = |resource: Option<Resource>| ResourceSpans {
             resource,

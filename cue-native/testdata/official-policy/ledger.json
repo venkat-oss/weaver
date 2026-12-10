@@ -214,7 +214,7 @@
       "status": 1,
       "findings": 1,
       "diagnostic_rows": 2,
-      "native_mapping": "unported"
+      "native_mapping": "native_signal_binding_stability_policy"
     },
     {
       "id": "stability/attribute_renamed_to_invalid",
@@ -246,7 +246,7 @@
       "status": 1,
       "findings": 1,
       "diagnostic_rows": 3,
-      "native_mapping": "unported"
+      "native_mapping": "native_signal_binding_stability_policy"
     },
     {
       "id": "stability/enum_member_higher_stability",
@@ -254,7 +254,7 @@
       "status": 1,
       "findings": 1,
       "diagnostic_rows": 2,
-      "native_mapping": "unported"
+      "native_mapping": "native_enum_member_stability_policy"
     },
     {
       "id": "stability/enum_member_renamed_to_invalid",
@@ -270,7 +270,7 @@
       "status": 1,
       "findings": 1,
       "diagnostic_rows": 3,
-      "native_mapping": "unported"
+      "native_mapping": "native_signal_binding_stability_policy"
     },
     {
       "id": "stability/metric_experimental_attribute",
@@ -286,7 +286,7 @@
       "status": 0,
       "findings": 0,
       "diagnostic_rows": 2,
-      "native_mapping": "unported"
+      "native_mapping": "native_signal_binding_stability_policy"
     },
     {
       "id": "stability/metric_lower_stability_release_candidate",
@@ -294,7 +294,7 @@
       "status": 1,
       "findings": 1,
       "diagnostic_rows": 3,
-      "native_mapping": "unported"
+      "native_mapping": "native_signal_binding_stability_policy"
     },
     {
       "id": "stability/metric_renamed_to_invalid",
@@ -310,7 +310,7 @@
       "status": 1,
       "findings": 1,
       "diagnostic_rows": 3,
-      "native_mapping": "unported"
+      "native_mapping": "native_signal_binding_stability_policy"
     }
   ]
 }

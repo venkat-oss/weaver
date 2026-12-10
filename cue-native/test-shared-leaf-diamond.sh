@@ -7,8 +7,11 @@ cue=${CUE:-cue}
 test "$("$stock" --version)" = "weaver 0.29.0"
 bound=${WEAVER_DIAMOND_BOUND:-0}
 badcases="missing-hop mixed-owner lying-payload wrong-closure wrong-edge wrong-refinement wrong-pin"
-if [ "$bound" = 1 ]; then
+if [ "$bound" != 0 ]; then
  badcases="$badcases wrong-attribute-owner rival-attribute-payload wrong-attribute-level wrong-attribute-index wrong-attribute-visibility unused-attribute"
+fi
+if [ "$bound" = 2 ]; then
+ badcases="$badcases second-wrong-owner conflicting-second-level duplicate-catalog-key reordered-catalog"
 fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -36,17 +39,33 @@ metrics:
     instrument: counter
     unit: "{call}"
 YAML
-if [ "$bound" = 1 ]; then
+if [ "$bound" != 0 ]; then
  cat >>"$tmp/leaf/model.yaml" <<'YAML'
     attributes:
       - ref: lab.tenant
         requirement_level: recommended
+YAML
+ if [ "$bound" = 2 ]; then
+  cat >>"$tmp/leaf/model.yaml" <<'YAML'
+      - ref: lab.attempt
+        requirement_level: required
+YAML
+ fi
+ cat >>"$tmp/leaf/model.yaml" <<'YAML'
 attributes:
   - key: lab.tenant
     type: string
     brief: Tenant.
     stability: stable
 YAML
+ if [ "$bound" = 2 ]; then
+  cat >>"$tmp/leaf/model.yaml" <<'YAML'
+  - key: lab.attempt
+    type: int
+    brief: Attempt.
+    stability: stable
+YAML
+ fi
 fi
 package leaf
 for triple in middle:leaf short:leaf long:middle forward:short:long reverse:long:short; do
@@ -114,7 +133,7 @@ for name in ["mixed-owner", "lying-payload", "wrong-closure", "wrong-edge", "wro
         long["wire"]["schema_url"] = url("short")
     put(name, {"diamondPackages": broken, "diamondRoot": url("forward"),
                "diamondOrder": ["short", "long"]})
-if sys.argv[2] == "1":
+if sys.argv[2] != "0":
     for name in ("wrong-attribute-owner", "rival-attribute-payload", "wrong-attribute-level",
                  "wrong-attribute-index", "wrong-attribute-visibility", "unused-attribute"):
         broken = copy.deepcopy(packages)
@@ -133,6 +152,25 @@ if sys.argv[2] == "1":
             for pkg in broken.values():
                 for container in ("registry", "refinements"):
                     del pkg["wire"][container]["metrics"][0]["attributes"]
+        put(name, {"diamondPackages": broken, "diamondRoot": url("forward"),
+                   "diamondOrder": ["short", "long"]})
+if sys.argv[2] == "2":
+    for name in ("second-wrong-owner", "conflicting-second-level", "duplicate-catalog-key", "reordered-catalog"):
+        broken = copy.deepcopy(packages)
+        if name == "second-wrong-owner":
+            broken["long"]["wire"]["attribute_catalog"][1]["provenance"]["source"] = 1
+        elif name == "conflicting-second-level":
+            for container in ("registry", "refinements"):
+                broken["long"]["wire"][container]["metrics"][0]["attributes"][1]["requirement_level"] = "opt_in"
+        else:
+            # Coherently falsify all witnesses: pair equality alone cannot
+            # detect aliases or a noncanonical wire index assignment.
+            for pkg in broken.values():
+                rows = pkg["wire"]["attribute_catalog"]
+                if name == "duplicate-catalog-key":
+                    rows[1]["key"] = rows[0]["key"]
+                else:
+                    rows.reverse()
         put(name, {"diamondPackages": broken, "diamondRoot": url("forward"),
                    "diamondOrder": ["short", "long"]})
 
@@ -186,8 +224,11 @@ for name in forward reverse; do
     "$tmp/$name-staged.cue" "$tmp/matches.cue" -e publicationArtifacts >"$tmp/$name-staged-wire.json"
  "$cue" export "$module/registry.cue" "$tmp/$name-staged.cue" "$tmp/matches.cue" \
    -e 'resolvedRegistry.dependency_symbols.metrics["lab.hits"]' >"$tmp/$name-staged-symbol.json"
- if [ "$bound" = 1 ]; then
+ if [ "$bound" != 0 ]; then
    "$cue" export "$module/registry.cue" "$tmp/$name-staged.cue" "$tmp/matches.cue" -e 'resolvedRegistry.metrics["lab.hits"].attributes["lab.tenant"]' >"$tmp/$name-bound-attribute.json"
+ fi
+ if [ "$bound" = 2 ]; then
+   "$cue" export "$module/registry.cue" "$tmp/$name-staged.cue" "$tmp/matches.cue" -e 'resolvedRegistry.metrics["lab.hits"].attributes["lab.attempt"]' >"$tmp/$name-second-attribute.json"
  fi
  if [ "${WEAVER_DIAMOND_NATIVE_TEST:-0}" = 1 ]; then
    cli=${WEAVER_CLI:-"$module/../target/debug/weaver"}
@@ -220,6 +261,16 @@ for name in ["forward", "reverse"]:
         wire = staged["resolved"]
         assert wire["registry"]["attributes"] == []
         assert wire["dependencies"][wire["attribute_catalog"][0]["provenance"]["source"]] == leaf_src
+    if (root / f"{name}-second-attribute.json").exists():
+        assert read(name, "second-attribute") == {
+            "type": "int", "stability": "stable", "brief": "Attempt.",
+            "requirement_level": "required", "provenance": {"source": leaf_src},
+        }
+        assert [row["key"] for row in wire["attribute_catalog"]] == ["lab.attempt", "lab.tenant"]
+        assert wire["registry"]["metrics"][0]["attributes"] == [
+            {"base": 0, "requirement_level": "required"},
+            {"base": 1, "requirement_level": "recommended"},
+        ]
     for part in ["manifest", "resolved"]:
         if (root / f"{name}-actual-{part}.json").exists():
             assert read(name, f"actual-{part}") == staged[part]
@@ -266,7 +317,7 @@ if "wrong-attribute-owner" in sys.argv[2:]:
     }}
     put("rival-metric", invalid)
 PY
-if [ "$bound" = 1 ]; then
+if [ "$bound" != 0 ]; then
  badcases="$badcases rival-metric"
 fi
 for name in $badcases wrong-selector-pin wrong-selector-kind missing-selector; do

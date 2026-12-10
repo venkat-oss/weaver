@@ -123,6 +123,26 @@ def qualify(row, binary, corpus, fixture, evidence):
 
 
 NATIVE_POLICIES = {
+    "native_signal_binding_stability_policy": {
+        "cases": {
+            "stability/attribute_group_experimental_attribute",
+            "stability/entity_experimental_attribute",
+            "stability/event_experimental_attribute",
+            # The explanation-bearing opt_in requirement is not losslessly imported yet.
+            "stability/metric_experimental_attribute_exception",
+            "stability/metric_lower_stability_release_candidate",
+            "stability/span_experimental_attribute",
+        },
+        "rules": ["signal_binding_stability"],
+        "baseline": False,
+    },
+    "native_enum_member_stability_policy": {
+        "cases": {
+            "stability/enum_member_higher_stability",
+        },
+        "rules": ["enum_member_stability"],
+        "baseline": False,
+    },
     "native_attribute_compatibility_policy": {
         "cases": {"backwards-compatibility/attribute"},
         "rules": ["attribute_compatibility"],
@@ -211,7 +231,13 @@ def qualify_native(row, binary, cue, source, corpus, fixture, evidence):
     if needs_baseline:
         check_args += ["--cue-baseline-file", "base.cue"]
     if binary:
-        actual = json.loads(run(check_args, "check", row["status"]))
+        output = run(check_args, "check", row["status"])
+        if row["findings"] == 0:
+            require(expected == [] and output == b"",
+                    f"{case_id}: expected a finding-free check with empty stdout")
+            actual = []
+        else:
+            actual = json.loads(output)
         require(isinstance(actual, list) and len(actual) == row["findings"],
                 f"{case_id}: native diagnostics do not match the policy finding count")
         require(sorted(normalize_policy_origin(row, "policy.cue") for row in actual)

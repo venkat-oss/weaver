@@ -156,7 +156,7 @@ pub enum RegistrySubCommand {
     #[clap(verbatim_doc_comment)]
     Resolve(RegistryResolveArgs),
     /// DEPRECATED - Searches a registry. This command is deprecated and will be removed in a future version.
-    /// It is not compatible with V2 schema. Please search the generated documentation instead.
+    /// Legacy search is not compatible with V2 schema. Please search the generated documentation instead.
     Search(RegistrySearchArgs),
     /// Calculate a set of general statistics on a semantic convention registry.
     Stats(RegistryStatsArgs),

@@ -61,7 +61,7 @@ Manage Semantic Convention Registry
 * `generate` — Generates artifacts from a semantic convention registry.
 * `resolve` — DEPRECATED - Resolves a semantic convention registry. This command is deprecated and will be removed in a future version.
 Please use 'weaver registry generate' or 'weaver registry package' instead.
-* `search` — DEPRECATED - Searches a registry. This command is deprecated and will be removed in a future version. It is not compatible with V2 schema. Please search the generated documentation instead
+* `search` — DEPRECATED - Searches a registry. This command is deprecated and will be removed in a future version. Legacy search is not compatible with V2 schema. Please search the generated documentation instead
 * `stats` — Calculate a set of general statistics on a semantic convention registry
 * `update-markdown` — Update markdown files that contain markers indicating the templates used to update the specified sections
 * `json-schema` — Generate the JSON Schema of the resolved registry documents consumed by the template generator and the policy engine.
@@ -240,7 +240,7 @@ Please use 'weaver registry generate' or 'weaver registry package' instead.
 
 ## `weaver registry search`
 
-DEPRECATED - Searches a registry. This command is deprecated and will be removed in a future version. It is not compatible with V2 schema. Please search the generated documentation instead
+DEPRECATED - Searches a registry. This command is deprecated and will be removed in a future version. Legacy search is not compatible with V2 schema. Please search the generated documentation instead
 
 **Usage:** `weaver registry search [OPTIONS] [SEARCH_STRING]`
 
@@ -266,6 +266,7 @@ DEPRECATED - Searches a registry. This command is deprecated and will be removed
 * `--lineage` — Flag to indicate if lineage information should be included in the resolved schema (not yet implemented)
 
   Default value: `false`
+* `--cue-file <CUE_FILE>` — Standalone CUE registry source (repeatable). Requires --v2 and a search string; matches local attribute keys only, without an interactive UI
 * `--diagnostic-format <DIAGNOSTIC_FORMAT>` — Format used to render the diagnostic messages. Predefined formats are: ansi, json, gh_workflow_command. [default: ansi]
 * `--diagnostic-template <DIAGNOSTIC_TEMPLATE>` — Path to the directory where the diagnostic templates are located. [default: diagnostic_templates]
 * `--diagnostic-stdout <DIAGNOSTIC_STDOUT>` — Send the output to stdout instead of stderr. [default: false]
@@ -432,6 +433,7 @@ This diff can then be rendered in multiple formats:
 * `--cue-baseline-file <CUE_BASELINE_FILE>` — Baseline CUE source for a native v2 diff (repeat for multiple files)
 * `--cue-evolution-map <CUE_EVOLUTION_MAP>` — JSON evolution mapping for the two CUE snapshots. Requires --format json
 * `--cue-evolution-record <CUE_EVOLUTION_RECORD>` — Optional JSON record with direction and value; otherwise show the evolution plan
+* `--cue-evolution-cohort <CUE_EVOLUTION_COHORT>` — JSON inventory and scans to assess a declared rollback cohort locally
 * `--format <FORMAT>` — Format used to render the schema changes. Predefined formats are: ansi, json, and markdown. [default: ansi]
 * `--templates <TEMPLATES>` — Path to the directory where the schema changes templates are located. [default: diff_templates]
 * `-o`, `--output <OUTPUT>` — Path to the directory where the generated artifacts will be saved. If not specified, the diff report is printed to stdout
@@ -518,7 +520,7 @@ Includes: Flexible input ingestion, configurable assessment, and template-based 
 
 * `--cue-file <CUE_FILE>` — Standalone CUE source for local JSON span replay (repeat for multiple files)
 * `--cue-skip-live-advice` — Acknowledge that CUE replay omits bundled and custom Rego live advice
-* `--cue-otlp-spans` — Admit a bounded loopback OTLP stream of bare scalar spans against a frozen CUE model
+* `--cue-otlp-spans` — Admit a bounded loopback OTLP stream of scalar spans with optional context against a frozen CUE model
 * `--cue-illegal-namespace-advice` — Enable CUE illegal-namespace advice during replay; do not invoke Rego
 * `--cue-invalid-attribute-format-advice` — Enable CUE invalid attribute name formatting advice for local scalar span replay
 * `--cue-namespace-shape-advice` — Enable CUE missing and extended namespace advice for local scalar span replay

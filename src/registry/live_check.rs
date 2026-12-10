@@ -133,7 +133,7 @@ pub struct RegistryLiveCheckArgs {
     )]
     cue_skip_live_advice: bool,
 
-    /// Admit a bounded loopback OTLP stream of bare scalar spans against a frozen CUE model.
+    /// Admit a bounded loopback OTLP stream of scalar spans with optional context against a frozen CUE model.
     #[arg(
         long,
         requires_all = ["cue_file", "cue_skip_live_advice"]
