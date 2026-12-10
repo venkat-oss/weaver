@@ -13,6 +13,8 @@ packagePolicy: close({
 		id:          "forbidden_required_metric_attribute"
 		signal_type: "metric"
 		signal_name: string & !=""
+		// Omission keeps the whole-signal exception; a context scopes it to one attribute.
+		context?: close({attr: string & !=""})
 	})]
 })
 
@@ -59,7 +61,18 @@ _spanRemovalFindings: [
 
 packageFindings: list.Concat([[
 	for f in _rawPackageFindings
-	if !list.Contains(packagePolicy.exclude, {id: f.id, signal_type: f.signal_type, signal_name: f.signal_name}) {
+	if len([
+		for exception in packagePolicy.exclude
+		if exception.id == f.id
+		if exception.signal_type == f.signal_type
+		if exception.signal_name == f.signal_name
+		let matches = [
+			if exception.context == _|_ {true},
+			if exception.context != _|_
+			if exception.context.attr == f.context.attr {true},
+		]
+		if len(matches) != 0 {true}
+	]) == 0 {
 		f
 	},
 ], _spanRemovalFindings])

@@ -78,6 +78,44 @@ _metricRenameChecks: [
 	},
 ]
 
+// Consume each mapped endpoint exactly once. The remaining canonical metrics
+// and their authored requirement presence must match, including their keys.
+_unmappedEvolutionMetrics: {
+	baseline: {for name, value in evolutionBaseline.metrics
+		if !list.Contains([for rename in _metricRenames {rename.from}], name) {(name): value}}
+	head: {for name, value in resolvedRegistry.metrics
+		if !list.Contains([for rename in _metricRenames {rename.to}], name) {(name): value}}
+}
+_unmappedEvolutionRequirements: {
+	baseline: {for name, value in evolutionBaseline.explicit_requirements.metrics
+		if !list.Contains([for rename in _metricRenames {rename.from}], name) {(name): value}}
+	head: {for name, value in resolvedRegistry.explicit_requirements.metrics
+		if !list.Contains([for rename in _metricRenames {rename.to}], name) {(name): value}}
+}
+
+// The only renamed canonical fields are the metric keys and the release pin.
+// Compare all other fields, including optional authored data, rather than
+// maintaining a list of supported signal kinds that could become stale.
+#UnmappedEvolutionFields: {
+	snapshot: #ResolvedRegistry
+	fields: {
+		for k, v in snapshot if k != "metrics" && k != "explicit_requirements" && k != "publication" && k != "dependencies" {
+			(k): v
+		}
+		publication: {for k, v in snapshot.publication if k != "schema_url" {(k): v}}
+		explicit_requirements: {for k, v in snapshot.explicit_requirements if k != "metrics" {(k): v}}
+		dependencies: {
+			for key, value in snapshot.dependencies if key != "observed" {(key): value}
+
+			// Observation of the root itself changes key with the release URL.
+			root: snapshot.dependencies.observed[snapshot.publication.schema_url]
+			observed: {for url, deps in snapshot.dependencies.observed if url != snapshot.publication.schema_url {(url): deps}}
+		}
+	}
+}
+_evolutionBaselineFields: (#UnmappedEvolutionFields & {snapshot: evolutionBaseline}).fields
+_evolutionHeadFields: (#UnmappedEvolutionFields & {snapshot: resolvedRegistry}).fields
+
 _rolloutReady: bool
 if evolutionMapping.mode == "reversible" {
 	_rolloutReady: true
@@ -98,8 +136,9 @@ _evolutionReady: _rolloutReady &
 	(len(_unsupportedEvolutionMetricRefinements) == 0) &
 	list.UniqueItems([for change in _metricRenames {change.from}]) &
 	list.UniqueItems([for change in _metricRenames {change.to}]) &
-	(evolutionBaseline.entities == resolvedRegistry.entities) &
-	(evolutionBaseline.attributes.local == resolvedRegistry.attributes.local) &
+	(_unmappedEvolutionMetrics.baseline == _unmappedEvolutionMetrics.head) &
+	(_unmappedEvolutionRequirements.baseline == _unmappedEvolutionRequirements.head) &
+	(_evolutionBaselineFields == _evolutionHeadFields) &
 	!list.Contains([for c in _metricRenameChecks {
 		c.sourceExists && c.targetExists && !c.targetIsNew && !c.sourceRemoved &&
 		c.sameDefinition && c.sameRequirementPresence
