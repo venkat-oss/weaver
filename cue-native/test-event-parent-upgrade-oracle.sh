@@ -172,7 +172,7 @@ for package, inherited_note, empty_note in [
         assert row[2] == note and row[4] == new, (mode, row)
 for name, note in [("event", "Parent binding note."), ("omitted", "Original note."),
                    ("equal", "Original note."), ("empty", None)]:
-    snap = load("snapshot-" + name)["eventParentSnapshot"]
+    snap = load("snapshot-" + name)["dependencyInputs"]["eventParentSnapshot"]
     assert set(snap) == {"schema_url", "member_schema_url", "explicit_requirement", "resolved"}
     assert (snap["schema_url"], snap["member_schema_url"]) == (parent_url, old)
     assert snap["explicit_requirement"] == ({"requirement_level": "opt_in"} if name == "event" else {})
@@ -180,6 +180,63 @@ for name, note in [("event", "Parent binding note."), ("omitted", "Original note
     assert (row.get("note"), row["examples"], row["provenance"]["source"]) == (note, ["old"], old)
     assert snap["resolved"]["name"] == "lab." + name
 PY
+# Native parity consumes the original published snapshot and explicit
+# canonical evidence, and leaves the dependency base out of registry.events.
+for evidence in unavailable available; do
+    for name in event empty; do
+        select_member new-pkg
+        if [ "$evidence" = available ]; then
+            sed 's@/parent-pkg@/parent@g' "$tmp/published-manifest.yaml" >"$tmp/root/manifest.yaml"
+            sed 's@/parent-pkg@/parent@g' "$tmp/published-config.toml" >"$tmp/config.toml"
+            CUE="$cue_bin" cue-native/read-attribute-upgrade.sh --for-event-parent "$tmp/old-pkg" "$tmp/new-pkg" >"$tmp/upgrade.cue"
+        else
+            CUE="$cue_bin" cue-native/read-attribute-upgrade.sh --for-event-parent-selected "$tmp/new-pkg" >"$tmp/upgrade.cue"
+        fi
+        sed "s/ref: lab.event/ref: lab.$name/g" "$tmp/retain.yaml" >"$tmp/root/model.yaml"
+        package_stock root "stock-$evidence-$name"
+        "$cue_bin" import -f -p registry "$tmp/snapshot-$name.json" -o "$tmp/snapshot.cue"
+        cat >"$tmp/native.cue" <<CUE
+package registry
+publication: {schema_url: "$root", stability: "stable"}
+registry: {
+    event_parent: {schema_url: "$parent", event: "lab.$name", selected_schema_url: "$new", original_evidence: "$evidence"}
+    event_refinements: {
+        "lab.remove": {ref: "lab.$name", attributes: [{unref: "lab.code"}]}
+        "lab.retain": {ref: "lab.$name"}
+    }
+}
+CUE
+        "$cue_bin" vet -c cue-native/registry.cue "$tmp/native.cue" "$tmp/snapshot.cue" "$tmp/upgrade.cue"
+        "${WEAVER_CLI:-target/debug/weaver}" --quiet registry package --v2 --skip-policies \
+            --resolved-registry-uri resolved.yaml --cue-file "$tmp/native.cue" --cue-file "$tmp/snapshot.cue" \
+            --cue-file "$tmp/upgrade.cue" -o "$tmp/native-$evidence-$name"
+        "$cue_bin" import -f -p registry -l expected: "$tmp/stock-$evidence-$name/resolved.yaml" -o "$tmp/expected.cue"
+        "$cue_bin" import -f -p registry -l actual: "$tmp/native-$evidence-$name/resolved.yaml" -o "$tmp/actual.cue"
+        "$cue_bin" export cue-native/testdata/scalars/package-oracle.cue "$tmp/expected.cue" "$tmp/actual.cue" -e parity >/dev/null
+        "$cue_bin" export cue-native/registry.cue "$tmp/native.cue" "$tmp/snapshot.cue" "$tmp/upgrade.cue" \
+            -e resolvedRegistry >"$tmp/native-model.json"
+        python3 - "$tmp/native-model.json" "$old" "$new" "$parent" "$name" <<'PY3'
+import json
+import sys
+from pathlib import Path
+
+path, old, new, parent, name = sys.argv[1:]
+model = json.loads(Path(path).read_text())
+snapshot = model["selected_event_parent"]
+assert model["dependencies"]["observed"][parent] == [old]
+assert set(model["dependencies"]["closure"]) == {parent, new}
+assert snapshot["published"]["resolved"]["attributes"]["lab.code"]["provenance"]["source"] == old
+assert snapshot["selected"]["attributes"]["lab.code"]["provenance"]["source"] == new
+assert not model["events"]
+refinements = model["refinements"]["events"]
+assert not refinements["lab.remove"]["resolved"]["attributes"]
+assert refinements["lab.retain"]["resolved"]["name"] == "lab." + name
+PY3
+    done
+done
+cp "$tmp/remove.yaml" "$tmp/root/model.yaml"
+"$cue_bin" import -f -p registry "$tmp/snapshot-event.json" -o "$tmp/snapshot.cue"
+sed -e 's/lab.empty/lab.event/g' -e '/"lab.retain"/d' "$tmp/native.cue" >"$tmp/removal-only.cue"
 cp "$tmp/new/model.yaml" "$tmp/selected.yaml"
 for variant in missing excluded; do
     case "$variant" in
@@ -197,6 +254,42 @@ for variant in missing excluded; do
     grep -F 'found in upgraded dependency schema' "$tmp/error.log" >/dev/null
     grep -F "$new" "$tmp/error.log" >/dev/null
     test ! -e "$tmp/rejected-$variant/resolved.yaml"
+    CUE="$cue_bin" cue-native/read-attribute-upgrade.sh --for-event-parent "$tmp/old-pkg" "$tmp/$variant-pkg" >"$tmp/bad-upgrade.cue"
+    if "${WEAVER_CLI:-target/debug/weaver}" --quiet registry package --v2 --skip-policies \
+        --resolved-registry-uri resolved.yaml --cue-file "$tmp/removal-only.cue" --cue-file "$tmp/snapshot.cue" \
+        --cue-file "$tmp/bad-upgrade.cue" -o "$tmp/native-rejected-$variant" >"$tmp/error.log" 2>&1; then
+        echo "CUE allowed unref to hide a $variant selected member" >&2
+        exit 1
+    fi
+    test ! -e "$tmp/native-rejected-$variant/resolved.yaml"
+    if "$cue_bin" export cue-native/registry.cue "$tmp/removal-only.cue" "$tmp/snapshot.cue" "$tmp/bad-upgrade.cue" \
+        -e resolvedRegistry >"$tmp/out" 2>"$tmp/error.log"; then
+        echo "Direct CUE export accepted a $variant selected member" >&2
+        exit 1
+    fi
+    test ! -s "$tmp/out"
+done
+for variant in wrong-owner wrong-version missing-evidence unexpected-evidence; do
+    case "$variant" in
+        wrong-owner)
+            sed "s@source: \"$old\"@source: \"$parent\"@" "$tmp/snapshot.cue" >"$tmp/wrong-owner.cue"
+            set -- "$tmp/removal-only.cue" "$tmp/wrong-owner.cue" "$tmp/upgrade.cue" ;;
+        wrong-version)
+            sed "s@$new@https://example.test/member/2.0.0@g" "$tmp/removal-only.cue" >"$tmp/wrong-version.cue"
+            sed "s@$new@https://example.test/member/2.0.0@g" "$tmp/upgrade.cue" >"$tmp/wrong-version-upgrade.cue"
+            set -- "$tmp/wrong-version.cue" "$tmp/snapshot.cue" "$tmp/wrong-version-upgrade.cue" ;;
+        missing-evidence)
+            CUE="$cue_bin" cue-native/read-attribute-upgrade.sh --for-event-parent-selected "$tmp/new-pkg" >"$tmp/missing-evidence.cue"
+            set -- "$tmp/removal-only.cue" "$tmp/snapshot.cue" "$tmp/missing-evidence.cue" ;;
+        unexpected-evidence)
+            sed 's/original_evidence: "available"/original_evidence: "unavailable"/' "$tmp/removal-only.cue" >"$tmp/unexpected-evidence.cue"
+            set -- "$tmp/unexpected-evidence.cue" "$tmp/snapshot.cue" "$tmp/upgrade.cue" ;;
+    esac
+    if "$cue_bin" export cue-native/registry.cue "$@" -e resolvedRegistry >"$tmp/out" 2>"$tmp/error.log"; then
+        echo "CUE accepted inconsistent event parent evidence: $variant" >&2
+        exit 1
+    fi
+    test ! -s "$tmp/out"
 done
 # Invalid wire metadata is not repaired by the reader. Use a JSON copy
 # of the stock wire document so each mutation is explicit and isolated.

@@ -3,16 +3,30 @@
 
 set -eu
 projection_key=attributeUpgrade
-if [ "${1:-}" = --for-group ]; then projection_key=groupAttributeUpgrade; shift; fi
-if [ "$#" -ne 2 ]; then
-    printf 'Usage: %s [--for-group] ORIGINAL_PACKAGE SELECTED_PACKAGE\n' "$0" >&2
+roles='original selected'
+checks=attributeUpgradePackageChecks
+output=attributeUpgradeProjection
+count=2
+case "${1:-}" in
+    --for-group) projection_key=groupAttributeUpgrade; shift ;;
+    --for-event-parent) projection_key=eventParentUpgrade; shift ;;
+    --for-event-parent-selected)
+        shift
+        roles=selected
+        checks=selectedAttributePackageChecks
+        output=selectedEventParentUpgradeProjection
+        count=1 ;;
+esac
+if [ "$#" -ne "$count" ]; then
+    printf 'Usage: %s [--for-group|--for-event-parent] ORIGINAL_PACKAGE SELECTED_PACKAGE\n' "$0" >&2
+    printf '       %s --for-event-parent-selected SELECTED_PACKAGE\n' "$0" >&2
     exit 2
 fi
 module=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 cue=${CUE:-cue}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-for role in original selected; do
+for role in $roles; do
     pkg=$(CDPATH='' cd -- "$1" && pwd)
     shift
     for part in manifest resolved; do
@@ -25,6 +39,6 @@ done
 evaluate() {
     "$cue" export "$module/registry.cue" "$module/read-attribute-upgrade.cue" "$tmp/"*.cue "$@"
 }
-evaluate -e attributeUpgradePackageChecks >/dev/null
-projection=$(evaluate -t "upgrade_key=$projection_key" -e attributeUpgradeProjection --out cue)
+evaluate -e "$checks" >/dev/null
+projection=$(evaluate -t "upgrade_key=$projection_key" -e "$output" --out cue)
 printf 'package registry\n\n%s\n' "$projection"

@@ -3,6 +3,7 @@
 package registry
 
 import (
+	"encoding/json"
 	"list"
 	"regexp"
 	"strconv"
@@ -496,6 +497,7 @@ registry: close({
 	entities: {[string & !=""]: #Entity}
 	entity_refinements: [string & !=""]: #EntityRefinement
 	event_refinements: {[string & !=""]: #EventRefinement}
+	event_parent?:             #EventParentPin
 	attribute_dependency?:     #SchemaURL
 	group_dependency?:         #GroupDependency
 	group_attribute_upgrade?:  #SchemaURL
@@ -520,6 +522,8 @@ dependencyInputs: close({
 	metricCatalogs: {[string & !=""]: #MetricBranch}
 	attributeUpgrade?:      #AttributeUpgrade
 	groupAttributeUpgrade?: #AttributeUpgrade
+	eventParentSnapshot?:   #PublishedEventParent
+	eventParentUpgrade?:    #EventParentUpgrade
 })
 _providerInputs: [for k, provider in dependencyInputs if k == "attributeProvider" {provider}]
 _metricProviderInputs: [
@@ -689,7 +693,7 @@ _groupProviderScope: [
 	},
 ]
 _groupProviderURLs: [for pin in _groupPins {pin.schema_url}]
-_directDependencyURLs: list.SortStrings(list.Concat([_providerURLs, _expectedProviderURLs, catalogURLs, selectedUpgradeURLs, _groupProviderURLs, selectedGroupURLs]))
+_directDependencyURLs: list.SortStrings(list.Concat([_providerURLs, _expectedProviderURLs, catalogURLs, selectedUpgradeURLs, _groupProviderURLs, selectedGroupURLs, _eventParentURLs]))
 _dependencyURLSet: {
 	for url in _directDependencyURLs {(url): true}
 	for provider in _effectiveMetricBranches {(provider.leaf_schema_url): true}
@@ -858,6 +862,7 @@ _requiredSignals: [string, ...string] & list.Concat([
 	[for id, _ in registry.spans {id}],
 	[for candidate in _importedMetrics {candidate.name}],
 	_metricSelectorPatterns,
+	[for pin in _eventParentPins {pin.event}],
 	_declaredGroupIDs,
 ])
 
@@ -917,7 +922,7 @@ _entityAttributeRefs: {
 	}
 }
 _eventRefinementRefs: {
-	let names = [for name, _ in registry.events {name}]
+	let names = list.Concat([_localEventNames, [for pin in _eventParentPins {pin.event}]])
 	for id, ref in registry.event_refinements {
 		(id): {
 			parent:   true & list.Contains(names, ref.ref)
@@ -1600,9 +1605,97 @@ _semanticEntityRefinements: {
 	}
 }
 
+#EventParentPin: {
+	schema_url:          #SchemaURL
+	event:               string & !=""
+	selected_schema_url: #SchemaURL & !=schema_url
+	original_evidence:   "available" | "unavailable"
+}
+#EventParentUpgrade: {
+	selected:  #UpgradePackage
+	original?: #UpgradePackage
+}
+_eventParentPins: [for k, v in registry if k == "event_parent" {v}]
+_eventParentSnapshots: [for k, v in dependencyInputs if k == "eventParentSnapshot" {v}]
+_eventParentUpgrades: [for k, v in dependencyInputs if k == "eventParentUpgrade" {v}]
+_eventParentInputCount: len(_eventParentPins) & len(_eventParentSnapshots) & len(_eventParentUpgrades)
+_eventParentURLs: [for pin in _eventParentPins for url in [pin.schema_url, pin.selected_schema_url] {url}]
+
+#UpgradeEventParentBinding: {
+	key:     string
+	bound:   #ResolvedAttributeUse
+	upgrade: #EventParentUpgrade
+	let replacement = upgrade.selected.attributes[key].definition
+	let originals = [for k, package in upgrade if k == "original"
+		for name, item in package.attributes if name == key {item.definition}]
+	value: #ResolvedAttributeUse & {
+		type:              replacement.type
+		stability:         replacement.stability
+		requirement_level: bound.requirement_level
+		provenance: source: upgrade.selected.schema_url
+		for field in ["brief", "note", "examples"] {
+			let prior = {for k, v in bound if k == field {(k): v}}
+			let replace = {
+				if len(originals) == 0 {len(prior) == 0}
+				if len(originals) == 1 {prior == {for k, v in originals[0] if k == field {(k): v}}}
+			}
+			if !replace {prior}
+			if replace {for k, v in replacement if k == field {(k): v}}
+		}
+	}
+}
+
+_selectedEventParentInputs: [for eventPin in _eventParentPins {
+	pin:      eventPin
+	snapshot: _eventParentSnapshots[0]
+	upgrade:  _eventParentUpgrades[0]
+	let original = (#ReleaseURL & {url: snapshot.member_schema_url})
+	let selected = (#ReleaseURL & {url: pin.selected_schema_url})
+	checks: {
+		parent:      snapshot.schema_url & pin.schema_url & !=original.url
+		event:       snapshot.resolved.name & pin.event
+		selectedPin: upgrade.selected.schema_url & pin.selected_schema_url
+		sameFamily:  original.family & selected.family
+		sameMajor:   original.numbers[0] & selected.numbers[0]
+		ascending:   true & (selected.numbers[1] > original.numbers[1] ||
+			(selected.numbers[1] == original.numbers[1] && selected.numbers[2] > original.numbers[2]))
+		noOtherDependencies: 0 & len(list.Concat([_providerURLs, _expectedProviderURLs, catalogURLs,
+			selectedUpgradeURLs, _groupProviderURLs, selectedGroupURLs]))
+		unshadowed: false & list.Contains(_localEventNames, pin.event)
+		used: true & list.Contains([for _, decl in registry.event_refinements {decl.ref}], pin.event)
+		originalEvidence: [for k, v in upgrade if k == "original" {v.schema_url}]
+		if pin.original_evidence == "available" {originalEvidence: [original.url]}
+		if pin.original_evidence == "unavailable" {originalEvidence: []}
+		bindings: [
+			for key, attr in snapshot.resolved.attributes {
+				owner:   original.url & attr.provenance.source
+				visible: true & upgrade.selected.attributes[key].visible
+				noBoundDeprecation: [for k, _ in attr if k == "deprecated" {k}] & []
+			},
+		] & list.MinItems(1)
+		noAssociations: [for k, refs in snapshot.resolved if k == "entity_associations" {len(refs)}] & [...0]
+	}
+	// Keep all checked bindings in the canonical parent, even when the
+	// child removes one. Publication only contains the terminal child.
+	selectedParent: #ResolvedEvent & {
+		if len(json.Marshal(checks)) > 0 {
+			for k, v in snapshot.resolved if k != "attributes" {(k): v}
+			attributes: {for attrKey, attr in snapshot.resolved.attributes {
+				let evidence = upgrade
+				(attrKey): (#UpgradeEventParentBinding & {key: attrKey, bound: attr, upgrade: evidence}).value
+			}}
+		}
+	}
+}]
+
+_eventRefinementBases: {
+	_semanticEvents
+	for input in _selectedEventParentInputs {(input.pin.event): input.selectedParent}
+}
+
 _semanticEventRefinements: {
 	for id, refinement in registry.event_refinements {
-		(id): (#EventRefinementProjection & {refinementID: id, base: _semanticEvents[refinement.ref], input: refinement}).value
+		(id): (#EventRefinementProjection & {refinementID: id, base: _eventRefinementBases[refinement.ref], input: refinement}).value
 	}
 }
 
@@ -1773,6 +1866,11 @@ publication?: #Publication
 	external_attribute_groups?: [#SchemaURL]: [string]: [string]: #ResolvedAttributeUse
 	metric_attribute_entries?: [string]: #GroupEntries
 	span_link_declarations?: [string]: [...#SpanLink]
+	selected_event_parent?: {
+		pin:       #EventParentPin
+		published: #PublishedEventParent
+		selected:  #ResolvedEvent
+	}
 	attribute_groups?: [string]: {
 		declaration: #AttributeGroup
 		exclusions: [...string]
@@ -1863,6 +1961,11 @@ resolvedRegistry: #ResolvedRegistry & {
 					for upgrade in groupUpgrades {(upgrade.selected.schema_url): []}
 				}
 			}
+			for input in _selectedEventParentInputs {
+				(input.pin.schema_url): [input.snapshot.member_schema_url]
+				(input.snapshot.member_schema_url): []
+				(input.pin.selected_schema_url): []
+			}
 			for provider in _effectiveMetricBranches {
 				(provider.schema_url): [provider.leaf_schema_url]
 				if provider.leaf_observed {(provider.leaf_schema_url): []}
@@ -1908,6 +2011,9 @@ resolvedRegistry: #ResolvedRegistry & {
 			}
 		}
 	}
+	for input in _selectedEventParentInputs {
+		selected_event_parent: {pin: input.pin, published: input.snapshot, selected: input.selectedParent}
+	}
 	let spanLinkSources = [for sourceID, span in registry.spans for field, declared in span if field == "links" {{id: sourceID, links: declared}}]
 	if len(spanLinkSources) > 0 {
 		span_link_declarations: {for entry in spanLinkSources {(entry.id): entry.links}}
@@ -1916,7 +2022,10 @@ resolvedRegistry: #ResolvedRegistry & {
 	explicit_requirements: {
 		metrics: _metricSourceRequirements
 		spans: {for id, item in registry.spans {(id): {for k, v in item if k == "requirement_level" {(k): v}}}}
-		events: {for id, item in registry.events {(id): {for k, v in item if k == "requirement_level" {(k): v}}}}
+		events: {
+			for id, item in registry.events {(id): {for k, v in item if k == "requirement_level" {(k): v}}}
+			for input in _selectedEventParentInputs {(input.pin.event): input.snapshot.explicit_requirement}
+		}
 		entities: {for id, item in registry.entities {(id): {for k, v in item if k == "requirement_level" {(k): v}}}}
 	}
 	refinements: {

@@ -79,7 +79,7 @@ eventParentChecks: {
 	]
 }
 
-eventParentReadback: eventParentSnapshot: #PublishedEventParent & {
+eventParentReadback: dependencyInputs: eventParentSnapshot: #PublishedEventParent & {
 	schema_url:        _eventManifest.schema_url
 	member_schema_url: _eventPackage.dependencies[0]
 	explicit_requirement: {for k, v in _eventParent if k == "requirement_level" {(k): v}}

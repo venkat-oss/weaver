@@ -68,8 +68,13 @@ attributeUpgradePackageChecks: [
 		{manifest: snapshot.manifest, resolved: snapshot.resolved}
 	},
 ]
-upgradeKey: *"attributeUpgrade" | "groupAttributeUpgrade" @tag(upgrade_key)
+upgradeKey: *"attributeUpgrade" | "groupAttributeUpgrade" | "eventParentUpgrade" @tag(upgrade_key)
 attributeUpgradeProjection: dependencyInputs: (upgradeKey): {
 	original: originalPackage.snapshot
 	selected: selectedPackage.snapshot
 }
+
+// A published parent can be used without the original canonical member
+// schema. Do not manufacture an original package to fill that gap.
+selectedAttributePackageChecks: {manifest: selectedPackage.manifest, resolved: selectedPackage.resolved}
+selectedEventParentUpgradeProjection: dependencyInputs: eventParentUpgrade: selected: selectedPackage.snapshot
