@@ -218,10 +218,49 @@ fn run_command(cli: &Cli) -> ExitDirectives {
     process_diagnostics(cmd_result)
 }
 
+/// Match the bundled JSON template's public output without invoking Jinja or jaq.
+#[allow(clippy::print_stderr)]
+fn print_bundled_json_diagnostics(
+    stdout: bool,
+    messages: &DiagnosticMessages,
+) -> Result<(), weaver_forge::error::Error> {
+    let serialization_error =
+        |error: serde_json::Error| weaver_forge::error::Error::SerializationError {
+            error: error.to_string(),
+        };
+    let mut messages = serde_json::to_value(messages).map_err(serialization_error)?;
+    messages.sort_all_objects();
+    let json = serde_json::to_string_pretty(&messages).map_err(serialization_error)?;
+    // Preserve the old tojson filter's HTML-safe spelling in exact JSON output.
+    let mut content = String::with_capacity(json.len());
+    for ch in json.chars() {
+        match ch {
+            '<' => content.push_str(r"\u003c"),
+            '>' => content.push_str(r"\u003e"),
+            '&' => content.push_str(r"\u0026"),
+            '\'' => content.push_str(r"\u0027"),
+            _ => content.push(ch),
+        }
+    }
+    if stdout {
+        println!("{content}");
+    } else {
+        eprintln!("{content}");
+    }
+    Ok(())
+}
+
 fn print_diagnostics(
     diagnostics: &weaver_config::EffectiveDiagnosticConfig,
     diagnostic_messages: &DiagnosticMessages,
 ) -> Result<(), weaver_forge::error::Error> {
+    // The embedded template only matches the exact lowercase directory name.
+    // Preserve custom override priority and other spellings' fallback behavior.
+    if diagnostics.diagnostic_format == "json"
+        && !diagnostics.diagnostic_template.join("json").exists()
+    {
+        return print_bundled_json_diagnostics(diagnostics.diagnostic_stdout, diagnostic_messages);
+    }
     let target = if diagnostics.diagnostic_stdout {
         OutputTarget::Stdout
     } else {

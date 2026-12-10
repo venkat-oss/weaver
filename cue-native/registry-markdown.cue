@@ -30,7 +30,13 @@ _markdownAttributeGroups: {
 }
 
 // Match the three outputs of the pinned v2_forge Markdown target for the
-// supported registry model. Attribute groups are not in that model yet.
+// supported registry model. Render the same public group view as other consumers.
+_markdownAttributeGroupRows: {
+	for field, groups in materialized if field == "attribute_groups" {
+		for group in groups {(group.id): group.brief}
+	}
+}
+
 registryMarkdown: {
 	attributes: {
 		for root, rows in _markdownAttributeGroups {
@@ -48,7 +54,7 @@ registryMarkdown: {
 	}
 	index: "# Registry\n\n" + strings.Join([
 		(#MarkdownIndexSection & {title: "Attributes", rows: {for key, attr in resolvedRegistry.attributes.local {(key): attr.brief}}}).text,
-		(#MarkdownIndexSection & {title: "Attribute Groups", rows: {}}).text,
+		(#MarkdownIndexSection & {title: "Attribute Groups", rows: _markdownAttributeGroupRows}).text,
 		(#MarkdownIndexSection & {title: "Events", rows: {for event in materialized.events {(event.name): event.brief}}}).text,
 		(#MarkdownIndexSection & {title: "Entities", rows: {for entity in materialized.entities {(entity.type): entity.brief}}}).text,
 		(#MarkdownIndexSection & {title: "Metrics", rows: {for metric in materialized.metrics {(metric.name): metric.brief}}}).text,
