@@ -153,6 +153,22 @@ impl CueRegistry {
         Ok(registry)
     }
 
+    /// Add host-owned projections without re-reading the snapshotted inputs.
+    pub(crate) fn attach_projections(
+        &mut self,
+        projections: &[(&str, &str)],
+    ) -> Result<(), DiagnosticMessages> {
+        for (name, source) in projections {
+            let path = self.staging.path().join(name);
+            if self.paths.contains(&path) {
+                return Err(cue_error(format!("duplicate CUE projection: {name}")));
+            }
+            fs::write(&path, source).map_err(cue_error)?;
+            self.paths.push(path);
+        }
+        Ok(())
+    }
+
     fn match_dependency_selectors(&mut self) -> Result<(), DiagnosticMessages> {
         let DependencySelectorInput { metrics, events } = self.export("dependencySelectorInput")?;
         if metrics.patterns.is_empty() && events.patterns.is_empty() {

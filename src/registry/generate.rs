@@ -63,12 +63,12 @@ pub struct RegistryGenerateArgs {
     #[shared(registry)]
     registry: RegistryArgs,
 
-    /// Standalone registry source for CUE Markdown targets. Can be repeated.
+    /// Standalone registry source for CUE generation targets. Can be repeated.
     #[arg(long, conflicts_with = "registry")]
     #[config]
     cue_file: Option<Vec<PathBuf>>,
 
-    /// CUE policy for CUE Markdown targets, instead of Rego.
+    /// CUE policy for CUE generation targets, instead of Rego.
     #[arg(long)]
     #[config]
     cue_policy_file: Option<PathBuf>,
@@ -130,7 +130,8 @@ pub(crate) const CUE_OTEL_ENTITY_MARKDOWN: &str = "cue-otel-entity-markdown";
 
 const CUE_OTEL_ATTRIBUTE_MARKDOWN: &str = "cue-otel-attribute-markdown";
 const CUE_OTEL_METRIC_MARKDOWN: &str = "cue-otel-metric-markdown";
-const CUE_OTEL_SIGNALS_MARKDOWN: &str = "cue-otel-signals-markdown";
+pub(crate) const CUE_OTEL_SIGNALS_MARKDOWN: &str = "cue-otel-signals-markdown";
+const CUE_GROUPED_ATTRIBUTES: &str = "cue-grouped-attributes";
 
 pub(crate) fn cue_otel_event_projections() -> Vec<(&'static str, &'static str)> {
     // The shared table/title helpers live with the span body. Do not add span
@@ -414,6 +415,49 @@ fn generate_cue_markdown(
     })
 }
 
+// Keep the effect limited to a fixed output file. CUE validates and renders the
+// complete projection before the destination is touched.
+#[expect(
+    clippy::create_dir,
+    reason = "reserve fresh output without overwriting"
+)]
+fn generate_cue_grouped_attributes(
+    files: &[PathBuf],
+    policy: Option<&Path>,
+    output: &Path,
+) -> Result<ExitDirectives, DiagnosticMessages> {
+    let cue = CueRegistry::snapshot(
+        files,
+        policy,
+        &[(
+            "grouped_attributes.cue",
+            include_str!("../../cue-native/grouped-attributes.cue"),
+        )],
+    )?;
+    let warnings = cue.validate()?;
+    let json = cue.export_raw("groupedAttributes", "json")?;
+    let write_error = |path: &Path, error: std::io::Error| Error::OutputWrite {
+        path: path.to_path_buf(),
+        error: error.to_string(),
+    };
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent).map_err(|e| write_error(parent, e))?;
+    }
+    fs::create_dir(output).map_err(|e| write_error(output, e))?;
+    let artifact = output.join("grouped-attributes.json");
+    let mut file = fs::File::create_new(&artifact).map_err(|e| write_error(&artifact, e))?;
+    file.write_all(&json)
+        .map_err(|e| write_error(&artifact, e))?;
+    log_success(format!(
+        "Grouped attributes generated in `{}`",
+        output.display()
+    ));
+    Ok(ExitDirectives {
+        exit_code: 0,
+        warnings,
+    })
+}
+
 /// Generate artifacts from a semantic convention registry.
 pub(crate) fn command(
     args: &RegistryGenerateArgs,
@@ -432,6 +476,7 @@ pub(crate) fn command(
             | CUE_OTEL_ATTRIBUTE_MARKDOWN
             | CUE_OTEL_METRIC_MARKDOWN
             | CUE_OTEL_SIGNALS_MARKDOWN
+            | CUE_GROUPED_ATTRIBUTES
     ) {
         let Some(files) = &config.cue_file else {
             return Err(cue_error(format!("{} requires --cue-file", config.target)));
@@ -458,11 +503,14 @@ pub(crate) fn command(
             &args.policy,
             cfg,
         )?;
+        if config.target == CUE_GROUPED_ATTRIBUTES {
+            return generate_cue_grouped_attributes(files, cue_policy, &config.output);
+        }
         return generate_cue_markdown(files, cue_policy, &config.output, &config.target);
     }
     if config.cue_file.is_some() || config.cue_policy_file.is_some() {
         return Err(cue_error(
-            "CUE inputs require cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, cue-otel-event-markdown, cue-otel-entity-markdown, cue-otel-attribute-markdown, cue-otel-metric-markdown, or cue-otel-signals-markdown",
+            "CUE inputs require cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, cue-otel-event-markdown, cue-otel-entity-markdown, cue-otel-attribute-markdown, cue-otel-metric-markdown, cue-otel-signals-markdown, or cue-grouped-attributes",
         ));
     }
     info!(

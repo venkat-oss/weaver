@@ -164,8 +164,8 @@ The process exits with a code of 0 if the generation is successful.
 
   Possible values: `true`, `false`
 
-* `--cue-file <CUE_FILE>` — Standalone registry source for CUE Markdown targets. Can be repeated
-* `--cue-policy-file <CUE_POLICY_FILE>` — CUE policy for CUE Markdown targets, instead of Rego
+* `--cue-file <CUE_FILE>` — Standalone registry source for CUE generation targets. Can be repeated
+* `--cue-policy-file <CUE_POLICY_FILE>` — CUE policy for CUE generation targets, instead of Rego
 * `-p`, `--policy <POLICIES>` — Optional list of policy files or directories to check against the files of the semantic convention registry.  If a directory is provided all `.rego` files in the directory will be loaded
 * `--skip-policies <SKIP_POLICIES>` — Skip the policy checks. A bare `--skip-policies` means `true`; use the `=` form (e.g. `--skip-policies=false`) to override a `.weaver.toml` value from the CLI. [default: false]
 

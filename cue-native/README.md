@@ -722,3 +722,24 @@ unchanged files. The entire input tree is validated before any replacements;
 each changed file is replaced atomically, not as a directory-wide transaction.
 Other marker types, inherited legacy template settings, and marker arguments
 are refused on this target.
+
+
+### Grouped local attributes for generators
+
+`weaver registry generate --v2 --skip-policies --cue-file registry.cue cue-grouped-attributes out`
+writes `out/grouped-attributes.json` from the validated canonical local definitions.
+The CUE projection groups attributes by the first segment of the key and sorts
+namespaces and keys. It honors `annotations.code_generation.exclude: true`
+by default. To include those definitions in this output, pass a second
+`--cue-file` containing:
+
+```cue
+package registry
+groupedAttributeOptions: ignore_code_generation_annotations: true
+```
+
+The setting is local to this projection. Code-generation exclusion does not
+change publication or dependency visibility, and dependency exclusion does not
+hide an attribute from its owner's generation. This JSON is not the stock
+Forge context as a whole: it projects local definitions only and does not
+invent source-file provenance. It does not run arbitrary Jinja or jq.

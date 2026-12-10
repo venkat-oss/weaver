@@ -308,6 +308,10 @@ pub(crate) fn parse_exact_otel_event_query(query: &str) -> Option<&str> {
     parse_exact_otel_signal_query(query, r#".registry.events[] | select(.name == ""#)
 }
 
+pub(crate) fn parse_exact_otel_metric_query(query: &str) -> Option<&str> {
+    parse_exact_otel_signal_query(query, r#".registry.metrics[] | select(.name == ""#)
+}
+
 pub(crate) fn parse_exact_otel_entity_query(query: &str) -> Option<&str> {
     parse_exact_otel_signal_query(query, r#".registry.entities[] | select(.type == ""#)
 }

@@ -88,6 +88,11 @@ binds the observed packages and exact feature sets to a checkout revision
 and dirty flag, Cargo.lock digest, toolchain, and target. The gate deliberately
 requires the three engines to remain reachable in the current default
 profile. Change that expectation only with a separate, tested cutover.
+The restricted executable omits the bundled legacy diff and live-check
+Jinja bytes and the bundled semantic-convention Rego policy. The profile
+qualifiers check full asset bytes in the default and restricted binaries,
+preserve the default behavior against stock, and test refusal or structured
+output at the actual CLI. Removing bytes is not default engine retirement.
 This is dependency evidence; each profile's supported entry points still
 need separate executable evidence.
 

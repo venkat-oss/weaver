@@ -62,9 +62,16 @@ import (
 	note:   string
 }
 
+// Code-generation exclusion changes a generator's view, not dependency
+// visibility or the contents of a published registry. Preserve authored false.
+#CodeGenerationExclusion: {
+	exclude?: bool
+}
+
 // Enum value domains are open: examples need not name a member.
 #EnumValue: #ExactScalarValue
 #EnumMember: {
+	annotations?: {code_generation?: #CodeGenerationExclusion}
 	id:          string & !=""
 	value?:      #EnumValue
 	stability:   #V2SignalStability
@@ -109,6 +116,7 @@ import (
 
 #AttributeAnnotations: {
 	#DependencyExclusion
+	code_generation?: #CodeGenerationExclusion
 	value?: {unbounded_size?: bool}
 }
 
@@ -275,6 +283,7 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 }
 
 #SpanPolicyAnnotations: {
+	code_generation?: #CodeGenerationExclusion
 	compatibility?: {policy_exceptions: [...string]}
 	stability?: {policy_exceptions: [...string]}
 }
@@ -426,6 +435,7 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 #EventAnnotations:  #SignalPolicyAnnotations
 #SignalPolicyAnnotations: {
 	#DependencyExclusion
+	code_generation?: #CodeGenerationExclusion
 	naming_conventions?: {policy_exceptions: [...string]}
 	compatibility?: {policy_exceptions?: [...string]}
 	stability?: {policy_exceptions?: [...string]}
@@ -2650,12 +2660,7 @@ _semanticSpanRefinements: {
 			}
 			if list.Contains(_localSpanTypes, parentName) {
 				let base = _semanticSpans[parentName]
-				let annotationNames = [for field, value in decl if field == "annotations" for key, _ in value {key}]
-				let mergedAnnotations = {
-					for field, value in base if field == "annotations"
-					for k, v in value if !list.Contains(annotationNames, k) {(k): v}
-					for field, value in decl if field == "annotations" {value}
-				}
+				let mergedAnnotations = (#MergeTypedPolicyAnnotations & {parent: base, child: decl}).value
 				let bound = {
 					if decl.attributes == _|_ {base.attributes}
 					if decl.attributes != _|_ {

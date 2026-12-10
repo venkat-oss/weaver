@@ -20,16 +20,20 @@ trap 'rm -rf "$tmp"' EXIT
 git -C "$1" archive "$pin" templates/docs/markdown >"$tmp/corpus.tar"
 tar -xf "$tmp/corpus.tar" -C "$tmp"
 fixture="$tmp/templates/docs/markdown/tests/entity-associations"
+cp -R "$fixture/markdown" "$tmp/stock-snippets"
 (
     cd "$fixture"
     "$stock" --quiet registry generate --v2 --skip-policies -r registry --params params.yaml \
         --templates "$tmp/templates" docs/markdown "$tmp/stock"
+    "$stock" --quiet registry update-markdown --v2 -r registry --params params.yaml \
+        --templates "$tmp/templates" --target docs/markdown "$tmp/stock-snippets"
     "$stock" --quiet registry package --v2 --skip-policies -r _upstream \
         --resolved-registry-uri resolved.yaml -o "$tmp/provider"
     "$stock" --quiet registry package --v2 --skip-policies -r registry \
         --resolved-registry-uri resolved.yaml -o "$tmp/stock-package"
 ) >"$tmp/stock.log" 2>&1
 diff -ru "$fixture/expected" "$tmp/stock"
+diff -ru "$fixture/expected-markdown" "$tmp/stock-snippets"
 
 "$cue" export "$module/registry.cue" "$module/import-v2.cue" "$fixture/registry/model.yaml" \
     -l source: -e registry >"$tmp/model.json"
@@ -67,13 +71,21 @@ project() {
         "$module/metric-markdown.cue" "$module/registry-markdown.cue" "$module/markdown-links.cue" \
         "$module/otel-span-markdown.cue" "$module/otel-metric-markdown.cue" \
         "$module/otel-event-markdown.cue" "$module/otel-entity-markdown.cue" \
-        "$module/otel-attribute-pages.cue" "$module/otel-signals-markdown.cue" \
+        "$module/otel-attribute-pages.cue" \
         "$tmp/model.cue" "$tmp/manifest.cue" "$tmp/pin.cue" "$@"
 }
-project "$tmp/provider.cue" -e otelMixedPages >"$tmp/pages.json"
-project "$tmp/provider.cue" -e resolvedRegistry >"$tmp/resolved.json"
-python3 - "$tmp" <<'PY'
+project "$tmp/provider.cue" "$module/otel-signals-markdown.cue" -e otelMixedPages >"$tmp/pages.json"
+project "$tmp/provider.cue" "$module/otel-signals-markdown.cue" -e resolvedRegistry >"$tmp/resolved.json"
+"$cue" export "$module/registry.cue" "$module/materialized.cue" \
+    "$module/metric-markdown.cue" "$module/registry-markdown.cue" "$module/markdown-links.cue" \
+    "$module/otel-span-markdown.cue" "$module/otel-metric-markdown.cue" \
+    "$module/otel-event-markdown.cue" "$module/otel-entity-markdown.cue" \
+    "$module/otel-span-snippets.cue" "$module/otel-entity-snippets.cue" "$module/otel-signal-snippets.cue" \
+    "$tmp/model.cue" "$tmp/manifest.cue" "$tmp/pin.cue" "$tmp/provider.cue" \
+    -e otelSignalSnippets >"$tmp/snippets.json"
+python3 - "$tmp" "$fixture" <<'PY'
 import json
+import re
 from pathlib import Path
 import sys
 
@@ -99,8 +111,26 @@ assert resolved["dependencies"]["direct"] == [owner]
 assert resolved["metrics"]["myapp.request.count"]["entity_associations"][0]["all_of"][1]["one_of"][1] == external
 assert resolved["spans"]["myapp.request"]["entity_associations"][-1] == external
 assert resolved["events"]["myapp.started"]["entity_associations"][0]["one_of"][-1] == external
+snippets = read("snippets")
+fixture = Path(sys.argv[2])
+original = (fixture / "markdown/myapp.md").read_text()
+kinds = {"spans": ("span", "type"), "metrics": ("metric", "name"),
+         "events": ("event", "name")}
+selectors = r'(<!-- weaver \.registry\.(spans|metrics|events)\[\] \| select\(\.(type|name) == "([a-z.]+)"\) -->\n)(<!-- endweaver -->)'
+
+def fill(match):
+    opener, family, field, key, closer = match.groups()
+    kind, expected_field = kinds[family]
+    assert field == expected_field
+    return opener + snippets[kind + ":" + key] + closer
+
+updated, count = re.subn(selectors, fill, original)
+assert count == 4
+(root / "direct-snippets.md").write_text(updated)
+
 PY
 diff -ru "$fixture/expected" "$tmp/direct"
+cmp "$fixture/expected-markdown/myapp.md" "$tmp/direct-snippets.md"
 
 if [ -n "$native" ]; then
     "$native" --quiet registry package --v2 --skip-policies --cue-file "$tmp/model.cue" \
@@ -135,5 +165,53 @@ if [ -n "$native" ]; then
         exit 1
     fi
     test ! -e "$tmp/absent"
+
+    cp -R "$fixture/markdown" "$tmp/native-snippets"
+    update() {
+        "$native" --quiet registry update-markdown --v2 --target cue-otel-signals-markdown \
+            --cue-file "$tmp/model.cue" --cue-file "$tmp/manifest.cue" --cue-file "$tmp/pin.cue" \
+            "$@" "$tmp/native-snippets"
+    }
+    if update --dry-run --cue-file "$tmp/provider.cue" >"$tmp/dry.log" 2>&1; then
+        echo "Stale mixed snippets were not detected" >&2
+        exit 1
+    fi
+    grep -Fi 'differences in dry-run' "$tmp/dry.log" >/dev/null
+    diff -ru "$fixture/markdown" "$tmp/native-snippets"
+    if update >"$tmp/missing.log" 2>&1; then
+        echo "Missing provider unexpectedly updated snippets" >&2
+        exit 1
+    fi
+    diff -ru "$fixture/markdown" "$tmp/native-snippets"
+    update --cue-file "$tmp/provider.cue"
+    diff -ru "$tmp/stock-snippets" "$tmp/native-snippets"
+    update --dry-run --cue-file "$tmp/provider.cue"
+    touch -t 200101010000 "$tmp/native-snippets/myapp.md" "$tmp/mtime"
+    update --cue-file "$tmp/provider.cue"
+    test ! "$tmp/native-snippets/myapp.md" -nt "$tmp/mtime"
+
+    cp "$fixture/markdown/myapp.md" "$tmp/native-snippets/myapp.md"
+    cat >"$tmp/invalid-options.cue" <<'CUE'
+package registry
+otelMetricMarkdown: omitEnumTable: "myapp.request.count": "myapp.request.size": true
+CUE
+    if update --cue-file "$tmp/provider.cue" --cue-file "$tmp/invalid-options.cue" \
+        --diagnostic-format json >"$tmp/invalid-options.log" 2>&1; then
+        echo "An enum option on an integer metric binding was admitted" >&2
+        exit 1
+    fi
+    grep -F 'omitEnumTable requires documented enum bindings' "$tmp/invalid-options.log" >/dev/null
+    cmp "$fixture/markdown/myapp.md" "$tmp/native-snippets/myapp.md"
+
+    printf '%s\n' '<!-- weaver .registry.metrics[] | select(.name == "myapp.unknown") -->' \
+        'preserve' '<!-- endweaver -->' >"$tmp/native-snippets/z-invalid.md"
+    cp "$tmp/native-snippets/z-invalid.md" "$tmp/invalid-original"
+    if update --cue-file "$tmp/provider.cue" >"$tmp/invalid.log" 2>&1; then
+        echo "An unknown metric selector was admitted" >&2
+        exit 1
+    fi
+    grep -F 'z-invalid.md' "$tmp/invalid.log" >/dev/null
+    cmp "$fixture/markdown/myapp.md" "$tmp/native-snippets/myapp.md"
+    cmp "$tmp/invalid-original" "$tmp/native-snippets/z-invalid.md"
 fi
 printf '%s\n' "Exact six-file OTel association tree (owner-qualified canonical bindings, native CLI checked: ${native:+yes})."

@@ -260,12 +260,26 @@ pub fn replace_static_otel_entity_snippets(
     replace_static_snippets_with_mode(contents, snippets, StaticMarkerMode::OtelEntity)
 }
 
+/// Fill exact stock signal markers from kind-qualified pre-rendered CUE bodies.
+pub fn replace_static_otel_signal_snippets(
+    contents: &str,
+    snippets: &BTreeMap<String, String>,
+    deprecated_events: &BTreeSet<String>,
+) -> Result<String, Error> {
+    replace_static_snippets_with_mode(
+        contents,
+        snippets,
+        StaticMarkerMode::OtelSignals(deprecated_events),
+    )
+}
+
 #[derive(Clone, Copy)]
 enum StaticMarkerMode<'a> {
     Semconv,
     OtelSpan,
     OtelEvent(&'a BTreeSet<String>),
     OtelEntity,
+    OtelSignals(&'a BTreeSet<String>),
 }
 
 fn replace_static_snippets_with_mode(
@@ -296,7 +310,8 @@ fn replace_static_snippets_with_mode(
                 (
                     StaticMarkerMode::OtelSpan
                     | StaticMarkerMode::OtelEvent(_)
-                    | StaticMarkerMode::OtelEntity,
+                    | StaticMarkerMode::OtelEntity
+                    | StaticMarkerMode::OtelSignals(_),
                     Some("endweaver"),
                 ) => parser::is_weaver_trailer(text),
                 _ => false,
@@ -321,30 +336,53 @@ fn replace_static_snippets_with_mode(
             (
                 StaticMarkerMode::OtelSpan
                 | StaticMarkerMode::OtelEvent(_)
-                | StaticMarkerMode::OtelEntity,
+                | StaticMarkerMode::OtelEntity
+                | StaticMarkerMode::OtelSignals(_),
                 Some("weaver"),
             ) => {
                 let args = parser::parse_weaver_snippet_directive(text)?;
                 if args.template.is_some() {
                     return Err(invalid());
                 }
-                let id = match mode {
-                    StaticMarkerMode::OtelEvent(_) => {
-                        parser::parse_exact_otel_event_query(&args.query)
-                    }
-                    StaticMarkerMode::OtelEntity => {
-                        parser::parse_exact_otel_entity_query(&args.query)
-                    }
-                    StaticMarkerMode::OtelSpan => parser::parse_exact_otel_span_query(&args.query),
-                    StaticMarkerMode::Semconv => None,
-                }
-                .ok_or_else(invalid)?;
-                if let StaticMarkerMode::OtelEvent(deprecated_events) = mode {
-                    if !snippets.contains_key(id) && deprecated_events.contains(id) {
+                if let StaticMarkerMode::OtelSignals(deprecated_events) = mode {
+                    let (kind, id) = [
+                        ("span", parser::parse_exact_otel_span_query(&args.query)),
+                        ("metric", parser::parse_exact_otel_metric_query(&args.query)),
+                        ("event", parser::parse_exact_otel_event_query(&args.query)),
+                        ("entity", parser::parse_exact_otel_entity_query(&args.query)),
+                    ]
+                    .into_iter()
+                    .find_map(|(kind, id)| Some((kind, id?)))
+                    .ok_or_else(invalid)?;
+                    let qualified = format!("{kind}:{id}");
+                    if kind == "event"
+                        && !snippets.contains_key(&qualified)
+                        && deprecated_events.contains(id)
+                    {
                         return Err(Error::DeprecatedEventSnippet { id: id.to_owned() });
                     }
+                    qualified
+                } else {
+                    let id = match mode {
+                        StaticMarkerMode::OtelEvent(_) => {
+                            parser::parse_exact_otel_event_query(&args.query)
+                        }
+                        StaticMarkerMode::OtelEntity => {
+                            parser::parse_exact_otel_entity_query(&args.query)
+                        }
+                        StaticMarkerMode::OtelSpan => {
+                            parser::parse_exact_otel_span_query(&args.query)
+                        }
+                        StaticMarkerMode::Semconv | StaticMarkerMode::OtelSignals(_) => None,
+                    }
+                    .ok_or_else(invalid)?;
+                    if let StaticMarkerMode::OtelEvent(deprecated_events) = mode {
+                        if !snippets.contains_key(id) && deprecated_events.contains(id) {
+                            return Err(Error::DeprecatedEventSnippet { id: id.to_owned() });
+                        }
+                    }
+                    id.to_owned()
                 }
-                id.to_owned()
             }
             (_, Some(_)) => return Err(invalid()),
             (_, None) => continue,
@@ -367,7 +405,8 @@ fn replace_static_snippets_with_mode(
             },
             StaticMarkerMode::OtelSpan
             | StaticMarkerMode::OtelEvent(_)
-            | StaticMarkerMode::OtelEntity => Error::InvalidSnippetHeader {
+            | StaticMarkerMode::OtelEntity
+            | StaticMarkerMode::OtelSignals(_) => Error::InvalidSnippetHeader {
                 header: header.to_owned(),
             },
         });

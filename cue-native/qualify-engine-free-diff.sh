@@ -8,14 +8,29 @@ cd "$(dirname "$0")/.."
 export WEAVER_LEGACY_CLI WEAVER_ENGINE_FREE_CLI TERM=dumb NO_COLOR=1
 exec python3 - <<'PY'
 import json
+import mmap
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
 default = Path(os.environ["WEAVER_LEGACY_CLI"]).resolve(strict=True)
 engine_free = Path(os.environ["WEAVER_ENGINE_FREE_CLI"]).resolve(strict=True)
 assert not default.samefile(engine_free), "require distinct default and all-off artifacts"
+stock = Path(shutil.which(os.environ.get("WEAVER", "weaver"))).resolve(strict=True)
+assert stock not in (default, engine_free), "require a separate stock artifact"
+assert subprocess.check_output([stock, "--version"], text=True).strip() == "weaver 0.29.0"
+
+assets = sorted(path for path in Path("defaults/diff_templates").rglob("*") if path.is_file())
+assert len(assets) == 6, assets
+with default.open("rb") as baseline, engine_free.open("rb") as restricted:
+    with mmap.mmap(baseline.fileno(), 0, access=mmap.ACCESS_READ) as full, \
+         mmap.mmap(restricted.fileno(), 0, access=mmap.ACCESS_READ) as minimized:
+        for path in assets:
+            payload = path.read_bytes()
+            assert payload and full.find(payload) >= 0, f"default artifact missing {path}"
+            assert minimized.find(payload) < 0, f"all-off artifact still embeds {path}"
 fixture = Path("cue-native/testdata/diff").resolve()
 old = b"preserve the previous report\n"
 
@@ -39,11 +54,79 @@ with tempfile.TemporaryDirectory(prefix="weaver-engine-free-diff-") as path:
 
     legacy = ("-r", fixture / "head", "--baseline-registry", fixture / "base")
     custom = ("--format", "json", "--templates", override.parent)
-    stock_custom = diff(default, *legacy, *custom)
+    stock_custom = diff(stock, *legacy, *custom)
     assert stock_custom.returncode == 0, stock_custom
     assert stock_custom.stdout.strip() == b"override=1.1.0", stock_custom
+    default_custom = diff(default, *legacy, *custom)
+    assert (default_custom.returncode, default_custom.stdout, default_custom.stderr) == (
+        stock_custom.returncode, stock_custom.stdout, stock_custom.stderr
+    ), (stock_custom, default_custom)
     stock_ansi = diff(default, *legacy)
     assert stock_ansi.returncode == 0 and b"1.1.0" in stock_ansi.stdout, stock_ansi
+
+    # Use a simple add for stock parity; the richer native fixture also
+    # exercises the intentional legacy/native rename-note distinction below.
+    simple = {}
+    for side, version in (("base", "1.0.0"), ("head", "1.1.0")):
+        path = tmp / f"simple-{side}"
+        path.mkdir()
+        (path / "manifest.yaml").write_text(
+            f"file_format: definition_manifest/2.0\nschema_url: https://example.test/diff/{version}\n"
+            "stability: stable\n"
+        )
+        (path / "model.yaml").write_text(
+            "file_format: definition/2\nmetrics:\n" +
+            "  - {name: demo.first, brief: First., instrument: counter, unit: '1', stability: stable}\n" +
+            ("  - {name: demo.second, brief: Second., instrument: counter, unit: '1', stability: stable}\n"
+             if side == "head" else "")
+        )
+        simple[side] = path
+    simple_legacy = ("-r", simple["head"], "--baseline-registry", simple["base"])
+
+    def structured_value(fmt, data):
+        if fmt == "yaml":
+            data = subprocess.check_output(
+                ["cue", "export", "yaml:", "-"], input=data, timeout=25
+            )
+        return json.loads(data)
+
+    for fmt, filename in (
+        ("ansi", "diff.txt"), ("ansi-stats", "diff.txt"), ("markdown", "diff.md"),
+        ("json", "diff.json"), ("yaml", "diff.yaml"), ("jsonl", "diff.jsonl"),
+        ("mute", None),
+    ):
+        binaries = (stock, default)
+        if fmt in ("json", "yaml", "jsonl", "mute"):
+            binaries += (engine_free,)
+        reference = None
+        for lane, binary in enumerate(binaries):
+            args = (*simple_legacy, "--format", fmt)
+            streamed = diff(binary, *args)
+            assert streamed.returncode == 0 and not streamed.stderr, streamed
+            dest = tmp / f"legacy-{fmt}-{lane}"
+            written = diff(binary, *args, "--output", dest)
+            assert written.returncode == 0 and not (written.stdout or written.stderr), written
+            if filename is None:
+                assert not streamed.stdout and not dest.exists(), (fmt, binary)
+                file_bytes = b""
+            else:
+                assert streamed.stdout and sorted(p.name for p in dest.iterdir()) == [filename]
+                file_bytes = (dest / filename).read_bytes()
+                assert file_bytes
+            if fmt in ("json", "yaml", "jsonl"):
+                # Serialization of legacy hash maps is not key-order stable.
+                # Compare complete typed values, and require one JSONL record.
+                if fmt == "jsonl":
+                    assert len(streamed.stdout.splitlines()) == len(file_bytes.splitlines()) == 1
+                sample = (structured_value(fmt, streamed.stdout), structured_value(fmt, file_bytes))
+                assert sample[0] == sample[1]
+                assert sample[0]["changes"]["metrics"] == [{"type": "added", "name": "demo.second"}]
+            else:
+                sample = (streamed.stdout, file_bytes)
+            if reference is None:
+                reference = sample
+            else:
+                assert sample == reference, (fmt, binary)
 
     # An unavailable renderer is diagnosed whether the current or old source is
     # absent or both are valid. The default build still reports its source error.
@@ -117,5 +200,5 @@ with tempfile.TemporaryDirectory(prefix="weaver-engine-free-diff-") as path:
     assert no_clobber.returncode == 1 and not no_clobber.stdout, no_clobber
     assert sentinel.read_bytes() == old
 
-print("All-off diff: native ANSI/summary/Markdown/JSON match default, unavailable legacy renderers fail before source and destination effects.")
+print("All-off diff: six bundled templates absent; legacy structured and native output match, unsupported formats fail before effects.")
 PY

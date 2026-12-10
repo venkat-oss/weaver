@@ -47,7 +47,12 @@ import "list"
 					definition: {
 						for field, value in row if !list.Contains(["key", "annotations"], field) {(field): value}
 						for field, annotations in row if field == "annotations"
-						for namespace, annotation in annotations if namespace == "value" {annotations: value: annotation}
+						// Dependency exclusion is recorded separately as visibility;
+						// generation annotations remain part of the definition.
+						for namespace, annotation in annotations
+						if namespace == "value" || namespace == "code_generation" {
+							annotations: (namespace): annotation
+						}
 					}
 				}
 			}

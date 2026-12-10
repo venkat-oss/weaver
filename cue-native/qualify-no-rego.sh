@@ -9,6 +9,7 @@ cd "$(dirname "$0")/.."
 export WEAVER_LEGACY_CLI WEAVER_NO_REGO_CLI TERM=dumb NO_COLOR=1
 python3 - <<'PY'
 import json
+import mmap
 import os
 from pathlib import Path
 import subprocess
@@ -17,6 +18,16 @@ import tempfile
 legacy = Path(os.environ["WEAVER_LEGACY_CLI"]).resolve(strict=True)
 restricted = Path(os.environ["WEAVER_NO_REGO_CLI"]).resolve(strict=True)
 assert not legacy.samefile(restricted), "qualify separate default and restricted builds"
+
+# Inspect the complete embedded source, not a filename, short token, or
+# source-tree condition. The default binary is the positive marker control.
+bundled_policy = Path("defaults/rego/semconv.rego").read_bytes()
+assert bundled_policy, "bundled policy fixture was empty"
+for binary, should_embed in ((legacy, True), (restricted, False)):
+    with binary.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        assert (data.find(bundled_policy) >= 0) == should_embed, (
+            f"{binary}: semconv.rego whole-source marker expected={should_embed}"
+        )
 
 with tempfile.TemporaryDirectory(prefix="weaver-no-rego-") as tmp:
     root = Path(tmp)
@@ -36,7 +47,9 @@ with tempfile.TemporaryDirectory(prefix="weaver-no-rego-") as tmp:
     )
     (registry / "guard.rego").write_text(
         'package after_resolution\nimport rego.v1\n'
-        'deny contains {"id": "qualification_denial", "level": "violation", "message": "Denial loaded from registry without --policy."}\n',
+        'deny contains {"id": "qualification_denial", "level": "violation", "message": "Denial loaded from registry without --policy."} if {\n'
+        '    count(data.semconv.entity_refs([{"type": "qualification.entity"}])) == 1\n'
+        '}\n',
         encoding="utf-8",
     )
 
@@ -159,7 +172,7 @@ with tempfile.TemporaryDirectory(prefix="weaver-no-rego-") as tmp:
     assert (published / "resolved.yaml").is_file()
     assert (published / "manifest.yaml").is_file()
 
-print("Verified real no-Rego CLI refusal before effects, explicit policy skipping, and active native CUE policy.")
+print("Verified bundled policy bytes only in default CLI, no-Rego preflight refusal, explicit skip, and native CUE policy.")
 PY
 # Keep running the actual native replay and read-only MCP protocol from the
 # feature-off executable; the helpers compare only to pinned external stock.

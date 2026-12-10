@@ -79,7 +79,8 @@ _otelDocumentedMetrics: {
 	}
 	let unit = current.unit & =~"^[^\\x60|\\n\\r]+$"
 	let attrTable = (#OtelSignalAttributeTable & {input: attributes, tableScope: "metric.\(current.name)", priorNotes: len(metricNotes) + len(associationNotes)}).text
-	body: "## \(heading.text)\n\n" +
+	body: "## \(heading.text)\n\n" + section
+	section:
 		"| Name | Instrument Type | Unit (UCUM) | Description | Stability | Entity Associations |\n" +
 		"| -------- | --------------- | ----------- | -------------- | --------- | ------ |\n" +
 		"| `\(current.name)` | \(instrument) | `\(unit)` | \(cell)\(noteMarker) | \(badge) | \(associationCell) |\n\n" +

@@ -1,20 +1,25 @@
 //! High-level registry loading, resolution, diffing, and policy evaluation components.
 
 use std::collections::HashMap;
+#[cfg(feature = "legacy-rego")]
 use std::path::PathBuf;
 
 use miette::Diagnostic;
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use serde::Serialize;
 use weaver_checker::Error::{InvalidPolicyFile, PolicyViolation};
-use weaver_checker::{Engine, FindingMatcher, PolicyStage, SEMCONV_REGO};
+use weaver_checker::{Engine, PolicyStage};
+#[cfg(feature = "legacy-rego")]
+use weaver_checker::{FindingMatcher, SEMCONV_REGO};
 use weaver_common::diagnostic::{DiagnosticMessage, DiagnosticMessages};
 use weaver_common::log_success;
 use weaver_common::result::WResult;
-use weaver_common::vdir::{VirtualDirectory, VirtualDirectoryLoader};
-use weaver_config::{
-    EffectivePolicyConfig, EffectiveRegistryConfig, EffectiveResolveConfig, PolicyFindingFilter,
-};
+#[cfg(feature = "legacy-rego")]
+use weaver_common::vdir::VirtualDirectory;
+use weaver_common::vdir::VirtualDirectoryLoader;
+#[cfg(feature = "legacy-rego")]
+use weaver_config::PolicyFindingFilter;
+use weaver_config::{EffectivePolicyConfig, EffectiveRegistryConfig, EffectiveResolveConfig};
 use weaver_forge::v1::registry::ResolvedRegistry;
 use weaver_forge::v2::registry::ForgeResolvedRegistry;
 use weaver_resolved_schema::v1::ResolvedTelemetrySchema as ResolvedTelemetrySchemaV1;
@@ -590,6 +595,7 @@ impl From<Error> for DiagnosticMessages {
 }
 
 /// Prepares the Rego policy engine given effective policy settings.
+#[cfg(feature = "legacy-rego")]
 fn prepare_policy_engine(
     policy_args: &EffectivePolicyConfig,
     registry_repo: &RegistryRepo,
@@ -621,7 +627,22 @@ fn prepare_policy_engine(
     }
 }
 
+/// Explicitly skip Rego when requested without linking or discovering any Rego asset.
+#[cfg(not(feature = "legacy-rego"))]
+fn prepare_policy_engine(
+    policy_args: &EffectivePolicyConfig,
+    _registry_repo: &RegistryRepo,
+    _vdir_loader: &VirtualDirectoryLoader,
+) -> Result<Option<Engine>, Error> {
+    if policy_args.skip_policies {
+        Ok(None)
+    } else {
+        Err(weaver_checker::Error::RegoUnavailable.into())
+    }
+}
+
 /// Initializes a Rego [`Engine`] with built-in, registry, and user-provided policies.
+#[cfg(feature = "legacy-rego")]
 fn init_policy_engine(
     registry_repo: &RegistryRepo,
     policies: &[PathBuf],

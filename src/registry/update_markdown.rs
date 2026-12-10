@@ -7,7 +7,8 @@ use crate::registry::cue::{cue_error, guard_cue_inputs, CueRegistry};
 use crate::registry::generate::{
     cue_markdown_projections, cue_otel_entity_projections, cue_otel_event_projections,
     cue_otel_span_projections, generate_params_shared, resolve_templates_root,
-    CUE_OTEL_ENTITY_MARKDOWN, CUE_OTEL_EVENT_MARKDOWN, CUE_OTEL_SPAN_MARKDOWN,
+    CUE_OTEL_ENTITY_MARKDOWN, CUE_OTEL_EVENT_MARKDOWN, CUE_OTEL_SIGNALS_MARKDOWN,
+    CUE_OTEL_SPAN_MARKDOWN,
 };
 use crate::registry::{load_config, RegistryArgs};
 use crate::weaver::WeaverEngine;
@@ -31,8 +32,8 @@ use weaver_forge::{OutputProcessor, OutputTarget};
 use weaver_macros::weaver_command;
 use weaver_semconv_gen::{
     replace_static_otel_entity_snippets, replace_static_otel_event_snippets,
-    replace_static_otel_span_snippets, replace_static_snippets, MarkdownSnippetGenerator,
-    SnipperGeneratorV2, SnippetGenerator,
+    replace_static_otel_signal_snippets, replace_static_otel_span_snippets,
+    replace_static_snippets, MarkdownSnippetGenerator, SnipperGeneratorV2, SnippetGenerator,
 };
 
 #[derive(thiserror::Error, Debug, serde::Serialize, Diagnostic)]
@@ -122,6 +123,31 @@ fn update_cue_markdown(
             include_str!("../../cue-native/otel-span-snippets.cue"),
         ));
         projections
+    } else if target == CUE_OTEL_SIGNALS_MARKDOWN {
+        let mut projections = cue_otel_entity_projections();
+        projections.extend([
+            (
+                "otel_span_snippets.cue",
+                include_str!("../../cue-native/otel-span-snippets.cue"),
+            ),
+            (
+                "otel_event_markdown.cue",
+                include_str!("../../cue-native/otel-event-markdown.cue"),
+            ),
+            (
+                "otel_entity_snippets.cue",
+                include_str!("../../cue-native/otel-entity-snippets.cue"),
+            ),
+            (
+                "otel_metric_markdown.cue",
+                include_str!("../../cue-native/otel-metric-markdown.cue"),
+            ),
+            (
+                "otel_signal_snippets.cue",
+                include_str!("../../cue-native/otel-signal-snippets.cue"),
+            ),
+        ]);
+        projections
     } else if target == CUE_OTEL_EVENT_MARKDOWN {
         cue_otel_event_projections()
     } else if target == CUE_OTEL_ENTITY_MARKDOWN {
@@ -134,21 +160,31 @@ fn update_cue_markdown(
     } else {
         cue_markdown_projections(target != "cue-metric-markdown")
     };
-    let cue = CueRegistry::snapshot(files, None, &projections)?;
+    let mixed = target == CUE_OTEL_SIGNALS_MARKDOWN;
+    // Validate the canonical snapshot before adding the larger presentation
+    // contract; all reads below still use the same staged immutable inputs.
+    let mut cue = CueRegistry::snapshot(files, None, if mixed { &[] } else { &projections })?;
     let warnings = cue.validate()?;
     let expression = match target {
         CUE_OTEL_SPAN_MARKDOWN => "otelSpanSnippets",
         CUE_OTEL_EVENT_MARKDOWN => "otelEventSnippets",
         CUE_OTEL_ENTITY_MARKDOWN => "otelEntitySnippets",
+        CUE_OTEL_SIGNALS_MARKDOWN => "otelSignalSnippets",
         "cue-registry-markdown" => "registrySnippets",
         _ => "metricSnippets",
     };
-    let snippets: BTreeMap<String, String> = cue.export(expression)?;
-    let deprecated_events: BTreeSet<String> = if target == CUE_OTEL_EVENT_MARKDOWN {
+    let deprecated_events: BTreeSet<String> = if matches!(
+        target,
+        CUE_OTEL_EVENT_MARKDOWN | CUE_OTEL_SIGNALS_MARKDOWN
+    ) {
         cue.export("[for id, event in resolvedRegistry.events for field, _ in event if field == \"deprecated\" {id}]")?
     } else {
         BTreeSet::new()
     };
+    if mixed {
+        cue.attach_projections(&projections)?;
+    }
+    let snippets: BTreeMap<String, String> = cue.export(expression)?;
 
     let mut edits = Vec::new();
     let mut stale = false;
@@ -175,6 +211,8 @@ fn update_cue_markdown(
         let original = fs::read_to_string(path).map_err(|e| with_path(&e))?;
         let updated = if otel_span {
             replace_static_otel_span_snippets(&original, &snippets)
+        } else if target == CUE_OTEL_SIGNALS_MARKDOWN {
+            replace_static_otel_signal_snippets(&original, &snippets, &deprecated_events)
         } else if target == CUE_OTEL_EVENT_MARKDOWN {
             replace_static_otel_event_snippets(&original, &snippets, &deprecated_events)
         } else if target == CUE_OTEL_ENTITY_MARKDOWN {
@@ -257,11 +295,12 @@ pub(crate) fn command(
             | "cue-registry-markdown"
             | CUE_OTEL_SPAN_MARKDOWN
             | CUE_OTEL_EVENT_MARKDOWN
-            | CUE_OTEL_ENTITY_MARKDOWN),
+            | CUE_OTEL_ENTITY_MARKDOWN
+            | CUE_OTEL_SIGNALS_MARKDOWN),
         ) = config.target.as_deref()
         else {
             return Err(cue_error(
-                "--cue-file requires --target cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, cue-otel-event-markdown, or cue-otel-entity-markdown",
+                "--cue-file requires --target cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, cue-otel-event-markdown, cue-otel-entity-markdown, or cue-otel-signals-markdown",
             ));
         };
         guard_cue_inputs(files, cmd_config.registry.v2, &args.registry, cfg)?;

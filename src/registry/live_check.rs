@@ -15,6 +15,7 @@ use std::sync::Arc;
 use axum::http::Uri;
 
 use clap::Args;
+#[cfg(feature = "legacy-jinja")]
 use include_dir::{include_dir, Dir};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -55,7 +56,9 @@ use weaver_semconv::v2::attribute::RequirementLevel;
 use weaver_semconv::v2::signal_id::SignalId;
 
 use crate::registry::cue::{cue_error, guard_cue_registry, CueRegistry};
-use crate::registry::generate::{generate_params_shared, parse_key_val};
+#[cfg(feature = "legacy-jinja")]
+use crate::registry::generate::generate_params_shared;
+use crate::registry::generate::parse_key_val;
 use crate::registry::{load_config, resolve_advice_policies, PolicyArgs, RegistryArgs};
 use crate::weaver::WeaverEngine;
 use crate::{DiagnosticArgs, ExitDirectives};
@@ -67,6 +70,7 @@ use super::otlp::receiver::OtlpAdmission;
 use super::otlp::ListenerHandle;
 
 /// Embedded default live check templates
+#[cfg(feature = "legacy-jinja")]
 pub(crate) static DEFAULT_LIVE_CHECK_TEMPLATES: Dir<'_> =
     include_dir!("defaults/live_check_templates");
 
@@ -857,14 +861,38 @@ pub(crate) fn command(
     } else {
         OutputTarget::from_optional_dir(config.output.as_ref())
     };
-    let mut output = OutputProcessor::new(
-        &config.format,
-        "live_check",
-        (!cue_replay).then_some(&DEFAULT_LIVE_CHECK_TEMPLATES),
-        (!cue_replay).then(|| config.templates.clone()),
-        target,
-        generate_params_shared(&args.param, &args.params)?,
-    )?;
+    let mut output = if cue_replay {
+        OutputProcessor::new_builtin(&config.format, "live_check", target)?
+    } else {
+        #[cfg(feature = "legacy-jinja")]
+        {
+            OutputProcessor::new(
+                &config.format,
+                "live_check",
+                Some(&DEFAULT_LIVE_CHECK_TEMPLATES),
+                Some(config.templates.clone()),
+                target,
+                generate_params_shared(&args.param, &args.params)?,
+            )?
+        }
+        #[cfg(not(feature = "legacy-jinja"))]
+        {
+            // Keep override detection: a matching template named JSON or YAML
+            // must fail rather than silently selecting the builtin serializer.
+            // Do not read template parameter files in the restricted build.
+            if args.params.is_some() || args.param.is_some() {
+                return Err(weaver_forge::error::Error::JinjaUnavailable.into());
+            }
+            OutputProcessor::new(
+                &config.format,
+                "live_check",
+                None,
+                Some(config.templates.clone()),
+                target,
+                weaver_forge::config::Params::default(),
+            )?
+        }
+    };
 
     info!("Weaver Registry Live Check");
 

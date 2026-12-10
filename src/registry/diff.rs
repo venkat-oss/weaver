@@ -7,6 +7,7 @@ use crate::registry::{load_config, Error, RegistryArgs};
 use crate::weaver::WeaverEngine;
 use crate::{DiagnosticArgs, ExitDirectives};
 use clap::Args;
+#[cfg(feature = "legacy-jinja")]
 use include_dir::{include_dir, Dir};
 use log::info;
 use std::fs;
@@ -21,7 +22,8 @@ use weaver_macros::weaver_command;
 use weaver_semconv::registry_repo::RegistryRepo;
 
 /// Embedded default schema changes templates
-pub(crate) static DEFAULT_DIFF_TEMPLATES: Dir<'_> = include_dir!("defaults/diff_templates");
+#[cfg(feature = "legacy-jinja")]
+static DEFAULT_DIFF_TEMPLATES: Dir<'_> = include_dir!("defaults/diff_templates");
 
 /// Compare two versions of a semantic convention registry and report the differences.
 #[weaver_command(section = "diff", no_policy)]
@@ -385,7 +387,12 @@ pub(crate) fn command(
         OutputProcessor::new(
             &config.format,
             "diff",
+            #[cfg(feature = "legacy-jinja")]
             Some(&DEFAULT_DIFF_TEMPLATES),
+            #[cfg(not(feature = "legacy-jinja"))]
+            None,
+            // Keep matching external overrides visible so disabled builds do
+            // not silently replace a requested renderer with builtin JSON.
             Some(config.templates.clone()),
             OutputTarget::from_optional_dir(config.output.as_ref()),
             Params::default(),

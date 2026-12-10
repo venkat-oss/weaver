@@ -1106,8 +1106,17 @@ _unboundedAttributeFindings: [
 		for member in value.members
 		let leaf = {
 			_fields: [
-				for key, field in member if key != "deprecated" {
+				for key, field in member if key != "deprecated" && key != "annotations" {
 					"\(json.Marshal(key)): \(json.Marshal(field))"
+				},
+				for key, annotations in member if key == "annotations"
+				let namespaces = [
+					for name, namespace in annotations
+					let flags = [for flag, setting in namespace {"\(json.Marshal(flag)): \(json.Marshal(setting))"}] {
+						"\(json.Marshal(name)): {\(strings.Join(flags, ", "))}"
+					},
+				] {
+					"\(json.Marshal(key)): {\(strings.Join(namespaces, ", "))}"
 				},
 				for key, deprecated in member if key == "deprecated"
 				let rendered = list.SortStrings([for name, field in deprecated {
