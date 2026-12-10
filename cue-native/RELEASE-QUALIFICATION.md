@@ -112,3 +112,22 @@ every scenario even if one fails or exceeds its time budget. The default
 budget is 300 seconds per scenario. A timeout terminates the scenario and
 its process group, then records the failure and the captured output. This
 is a regression suite, not an override of the full release gates above.
+
+The shell runner separates the largest Markdown scenarios from the concurrent
+pool and records their exact names in the receipt. An additional known scenario
+can use `--exclusive-scenario NAME`. Run profile scenarios outside the shell
+runner's lifetime so they do not compete with the exclusive scenarios.
+
+Supply `--semconv-v140 /path/to/semantic-conventions` for qualification that
+includes the external authoring lanes. The runner uses a clean local copy of
+the locked v1.40.0 tree, without fetching or trusting working-tree differences.
+Its revision and tree are recorded; fixture drift invalidates the receipt.
+A receipt without that external tree cannot establish downstream parity.
+
+For the complete external V1 denominator, run
+`cue-native/qualify-downstream-v1.py SEMCONV EVIDENCE --stock STOCK --candidate DEFAULT`.
+It archives all 244 files from the locked model tree and compares actual
+stock and candidate legacy V1/V2 outputs using an identical relative model
+path. V1 resolves 888 groups; both executables reject the V2 conversion of
+this input with the same diagnostic. That joint refusal is not native
+success, and the whole-tree receipt explicitly does not claim CUE parity.

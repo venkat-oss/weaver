@@ -163,4 +163,56 @@ assert result["inputDrift"] == ["source revision, status, or contents"]
 assert result["verifiedScenarioCount"] == 0
 PYJSON
 done
+git -C "$repo" restore input.txt
+rm -f "$repo/local.txt" "$repo/cue-native/test-a-fails.sh" "$repo/cue-native/test-z-still-runs.sh"
+# The exclusive case sorts first by name but must run only after the pool has
+# finished. Both tests stay in the receipt, sorted by identity.
+cat >"$repo/cue-native/test-a-exclusive.sh" <<'END'
+#!/bin/sh
+set -eu
+test "$(cat "$QUALIFIER_ORDER")" = pool-finished
+if [ "${QUALIFIER_DOWNSTREAM:-0}" = 1 ]; then
+    test "$(git -C "$WEAVER_SEMCONV_V140" rev-parse HEAD)" = 7fe537301d17919af7d7eb65b32e9be35da2c497
+    test -z "$(git -C "$WEAVER_SEMCONV_V140" status --porcelain)"
+else
+    test -z "${WEAVER_SEMCONV_V140+x}"
+fi
+END
+cat >"$repo/cue-native/test-z-pool.sh" <<'END'
+#!/bin/sh
+set -eu
+printf 'pool-finished\n' >"$QUALIFIER_ORDER"
+END
+chmod +x "$repo/cue-native/"*.sh
+git -C "$repo" add -A
+git -C "$repo" -c user.name=Tests -c user.email=tests@example.invalid commit -qm exclusive-fixture
+runner="$repo/cue-native/qualify-shell-scenarios.py"
+export QUALIFIER_ORDER="$tmp/order"
+downstream=${WEAVER_SEMCONV_V140:-}
+WEAVER_SEMCONV_V140=/invalid-not-a-fixture "$runner" --stock "$stock" --candidate "$stock" \
+    --cue "$cue" --packages "$tmp/packages-source" --jobs 4 \
+    --exclusive-scenario test-a-exclusive.sh "$tmp/exclusive"
+if [ -n "$downstream" ]; then
+    rm -f "$QUALIFIER_ORDER"
+    QUALIFIER_DOWNSTREAM=1 "$runner" --stock "$stock" --candidate "$stock" --cue "$cue" \
+        --packages "$tmp/packages-source" --semconv-v140 "$downstream" --jobs 4 \
+        --exclusive-scenario test-a-exclusive.sh "$tmp/exclusive-with-downstream"
+fi
+python3 - "$tmp" <<'PYEXCLUSIVE'
+from pathlib import Path
+import json
+import sys
+
+tmp = Path(sys.argv[1])
+for p in tmp.glob("exclusive*/result.json"):
+    result = json.loads(p.read_text())
+    assert result["exclusiveScenarios"] == ["test-a-exclusive.sh"]
+    assert result["verifiedScenarioCount"] == 2
+    assert [r["scenario"] for r in result["cases"]] == ["test-a-exclusive.sh", "test-z-pool.sh"]
+    if p.parent.name.endswith("-with-downstream"):
+        assert result["semconvV140"]["revision"] == "7fe537301d17919af7d7eb65b32e9be35da2c497"
+        assert result["semconvV140"]["tree"] == "05a67b5cf42f44deeea293450ec12c0edc0d5706"
+    else:
+        assert "semconvV140" not in result
+PYEXCLUSIVE
 printf '%s\n' 'Qualification runner: pinned inputs, drift/timeout refusal, failed-run evidence and no overwrite.'

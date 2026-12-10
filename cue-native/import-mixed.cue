@@ -11,7 +11,7 @@ import (
 // A V1 group identifier is not a published V2 group identifier.
 #LegacyAttribute: {
 	id:        string & !=""
-	type:      #ScalarType | #ArrayType
+	type:      #ScalarType | #ArrayType | #EnumType
 	stability: "stable" | "development"
 	brief:     string & !=""
 	note?:     string
@@ -23,8 +23,16 @@ import (
 	stability: "stable" | "development"
 }
 #LegacyAttributeGroup: {
-	#LegacyGroupBase
-	type: "attribute_group"
+	id:            string & !=""
+	brief:         string & !=""
+	type:          "attribute_group"
+	display_name?: string
+	stability?:    "stable" | "development"
+	// Stock's private registry.* wrappers are metadata-only and may omit
+	// stability; non-wrapper declarations retain their earlier constraint.
+	if id !~ "^registry\\." {
+		stability!: "stable" | "development"
+	}
 	attributes: [#LegacyAttribute, ...#LegacyAttribute]
 }
 #LegacyPublicGroupAttribute: {
@@ -55,7 +63,9 @@ import (
 #LegacyPublicAttributeGroup: #LegacyPublicGroupDefinition | #LegacyPublicGroupExtension
 #LegacyMetricGroup: {
 	#LegacyGroupBase
-	type:        "metric"
+	type: "metric"
+	entity_associations?: [...string & !=""]
+	note?:       string
 	metric_name: string & !=""
 	instrument:  #Instrument
 	unit:        string & !=""
@@ -93,7 +103,30 @@ import (
 	requirement_level?: #SignalRequirement
 	attributes: *[] | [...#MixedAttributeReference]
 }
-#LegacyGroup: *#LegacyAttributeGroup | #LegacyPublicAttributeGroup | #LegacyMetricGroup | #LegacySpanGroup | #LegacyEventGroup
+
+// V1 roles, not requirements or attribute names, declare identity.
+// No identifying roles means stock conversion demotes the entity to a public
+// attribute group. This focused importer refuses that different shape.
+#LegacyEntityIdentityRef: {
+	ref:                string & !=""
+	role:               "identifying"
+	requirement_level?: "required"
+}
+#LegacyEntityDescriptionRef: {
+	ref:                string & !=""
+	role?:              "descriptive"
+	requirement_level?: #Requirement
+	note?:              string
+	examples?:          #Examples
+}
+#LegacyEntityGroup: {
+	#LegacyGroupBase
+	type:  "entity"
+	name:  string & !=""
+	note?: string
+	attributes: [#LegacyEntityIdentityRef | #LegacyEntityDescriptionRef, ...(#LegacyEntityIdentityRef | #LegacyEntityDescriptionRef)]
+}
+#LegacyGroup: *#LegacyAttributeGroup | #LegacyPublicAttributeGroup | #LegacyMetricGroup | #LegacySpanGroup | #LegacyEventGroup | #LegacyEntityGroup
 #LegacySource: {
 	file_format?: "definition/1"
 	groups: [#LegacyGroup, ...#LegacyGroup]
@@ -155,6 +188,15 @@ _mixedInputs: [
 		versions: [for k, v in document[0] if k == "file_format" {v}]
 	},
 ]
+_mixedRetainsLegacyDisplayName: *false | true
+_mixedLegacyDisplayNames: [
+	for input in _mixedInputs
+	for k, groups in input.definition if k == "groups"
+	for group in groups for key, _ in group if key == "display_name" {group.id},
+]
+if len(_mixedLegacyDisplayNames) > 0 && !_mixedRetainsLegacyDisplayName {
+	_mixedDisplayNameLoss: error("V1 attribute group display_name is source-only; rerun with --with-sources")
+}
 _mixedPaths: [for input in _mixedInputs {input.path}] & list.UniqueItems()
 _legacyIDs: [
 	for input in _mixedInputs
@@ -164,9 +206,9 @@ _legacyIDs: [
 // V1 extends is resolved against the exact raw ID, not a normalized alias.
 _legacyPublicGroups: {
 	for input in _mixedInputs
-	for k, groups in input.validated if k == "groups"
-	for group in groups for k, v in group if k == "visibility" && v == "public" {
-		(group.id): group & #LegacyPublicAttributeGroup
+	for field, groups in input.definition if field == "groups"
+	for i, rawGroup in groups for k, v in rawGroup if k == "visibility" && v == "public" {
+		(rawGroup.id): input.validated.groups[i] & #LegacyPublicAttributeGroup
 	}
 }
 #LegacyParentGroupInclusion: {
@@ -200,7 +242,8 @@ _normalizedSources: [
 				},
 			]
 			attribute_groups: [
-				for group in file.groups for flag, visibility in group if flag == "visibility" && visibility == "public" {
+				for i, rawGroup in input.definition.groups for flag, visibility in rawGroup if flag == "visibility" && visibility == "public" {
+					let group = file.groups[i] & #LegacyPublicAttributeGroup
 					id:         strings.TrimPrefix(group.id, "attribute_group.")
 					visibility: "public"
 					for k, v in group if k == "brief" || k == "stability" || k == "note" {(k): v}
@@ -216,6 +259,26 @@ _normalizedSources: [
 							for k, _ in attribute if k == "ref" {attribute}
 						}],
 					])
+				},
+			]
+			entities: [
+				for group in file.groups if group.type == "entity" {
+					let entity = group & #LegacyEntityGroup
+
+					// Only the unambiguous exact base ID/name relationship is
+					// admitted; other aliases need a separate stock oracle.
+					type: entity.name & strings.TrimPrefix(entity.id, "entity.")
+					for k, v in entity if k == "brief" || k == "note" || k == "stability" {(k): v}
+					identity: [
+						for attr in entity.attributes if (attr & #LegacyEntityIdentityRef) != _|_ {
+							for key, _ in attr if key == "role" {ref: attr.ref}
+						},
+					]
+					description: [
+						for attr in entity.attributes if (attr & #LegacyEntityDescriptionRef) != _|_ {
+							for k, v in attr if k != "role" {(k): v}
+						},
+					]
 				},
 			]
 			metrics: [

@@ -20,7 +20,7 @@ their semantic-convention decisions to CUE where they actually consume them.
 | `weaver registry json-schema` | Rust schema output | Preserve diagnostic/config/registry schema output and verify it against the new authoritative CUE contract. |
 | `weaver registry diff` | Partial | Local v2 JSON and built-in Markdown, ANSI, and ANSI summary reports cover add/remove/deprecation with deterministic ordering. Local public group identities use the same subject projection. Versioned mappings can also check the inverse domain of a declared rollback cohort without attesting to external fences or authorizing deployment rollback. Bounded reversible metric rename batches preserve record identity, order, and decoded payload in both directions. Dependency-backed inputs, deeper group comparisons and custom formats remain. |
 | `weaver registry emit` | Partial; Rust transport | Opt-in CUE input reaches the existing SDK. Stock stdout parity covers event, histogram, and span examples. Local gRPC validates exact log attributes and no output on invalid input. Broader transport paths remain. |
-| `weaver registry live-check` | Partial; Rust effects | CUE-backed JSON replay covers spans and bounded standalone metric samples, with scoped advice. Namespace shape replay records actual binding lookup per bounded scalar span-event occurrence. Loopback OTLP admits one scalar span per request, optionally with bounded context and naming advice, or one context-free signed integer gauge point per request with advice disabled. More OTLP shapes, real remote ingress, and custom formats remain. |
+| `weaver registry live-check` | Partial; Rust effects | CUE-backed JSON replay covers spans and bounded standalone metric samples, with scoped advice. Namespace shape replay records actual binding lookup per bounded scalar span-event occurrence. Loopback OTLP admits one scalar span per request, optionally with bounded context and naming advice, or a bounded context-free gauge export with advice disabled. More OTLP shapes, real remote ingress, and custom formats remain. |
 | `weaver registry mcp` | Partial; Rust protocol | Local CUE package backs read-only stdio browse/search; registry switching and live checking stay out of this lane. |
 | `weaver registry infer` | Partial; Rust sample collection | Explicit CUE output validates the exact inferred proposal before writing, distinct from authoritative definitions. Default YAML is unchanged; wider telemetry shapes remain. |
 | `weaver registry package` | Partial | Pinned CUE v2 dependency, signal, override, provenance, and exact published event-parent fixtures. General graphs, other imports, rich attributes, and full policy gate remain. |
@@ -48,14 +48,22 @@ attributes as root bindings. An explicitly requested direct leaf is admitted onl
 when its full exported definitions agree with the observed use-site facts from
 both branches; direct manifest order remains distinct from the wire closure. General
 dependency discovery and graph shapes remain open. The mixed YAML importer
-normalizes supported local V1/V2 attributes, metrics, base spans, and
-named events through the same CUE type and resolution path as V2.
+normalizes supported local V1/V2 attributes, metrics, base spans, named events,
+and explicit-role V1 base entities through the same CUE type and resolution path
+as V2. The authentic CICD attribute registry and OpenShift entity slices preserve
+ordered enum values, authored presence, and explicit identifying roles. V1
+entity shapes that stock demotes to attribute groups are not yet supported.
 Unsupported legacy constructs fail rather than being dropped. The V2 importer
 recognizes the obsolete entity identity `requirement_level` field, but follows
 stock's effective semantics: an identity is always required, and the public
 wire format does not encode that inert authored field. This is not a lexical
 authoring round trip. Typed boolean `annotations.value.unbounded_size` does
 retain true, false, or omission in publication and owner-qualified readback.
+Typed definition-owned `enum_fallback` also survives the pinned stock attribute
+publication and drives its complete Markdown tree. An unknown enum member at
+the docs boundary refuses rather than silently choosing a fallback. Stock
+can retain such arbitrary annotation data in a package, so this is not a
+new whole-registry rejection rule.
 
 ## Release gates
 
@@ -220,7 +228,11 @@ The separate loopback `--cue-otlp-integer-gauge` lane requires an explicit
 signed integer point without attributes, exemplars, or resource/scope objects.
 The existing Rust protocol decoder preserves exact adjacent nanoseconds and
 integers above 2⁵³; omitted and zero start timestamps both omit the observed
-field. Admission and an export response do not attest to durable storage.
+field. The separate opt-in `--cue-otlp-numeric-gauge` permits 1–32 points
+in that same bare local gauge, with a signed integer or finite IEEE double
+per point. One invalid point rejects the entire request before queueing;
+the original integer option retains its single-point contract. Admission
+and an export response do not attest to durable storage.
 
 ### Scoped native OTLP span reception
 

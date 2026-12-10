@@ -113,13 +113,17 @@ the normalized finding against Weaver 0.29.0 running its existing Rego rule.
 ## Import a bounded mixed V1/V2 registry
 
 `./cue-native/import-mixed.sh legacy.yaml definition.yaml > registry.cue`
-normalizes supported local attributes, metrics, base spans, and named events to the same
+normalizes supported local attributes, metrics, base spans, named events,
+and explicit-role V1 base entities to the same
 CUE model. Pass that file with a publication CUE file to the normal native
 check/package CLI. At least one V1 file is required. Unsupported fields
 and duplicate identities fail closed. A single local extension of an explicitly
-public V1 attribute group is supported. For local inspection, `--with-sources`
-retains decoded declarations and source paths alongside the normalized
-registry; this is not a byte-preserving YAML rewrite.
+public V1 attribute group is supported. V1 enums retain exact typed member
+values, ordering, metadata and whether a value was authored or defaulted.
+For local inspection, `--with-sources` retains decoded declarations and source
+paths alongside the normalized registry; it is required for legacy
+attribute-group display names that are not part of the normalized model.
+This is not a byte-preserving YAML rewrite.
 
 ## Emit sample telemetry from a CUE registry
 

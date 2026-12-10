@@ -53,6 +53,7 @@ pub enum OtlpAdmission {
     All,
     LoopbackScalarSpans,
     LoopbackIntegerGauge,
+    LoopbackNumericGauge,
 }
 
 impl OtlpAdmission {
@@ -63,13 +64,16 @@ impl OtlpAdmission {
 
 const MAX_CUE_EXPORTS: usize = 64;
 const MAX_CUE_ATTRIBUTES: usize = 32;
+const MAX_CUE_NUMERIC_GAUGE_POINTS: usize = 32;
 const MAX_CUE_TEXT_BYTES: usize = 4096;
 
-fn check_cue_gauge_export(request: &OtlpRequest) -> Result<(), Status> {
+fn check_cue_gauge_export(request: &OtlpRequest, numeric: bool) -> Result<(), Status> {
     let shape = || {
-        Status::invalid_argument(
-            "CUE OTLP gauge exports require exactly one context-free integer gauge point",
-        )
+        Status::invalid_argument(if numeric {
+            "CUE OTLP numeric gauge exports require 1–32 context-free integer or finite double points"
+        } else {
+            "CUE OTLP gauge exports require exactly one context-free integer gauge point"
+        })
     };
     let OtlpRequest::Metrics(metrics) = request else {
         return Err(shape());
@@ -86,8 +90,10 @@ fn check_cue_gauge_export(request: &OtlpRequest) -> Result<(), Status> {
     let Some(Data::Gauge(gauge)) = &metric.data else {
         return Err(shape());
     };
-    let [point] = gauge.data_points.as_slice() else {
-        return Err(shape());
+    let max_points = if numeric {
+        MAX_CUE_NUMERIC_GAUGE_POINTS
+    } else {
+        1
     };
     if resource.resource.is_some()
         || !resource.schema_url.is_empty()
@@ -95,13 +101,21 @@ fn check_cue_gauge_export(request: &OtlpRequest) -> Result<(), Status> {
         || !scope.schema_url.is_empty()
         || !metric.description.is_empty()
         || !metric.metadata.is_empty()
-        || !point.attributes.is_empty()
-        || !point.exemplars.is_empty()
-        || point.flags != 0
-        || !matches!(point.value, Some(PointValue::AsInt(_)))
-        || point.time_unix_nano == 0
-        || point.time_unix_nano > i64::MAX as u64
-        || point.start_time_unix_nano > point.time_unix_nano
+        || !(1..=max_points).contains(&gauge.data_points.len())
+        || gauge.data_points.iter().any(|point| {
+            let supported_value = match point.value {
+                Some(PointValue::AsInt(_)) => true,
+                Some(PointValue::AsDouble(value)) => numeric && value.is_finite(),
+                None => false,
+            };
+            !supported_value
+                || !point.attributes.is_empty()
+                || !point.exemplars.is_empty()
+                || point.flags != 0
+                || point.time_unix_nano == 0
+                || point.time_unix_nano > i64::MAX as u64
+                || point.start_time_unix_nano > point.time_unix_nano
+        })
         || metric.name.is_empty()
         || [metric.name.len(), metric.unit.len()]
             .into_iter()
@@ -280,7 +294,8 @@ impl OtlpReceiver {
             // consuming a slot, so cancelling a wait does not use this run's budget.
             match self.admission {
                 OtlpAdmission::LoopbackScalarSpans => check_cue_export(&request)?,
-                OtlpAdmission::LoopbackIntegerGauge => check_cue_gauge_export(&request)?,
+                OtlpAdmission::LoopbackIntegerGauge => check_cue_gauge_export(&request, false)?,
+                OtlpAdmission::LoopbackNumericGauge => check_cue_gauge_export(&request, true)?,
                 OtlpAdmission::All => unreachable!("only bounded lanes require admission"),
             }
             let gate = self.state.ordered_end.as_ref().ok_or_else(|| {

@@ -153,6 +153,14 @@ pub struct RegistryLiveCheckArgs {
     )]
     cue_otlp_integer_gauge: bool,
 
+    /// Admit bounded loopback OTLP exports of up to 32 context-free integer or finite double gauge points.
+    #[arg(
+        long,
+        requires_all = ["cue_file", "cue_skip_live_advice"],
+        conflicts_with_all = ["cue_otlp_spans", "cue_otlp_integer_gauge"]
+    )]
+    cue_otlp_numeric_gauge: bool,
+
     /// Enable CUE illegal-namespace advice for span attributes in replay or loopback OTLP; no Rego.
     #[arg(long, requires = "cue_file")]
     cue_illegal_namespace_advice: bool,
@@ -506,6 +514,10 @@ impl From<CueReplayRegistry> for ForgeResolvedRegistry {
 }
 
 impl RegistryLiveCheckArgs {
+    fn has_cue_otlp_gauge(&self) -> bool {
+        self.cue_otlp_integer_gauge || self.cue_otlp_numeric_gauge
+    }
+
     fn has_cue_live_advice(&self) -> bool {
         self.cue_illegal_namespace_advice
             || self.cue_invalid_attribute_format_advice
@@ -575,7 +587,7 @@ fn cue_replay_registry(
         return Err(cue_error("CUE replay does not emit OTLP logs"));
     }
     if !args.cue_otlp_spans
-        && !args.cue_otlp_integer_gauge
+        && !args.has_cue_otlp_gauge()
         && (config.otlp != LiveCheckOtlpConfig::default()
             || args.otlp_grpc_address.is_some()
             || args.otlp_grpc_port.is_some()
@@ -610,14 +622,14 @@ fn cue_replay_registry(
     {
         return Err(cue_error("CUE replay supports only span matchers"));
     }
-    if args.cue_otlp_integer_gauge && !config.matchers.is_empty() {
-        return Err(cue_error(
-            "CUE OTLP integer gauge does not accept custom matchers",
-        ));
+    if args.has_cue_otlp_gauge() && !config.matchers.is_empty() {
+        return Err(cue_error("CUE OTLP gauge does not accept custom matchers"));
     }
-    if args.cue_otlp_spans || args.cue_otlp_integer_gauge {
+    if args.cue_otlp_spans || args.has_cue_otlp_gauge() {
         let lane = if args.cue_otlp_spans {
             "spans"
+        } else if args.cue_otlp_numeric_gauge {
+            "numeric gauges"
         } else {
             "integer gauge"
         };
@@ -655,7 +667,7 @@ fn cue_replay_registry(
             return Err(cue_error("CUE replay requires a regular JSON sample file"));
         }
     }
-    if args.cue_invalid_metric_format_advice || args.cue_otlp_integer_gauge {
+    if args.cue_invalid_metric_format_advice || args.has_cue_otlp_gauge() {
         let mut projections = vec![
             (
                 "live_metric_replay.cue",
@@ -666,7 +678,7 @@ fn cue_replay_registry(
                 include_str!("../../cue-native/live-namespace-rule.cue"),
             ),
         ];
-        let projection = if args.cue_otlp_integer_gauge {
+        let projection = if args.has_cue_otlp_gauge() {
             projections.push((
                 "live_otlp_integer_gauge.cue",
                 include_str!("../../cue-native/live-otlp-integer-gauge.cue"),
@@ -1221,6 +1233,8 @@ pub(crate) fn command(
                 inactivity_timeout,
                 admission: if args.cue_otlp_spans {
                     OtlpAdmission::LoopbackScalarSpans
+                } else if args.cue_otlp_numeric_gauge {
+                    OtlpAdmission::LoopbackNumericGauge
                 } else if args.cue_otlp_integer_gauge {
                     OtlpAdmission::LoopbackIntegerGauge
                 } else {
@@ -1241,7 +1255,7 @@ pub(crate) fn command(
         let (samples, advisor) = prepare_metric_replay(snapshot, ingester)?;
         live_checker.add_advisor(Box::new(advisor));
         Box::new(samples.into_iter())
-    } else if cue_replay && !args.cue_otlp_spans && !args.cue_otlp_integer_gauge {
+    } else if cue_replay && !args.cue_otlp_spans && !args.has_cue_otlp_gauge() {
         let mut samples = Vec::new();
         let mut has_events = false;
         for sample in ingester {

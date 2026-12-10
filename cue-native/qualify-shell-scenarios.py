@@ -18,12 +18,34 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parent.parent
 PINNED_PACKAGES = "40f160908195fe8042daeaddfdc6e7e2036aa986"
 PINNED_CUE = "cue version v0.17.1"
+PINNED_SEMCONV_V140 = "7fe537301d17919af7d7eb65b32e9be35da2c497"
+MEMORY_HEAVY = {
+    "test-otel-association-tree.sh",
+    "test-otel-footnotes-snippets.sh",
+    "test-otel-snippets-fixture.sh",
+}
 
 
 def run(*argv):
     return subprocess.run(
         argv, cwd=ROOT, check=True, capture_output=True, text=True
     ).stdout.strip()
+
+
+def pinned_checkout(source, destination, revision):
+    run("git", "-c", "core.hooksPath=/dev/null", "clone", "--quiet", "--local",
+        "--no-hardlinks", "--no-checkout", str(source), str(destination))
+    run("git", "-C", destination, "-c", "core.hooksPath=/dev/null",
+        "checkout", "--quiet", "--detach", revision)
+    return run("git", "-C", destination, "rev-parse", "HEAD^{tree}")
+
+
+def oracle_drift(path, revision):
+    return (
+        run("git", "-C", path, "rev-parse", "HEAD") != revision
+        or bool(run("git", "-C", path, "status", "--porcelain",
+                    "--untracked-files=all", "--ignored=matching"))
+    )
 
 
 def sha(path):
@@ -77,6 +99,10 @@ def main():
     parser.add_argument("--stock", required=True, type=executable)
     parser.add_argument("--candidate", required=True, type=executable)
     parser.add_argument("--packages", required=True, type=Path)
+    parser.add_argument("--semconv-v140", type=Path,
+                        help="local OpenTelemetry semantic conventions checkout containing v1.40.0")
+    parser.add_argument("--exclusive-scenario", action="append", default=[], metavar="NAME",
+                        help="run an additional named scenario without other shell scenarios active")
     parser.add_argument("--cue", default="cue", type=executable)
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--timeout-seconds", type=int, default=300,
@@ -95,6 +121,10 @@ def main():
     args.packages = args.packages.resolve(strict=True)
     if run("git", "-C", args.packages, "rev-parse", PINNED_PACKAGES) != PINNED_PACKAGES:
         parser.error("packages checkout does not contain the locked revision")
+    if args.semconv_v140 is not None:
+        args.semconv_v140 = args.semconv_v140.resolve(strict=True)
+        if run("git", "-C", args.semconv_v140, "rev-parse", PINNED_SEMCONV_V140) != PINNED_SEMCONV_V140:
+            parser.error("semantic conventions checkout does not contain the locked revision")
 
     # Projection-only switches are useful during development, but can hide an
     # untested native entry point. Do not inherit them for release evidence.
@@ -110,6 +140,10 @@ def main():
     for path in cases:
         if not path.is_file() or not os.access(path, os.X_OK):
             parser.error(f"scenario is not executable: {path.name}")
+    names = {path.name for path in cases}
+    if missing := set(args.exclusive_scenario) - names:
+        parser.error(f"unknown exclusive scenarios: {', '.join(sorted(missing))}")
+    exclusive = (MEMORY_HEAVY | set(args.exclusive_scenario)) & names
     evidence = args.evidence.resolve()
     if evidence.is_relative_to(ROOT):
         parser.error("evidence must be outside the source checkout")
@@ -125,6 +159,7 @@ def main():
         "cueVersion": cue_version,
         "packages": PINNED_PACKAGES,
         "nativeDiamond": True,
+        "exclusiveScenarios": sorted(exclusive),
         "scenarioTimeoutSeconds": args.timeout_seconds,
     }
     if evidence.exists():
@@ -162,19 +197,24 @@ def main():
     # tree, not the caller's (possibly modified) working directory.
     with TemporaryDirectory(prefix="weaver-package-oracle-") as directory:
         snapshot = Path(directory) / "packages"
-        run("git", "-c", "core.hooksPath=/dev/null", "clone", "--quiet", "--local",
-            "--no-hardlinks", "--no-checkout", str(args.packages), str(snapshot))
-        run("git", "-C", snapshot, "-c", "core.hooksPath=/dev/null",
-            "checkout", "--quiet", "--detach", PINNED_PACKAGES)
-        manifest["packagesTree"] = run("git", "-C", snapshot, "rev-parse", "HEAD^{tree}")
+        manifest["packagesTree"] = pinned_checkout(args.packages, snapshot, PINNED_PACKAGES)
         env["WEAVER_PACKAGES"] = str(snapshot)
+        semconv = None
+        if args.semconv_v140 is not None:
+            semconv = Path(directory) / "semconv-v1.40"
+            manifest["semconvV140"] = {
+                "revision": PINNED_SEMCONV_V140,
+                "tree": pinned_checkout(args.semconv_v140, semconv, PINNED_SEMCONV_V140),
+            }
+            env["WEAVER_SEMCONV_V140"] = str(semconv)
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            rows = list(pool.map(invoke, cases))
-        package_drift = (
-            run("git", "-C", snapshot, "rev-parse", "HEAD") != PINNED_PACKAGES
-            or bool(run("git", "-C", snapshot, "status", "--porcelain",
-                        "--untracked-files=all", "--ignored=matching"))
-        )
+            rows = list(pool.map(invoke, (case for case in cases if case.name not in exclusive)))
+        # Large independent CUE presentations can each use several GiB. Wait
+        # for the pool to drain and run these without competing child jobs.
+        rows.extend(invoke(case) for case in cases if case.name in exclusive)
+        rows.sort(key=lambda row: row["scenario"])
+        package_drift = oracle_drift(snapshot, PINNED_PACKAGES)
+        semconv_drift = semconv is not None and oracle_drift(semconv, PINNED_SEMCONV_V140)
     drift = []
     try:
         if source_state() != initial_source:
@@ -183,6 +223,8 @@ def main():
         drift.append("source state could not be read")
     if package_drift:
         drift.append("packages snapshot")
+    if semconv_drift:
+        drift.append("semantic conventions snapshot")
     for key, path in (("stockSha256", args.stock), ("candidateSha256", args.candidate), ("cueSha256", args.cue)):
         if not path.is_file() or sha(path) != manifest[key]:
             drift.append(key)

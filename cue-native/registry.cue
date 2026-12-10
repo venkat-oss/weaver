@@ -118,6 +118,7 @@ import (
 	#DependencyExclusion
 	code_generation?: #CodeGenerationExclusion
 	value?: {unbounded_size?: bool}
+	enum_fallback?: string & !=""
 }
 
 // Use-site code generation controls cannot change which owner definitions
@@ -125,11 +126,12 @@ import (
 #AttributeUseAnnotations: {code_generation?: #CodeGenerationExclusion}
 
 // The typed annotation namespaces have scalar leaves. Take the last authored
-// leaf, not the last namespace, so {} is inheritance, not deletion.
+// leaf, not the last namespace, so {} is inheritance, not deletion. The
+// scalar enum fallback is definition-owned and has no use-site override.
 #MergeAttributeUseAnnotations: {
 	layers: [...#AttributeAnnotations]
 	value: #AttributeAnnotations & {
-		for ns, _ in {for layer in layers for name, _ in layer {(name): true}} {
+		for ns, _ in {for layer in layers for name, _ in layer if name != "enum_fallback" {(name): true}} {
 			(ns): {
 				let values = [for layer in layers for name, body in layer if name == ns {body}]
 				for leaf, _ in {for body in values for key, _ in body {(key): true}} {
@@ -138,6 +140,7 @@ import (
 				}
 			}
 		}
+		for layer in layers for key, memberID in layer if key == "enum_fallback" {enum_fallback: memberID}
 	}
 }
 

@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Compare complete bounded integer-gauge streams over real loopback transports."""
-import json, os, struct, subprocess, tempfile, urllib.error, urllib.request, runpy
+"""Compare complete bounded gauge streams over real loopback transports."""
+import json, math, os, struct, subprocess, sys, tempfile, urllib.request, runpy
 from pathlib import Path
+
+numeric = sys.argv[1:] == ["--numeric"]
+assert numeric or not sys.argv[1:], sys.argv[1:]
 
 ROOT = Path(__file__).resolve().parent.parent
 ORACLE = runpy.run_path(str(ROOT / "cue-native/test-otlp-http-cli.py"))
@@ -44,13 +47,58 @@ def field(n, data):
 def fixed(n, value):
     return varint(n * 8 + 1) + struct.pack("<Q", value)
 
-def request(i, end=None, extra=b""):
-    if end is None:
-        end = 1765396800000000001 + i
-    point = ((fixed(2, 0) if i == 0 else b"") + fixed(3, end)
-             + fixed(6, 9007199254740992 + i) + extra)
-    metric = field(1, b"lab.gauge") + field(3, b"1") + field(5, field(1, point))
+def gauge_export(points):
+    data = b"".join(field(1, point) for point in points)
+    metric = field(1, b"lab.gauge") + field(3, b"1") + field(5, data)
     return field(1, field(2, field(2, metric)))
+
+def number_point(i, value=None, *, end=None, start=None, extra=b""):
+    stamp = 1765396800000000001 + i if end is None else end
+    if start is None and i == 0:
+        start = 0
+    point = (b"" if start is None else fixed(2, start)) + fixed(3, stamp)
+    if type(value) is int:
+        point += varint(6 * 8 + 1) + struct.pack("<q", value)
+    elif type(value) is float:
+        point += varint(4 * 8 + 1) + struct.pack("<d", value)
+    else:
+        assert value is None
+    return point + extra
+
+def request(i, end=None, extra=b""):
+    return gauge_export([number_point(i, 9007199254740992 + i, end=end, extra=extra)])
+
+expected_numeric = [
+    [-(2**63), -0.0, 9007199254740993, 0.1, math.nextafter(1.0, 2.0)],
+    [float.fromhex("0x1.fffffffffffffp+1023"), float.fromhex("0x0.0000000000001p-1022"),
+     *[i / -8.0 for i in range(2, 32)]],
+]
+
+def accepted_requests():
+    if numeric:
+        return [
+            gauge_export([
+                number_point(i, value, start=1765396800000000000 if i == 1 else None)
+                for i, value in enumerate(values)
+            ])
+            for values in expected_numeric
+        ]
+    return [request(i) for i in range(2)]
+
+def rejected_requests():
+    bad_timestamp = request(0, end=1 << 63)
+    exemplar = request(0, extra=field(5, b""))
+    good = number_point(0, 0.125)
+    # A malformed final point must reject the entire request, including its good prefix.
+    invalid = [b"", request(0) + request(1), bad_timestamp, exemplar, gauge_export([])]
+    if numeric:
+        for value in (None, math.nan, math.inf, -math.inf):
+            invalid.append(gauge_export([good, number_point(1, value)]))
+        invalid.append(gauge_export([good, number_point(1, 1.25, start=1765396800000000003)]))
+        invalid.append(gauge_export([good] * 33))
+    else:
+        invalid += [gauge_export([good]), gauge_export([number_point(0, 1)] * 2)]
+    return invalid
 
 def post(url, data, ctype):
     req = urllib.request.Request(url, data=data, method="POST", headers={"Content-Type": ctype})
@@ -88,7 +136,8 @@ def run(binary, mode, native=False):
             "--otlp-grpc-port", "0", "--otlp-http-port", "0", "--admin-port", "0",
             "--inactivity-timeout", "20"]
     if native:
-        args += ["--cue-otlp-integer-gauge", "--cue-skip-live-advice",
+        gauge_flag = "--cue-otlp-numeric-gauge" if numeric else "--cue-otlp-integer-gauge"
+        args += [gauge_flag, "--cue-skip-live-advice",
                  "--cue-file", str(native_model), "--cue-file", str(publication)]
     else:
         args += ["-r", str(model)]
@@ -99,19 +148,14 @@ def run(binary, mode, native=False):
             gp, hp, ap = listener_ports(process, err_path)
             assert ORACLE["admin_json"](ap, "GET", "/health") == {"status": "ready"}
             if native:
-                # Reject unsupported shapes before enqueue, including timestamps
-                # the converter would silently omit and exemplar-bearing points.
-                invalid = (b"", request(0) + request(1),
-                           request(0, end=1 << 63), request(0, extra=field(5, b"")))
                 if mode == "http":
-                    for data in invalid:
+                    for data in rejected_requests():
                         ORACLE["request"](hp, "POST", "/v1/metrics", 400, data,
                                           "application/x-protobuf")
                 else:
-                    for data in invalid:
+                    for data in rejected_requests():
                         assert b"grpc-status: 3" in grpc(gp, data)
-            for i in range(2):
-                data = request(i)
+            for data in accepted_requests():
                 if mode == "http":
                     status, _ = post(f"http://127.0.0.1:{hp}/v1/metrics", data,
                                      "application/x-protobuf")
@@ -139,14 +183,40 @@ assert [m["metric"]["name"] for m in projection["metrics"]] == ["lab.gauge"]
 stock_frames = run(stock, "http")
 assert run(stock, "grpc") == stock_frames
 assert len(stock_frames) == 3
-rows = [entry["metric"]["data_points"][0] for entry in stock_frames[:2]]
-assert [row["value"] for row in rows] == [9007199254740992, 9007199254740993]
-assert [row["end_time"] for row in rows] == [
-    "2025-12-10T20:00:00.000000001+00:00", "2025-12-10T20:00:00.000000002+00:00",
-]
-assert all("start_time" not in row for row in rows)
-assert stock_frames[2]["total_entities_by_type"] == {"metric": 2, "data_point": 2}
+if numeric:
+    for entry, expected in zip(stock_frames[:2], expected_numeric, strict=True):
+        rows = entry["metric"]["data_points"]
+        assert len(rows) == len(expected)
+        for i, (row, value) in enumerate(zip(rows, expected, strict=True)):
+            observed = row["value"]
+            assert type(observed) is type(value), (type(observed), type(value))
+            if type(value) is float:
+                assert struct.pack("<d", observed) == struct.pack("<d", value)
+            else:
+                assert observed == value
+            assert row["end_time"] == f"2025-12-10T20:00:00.{i + 1:09d}+00:00"
+            if i == 1:
+                assert row["start_time"] == "2025-12-10T20:00:00+00:00"
+            else:
+                assert "start_time" not in row
+    assert stock_frames[2]["total_entities_by_type"] == {"metric": 2, "data_point": 37}
+else:
+    rows = [entry["metric"]["data_points"][0] for entry in stock_frames[:2]]
+    assert [row["value"] for row in rows] == [9007199254740992, 9007199254740993]
+    assert [row["end_time"] for row in rows] == [
+        "2025-12-10T20:00:00.000000001+00:00", "2025-12-10T20:00:00.000000002+00:00",
+    ]
+    assert all("start_time" not in row for row in rows)
+    assert stock_frames[2]["total_entities_by_type"] == {"metric": 2, "data_point": 2}
 if os.environ.get("WEAVER_GAUGE_STOCK_ONLY") != "1":
     for transport in ("http", "grpc"):
         frames = run(candidate, transport, native=True)
         assert frames == stock_frames, (transport, frames, stock_frames)
+        if numeric:
+            for actual, expected in zip(frames[:2], stock_frames[:2], strict=True):
+                for row, oracle in zip(actual["metric"]["data_points"],
+                                       expected["metric"]["data_points"], strict=True):
+                    value = row["value"]
+                    assert type(value) is type(oracle["value"])
+                    if type(value) is float:
+                        assert struct.pack("<d", value) == struct.pack("<d", oracle["value"])

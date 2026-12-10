@@ -7,10 +7,18 @@ import (
 	"strings"
 )
 
-// Exact, typed presentation metadata. The model's attribute type and authored
-// examples stay intact; a fallback identifies an existing enum member by ID.
+// A fallback identifies an existing enum member. Keep the authored
+// annotation canonical; the compatibility overlay may constrain it but
+// cannot silently change its meaning.
 otelAttributeMarkdown: {
 	enumFallback: [#OtelSpanDocKey]: string & !=""
+	enumFallback: {
+		for key, attr in resolvedRegistry.attributes.local
+		for field, annotations in attr if field == "annotations"
+		for name, memberID in annotations if name == "enum_fallback" {
+			(key): memberID
+		}
+	}
 }
 #OtelAttributeCellExample: {
 	value: string
@@ -142,9 +150,14 @@ otelAttributePages: {
 	if !_otelMixedMode {
 		for key, memberID in otelAttributeMarkdown.enumFallback {
 			let attr = resolvedRegistry.attributes.local[key]
-			let matches = [for member in attr.type.members if member.id == memberID {member}]
-			if (attr.type & #EnumType) == _|_ || len(matches) != 1 {
-				index: error("unknown enum fallback member \(memberID) for \(key)")
+			if (attr.type & #EnumType) == _|_ {
+				index: error("OTel Markdown enum fallback requires an enum: \(key)")
+			}
+			if (attr.type & #EnumType) != _|_ {
+				let matches = [for member in attr.type.members if member.id == memberID {member}]
+				if len(matches) != 1 {
+					index: error("unknown enum fallback member \(memberID) for \(key)")
+				}
 			}
 		}
 		if len(resolvedRegistry.metrics)+len(resolvedRegistry.events)+len(resolvedRegistry.spans)+len(resolvedRegistry.entities)+len(_publicAttributeGroups) > 0 ||

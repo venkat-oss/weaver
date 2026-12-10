@@ -15,6 +15,9 @@ module=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 cue=${CUE:-cue}
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
+if [ "$expression" = mixedImportWithSources ]; then
+    printf '%s\n' 'package registry' '_mixedRetainsLegacyDisplayName: true' >"$tmp/source-mode.cue"
+fi
 i=0
 for input do
     if [ ! -f "$input" ]; then
