@@ -92,3 +92,21 @@ Focused pinned-stock oracles cover mixed V1/V2 packaging, ANSI diff detail
 and summary, exact versus wildcard event selection, and offline live-check
 findings and filters. These qualify behavior to migrate; they do not imply
 native parity for those workflows.
+
+
+### Optional build without the legacy jq evaluator
+
+The default binary still preserves arbitrary jq behavior. Use
+`cargo build --locked -p weaver --bin weaver --no-default-features --features crypto-ring`
+for a narrower CUE-first binary without the jaq dependency graph. It keeps
+built-in structured output and identity templates with no jq modules, but
+refuses executable template filters, `when`, configured jq modules, legacy
+snippet update, and an explicit jq advice preprocessor. The CUE replacements
+remain available. Both HTTP modes omit the jq operation from OpenAPI and
+return a JSON 501; the embedded playground can still explain the refusal.
+This profile does not remove MiniJinja or Rego, and is not the default or
+a claim of parity for arbitrary legacy template packages.
+
+Validate both dependency graphs and runtime entry points with
+`WEAVER_NO_JQ_CLI=/absolute/no-jq WEAVER_LEGACY_CLI=/absolute/default cue-native/qualify-no-jq.sh`.
+Set `WEAVER` to pinned stock Weaver 0.29.0 for the HTTP parity control.

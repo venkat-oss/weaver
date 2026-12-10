@@ -25,7 +25,7 @@ def args_for(binary, cfg, *args):
     return [binary, "--config", cfg, "serve", *args]
 
 
-def browse(root, args, use_cue):
+def browse(root, args, use_cue, disabled_build=False):
     # Native prints its actual listener address; pinned stock needs a concrete port.
     if use_cue:
         address = "127.0.0.1:0"
@@ -98,6 +98,11 @@ def browse(root, args, use_cue):
             if use_cue:
                 assert jq_path not in api["paths"]
                 assert request(jq, expected=501) == {"error": "jq filters are unavailable in CUE browse mode"}
+            elif disabled_build:
+                assert jq_path not in api["paths"]
+                assert request(jq, expected=501) == {
+                    "error": "jq filters are unavailable without legacy-jq support"
+                }
             else:
                 del api["paths"][jq_path]
                 assert request(jq) == schema_url
@@ -153,7 +158,10 @@ with tempfile.TemporaryDirectory() as directory:
     observed = browse(root, [*local, "--skip-policies"], True)
     # The generated schema reflects current Rust types (including today's
     # deprecation vocabulary), not the historical stock JSON Schema.
-    baseline = browse(root, args_for(native, cfg, "--skip-policies", "-r", source), False)
+    baseline = browse(
+        root, args_for(native, cfg, "--skip-policies", "-r", source), False,
+        disabled_build=os.environ.get("WEAVER_NO_JQ") == "1",
+    )
     assert semantic(expected[:-1]) == semantic(observed[:-1])
     assert semantic(baseline) == semantic(observed)
 

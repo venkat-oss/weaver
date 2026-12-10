@@ -146,6 +146,13 @@ async fn cue_filter_unavailable() -> impl IntoResponse {
     )
 }
 
+async fn build_filter_unavailable() -> impl IntoResponse {
+    (
+        StatusCode::NOT_IMPLEMENTED,
+        Json(serde_json::json!({"error": "jq filters are unavailable without legacy-jq support"})),
+    )
+}
+
 pub(super) enum ServeMode {
     Legacy,
     CueBrowse,
@@ -208,9 +215,12 @@ pub(super) async fn run_server(
         // UI fallback - serves embedded static files
         .fallback(serve_ui);
     app = match mode {
-        ServeMode::Legacy => app
+        ServeMode::Legacy if weaver_forge::JQ_AVAILABLE => app
             .route("/api/v1/registry/filter", get(handlers::filter_registry))
             .route("/api/v1/openapi.json", get(openapi_spec)),
+        ServeMode::Legacy => app
+            .route("/api/v1/registry/filter", get(build_filter_unavailable))
+            .route("/api/v1/openapi.json", get(cue_openapi_spec)),
         ServeMode::CueBrowse => app
             .route("/api/v1/registry/filter", get(cue_filter_unavailable))
             .route("/api/v1/openapi.json", get(cue_openapi_spec)),

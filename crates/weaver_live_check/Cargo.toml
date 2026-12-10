@@ -10,7 +10,7 @@ rust-version.workspace = true
 
 [dependencies]
 weaver_common = { path = "../weaver_common" }
-weaver_forge = { path = "../weaver_forge" }
+weaver_forge = { path = "../weaver_forge", default-features = false }
 weaver_resolved_schema = { path = "../weaver_resolved_schema" }
 weaver_semconv = { path = "../weaver_semconv" }
 weaver_checker = { path = "../weaver_checker" }
@@ -48,3 +48,7 @@ workspace = true
 # remove this section once this crate is integrated into the rest
 # of the project
 ignored = []
+
+[features]
+default = ["legacy-jq"]
+legacy-jq = ["weaver_forge/jq"]

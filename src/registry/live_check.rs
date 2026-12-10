@@ -580,6 +580,9 @@ pub(crate) fn command(
 
     let cmd_config = load_config(args, cfg)?;
     let config = &cmd_config.config;
+    if config.advice_preprocessor.is_some() {
+        weaver_forge::require_jq()?;
+    }
     let input_source = InputSource::from(config.input_source.clone());
     let input_format = InputFormat::from(config.input_format.clone());
     let cue_registry = cue_replay_registry(args, &cmd_config, cfg, &input_source, &input_format)?;

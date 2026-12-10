@@ -262,6 +262,9 @@ pub(crate) fn command(
     {
         return Err(cue_error(format!("{target} requires --cue-file")));
     }
+    // Legacy directives may contain arbitrary queries. Reject the entire
+    // operation before traversing or editing a subset of Markdown files.
+    weaver_forge::require_jq()?;
     let dry_run = config.dry_run;
     let attribute_registry_base_url = config.attribute_registry_base_url;
     let templates_path = config

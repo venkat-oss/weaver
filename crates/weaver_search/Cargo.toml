@@ -12,7 +12,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-weaver_forge = { path = "../weaver_forge", features = ["openapi"] }
+weaver_forge = { path = "../weaver_forge", default-features = false, features = ["openapi"] }
 weaver_semconv = { path = "../weaver_semconv", features = ["openapi"] }
 serde.workspace = true
 utoipa.workspace = true

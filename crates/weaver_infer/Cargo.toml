@@ -10,7 +10,7 @@ rust-version.workspace = true
 
 [dependencies]
 weaver_common = { path = "../weaver_common" }
-weaver_live_check = { path = "../weaver_live_check" }
+weaver_live_check = { path = "../weaver_live_check", default-features = false }
 weaver_semconv = { path = "../weaver_semconv" }
 
 serde.workspace = true
@@ -20,3 +20,7 @@ log.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+default = ["legacy-jq"]
+legacy-jq = ["weaver_live_check/legacy-jq"]

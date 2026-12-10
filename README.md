@@ -73,8 +73,11 @@ can select exactly one provider after disabling default features:
 For example:
 
 ```bash
-cargo build --release --no-default-features --features crypto-aws-lc
+cargo build --release --no-default-features --features crypto-aws-lc,legacy-jq
 ```
+
+Keep `legacy-jq` when changing providers if you need stock template and jq
+compatibility. Omitting it selects the narrower [no-jq profile](cue-native/MIGRATION.md#optional-build-without-the-legacy-jq-evaluator).
 
 Weaver's reusable crates do not select a process-wide crypto provider. An
 application embedding those crates is responsible for installing one before

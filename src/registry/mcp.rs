@@ -111,6 +111,9 @@ pub(crate) fn command(
     vdir_loader: &VirtualDirectoryLoader,
 ) -> Result<ExitDirectives, DiagnosticMessages> {
     let mut cmd_config = load_config(args, cfg)?;
+    if cmd_config.config.advice_preprocessor.is_some() {
+        weaver_forge::require_jq()?;
+    }
     info!("Loading semantic convention registry for MCP server");
     // Always produces V2 output.
     cmd_config.registry.v2 = true;

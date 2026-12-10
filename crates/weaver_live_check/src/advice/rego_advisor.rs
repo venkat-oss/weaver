@@ -81,6 +81,11 @@ impl RegoAdvisor {
         jq_preprocessor: &Option<PathBuf>,
         advice_data: &Option<String>,
     ) -> Result<Self, Error> {
+        if jq_preprocessor.is_some() {
+            weaver_forge::require_jq().map_err(|e| Error::AdviceError {
+                error: e.to_string(),
+            })?;
+        }
         let mut engine = Engine::new();
         let mut add_builtin = |path: &str, rego: &str| {
             engine

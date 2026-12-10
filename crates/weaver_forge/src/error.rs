@@ -94,6 +94,10 @@ fn format_details(details: &[impl std::fmt::Display]) -> String {
 #[derive(thiserror::Error, Debug, Clone, Diagnostic, Serialize)]
 #[non_exhaustive]
 pub enum Error {
+    /// This build does not include the arbitrary jq evaluator.
+    #[error("jq evaluation is unavailable without legacy-jq support; use a supported CUE workflow or a jq-enabled build")]
+    JqUnavailable,
+
     /// Invalid config file.
     #[error("Invalid config file `{config_file}`: {error}")]
     #[diagnostic(

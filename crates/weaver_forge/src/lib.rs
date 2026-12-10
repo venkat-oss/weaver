@@ -42,7 +42,23 @@ pub mod extensions;
 pub mod file_loader;
 mod filter;
 mod formats;
+#[cfg(feature = "jq")]
 pub mod jq;
+#[cfg(not(feature = "jq"))]
+#[path = "jq_disabled.rs"]
+pub mod jq;
+
+/// Whether this build can run arbitrary jq, rather than only identity templates.
+pub const JQ_AVAILABLE: bool = cfg!(feature = "jq");
+
+/// Report the absence of the evaluator without ignoring a caller's jq input.
+pub fn require_jq() -> Result<(), Error> {
+    if JQ_AVAILABLE {
+        Ok(())
+    } else {
+        Err(Error::JqUnavailable)
+    }
+}
 pub mod output_processor;
 pub mod v1;
 pub mod v2;
@@ -158,6 +174,7 @@ impl Object for ParamsObject {
 
 /// Runs raw JQ filter on a context object.
 pub fn run_filter_raw<T: Serialize>(context: &T, filter: &str) -> Result<serde_json::Value, Error> {
+    require_jq()?;
     // Create a read-only context for the filter evaluations
     let context = serde_json::to_value(context).map_err(|e| ContextSerializationFailed {
         error: e.to_string(),
@@ -223,6 +240,20 @@ impl TemplateEngine {
         loader: impl FileLoader + Send + Sync + 'static,
         params: Params,
     ) -> Result<Self, Error> {
+        if !JQ_AVAILABLE
+            && (config
+                .jq_modules
+                .as_ref()
+                .is_some_and(|modules| !modules.is_empty())
+                || config.templates.as_ref().is_some_and(|templates| {
+                    templates
+                        .iter()
+                        .any(|template| template.filter.trim() != "." || template.when.is_some())
+                }))
+        {
+            return Err(Error::JqUnavailable);
+        }
+
         // Compute the params for each template based on:
         // - CLI-level params
         // - Top-level params in the `weaver.yaml` file
@@ -304,6 +335,7 @@ impl TemplateEngine {
         filter: &str,
         snippet_id: String,
     ) -> Result<String, Error> {
+        require_jq()?;
         let mut engine = self.template_engine(&AutoEscapeMode::None)?;
         // Create snippet parameters
         let mut params = self
