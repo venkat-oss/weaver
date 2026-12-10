@@ -198,4 +198,43 @@ test ! -e "$tmp/policy-refused"
 grep -F forbidden_required_metric_attribute "$tmp/policy-log" >/dev/null
 grep -F demo.scope "$tmp/policy-log" >/dev/null
 
+# Only the dependency-neutral model is needed for inspection.
+cue export cue-native/registry.cue "$root" "$tmp/import.cue" -e resolvedRegistry.dependencies >"$tmp/unpublished.json"
+python3 - "$tmp/unpublished.json" "$middle" "$leaf" <<'PYTHON'
+import json
+import sys
+p, mid, leaf = sys.argv[1:]
+with open(p) as f:
+    graph = json.load(f)
+assert graph == {"direct": [mid], "closure": sorted([mid, leaf]), "observed": {mid: [leaf], leaf: []}}
+PYTHON
+
+cat >"$tmp/published-cycle.cue" <<CUE
+package registry
+publication: {schema_url: "${middle%/*}/1.1.0", stability: "stable"}
+CUE
+if cue export cue-native/registry.cue "$root" "$tmp/import.cue" "$tmp/published-cycle.cue" -e resolvedRegistry.dependencies >"$tmp/cycle-out" 2>"$tmp/cycle-err"; then
+    printf 'Canonical pinned resolver unexpectedly bypassed the kernel root-family check.\n' >&2
+    exit 1
+fi
+grep -F 'dependency closure includes root family' "$tmp/cycle-err" >/dev/null
+
+# Do not publish a version-selected graph with the first lane's unchanged
+# payload if two supported encounters resolve to different release pins.
+cat >"$tmp/superseded-branch.cue" <<CUE
+package registry
+registry: metric_import: peer_schema_url: "${middle%/*}/1.1.0"
+dependencyInputs: metricPeer: {
+    schema_url: "${middle%/*}/1.1.0"
+    for k, v in dependencyInputs.metricProvider
+    if k != "schema_url" && k != "origin_schema_url" {(k): v}
+}
+CUE
+if cue export cue-native/registry.cue "$root" "$tmp/import.cue" "$tmp/superseded-branch.cue" \
+    -e resolvedRegistry.dependencies >"$tmp/superseded-out" 2>"$tmp/superseded-err"; then
+    printf 'Canonical pinned resolver accepted a superseded payload without an upgrade mapping.\n' >&2
+    exit 1
+fi
+grep -F 'supersedes an owner without a qualified payload mapping' "$tmp/superseded-err" >/dev/null
+
 printf '%s\n' 'CUE transitive metric: stock package parity, direct edges separate from closure, distinct owners, stock re-import, and seven refusals.'
