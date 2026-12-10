@@ -598,6 +598,7 @@ The server communicates over stdio using JSON-RPC.
 
   Possible values: `true`, `false`
 
+* `--cue-file <CUE_FILE>` — Standalone local CUE registry source for read-only browsing (repeat for multiple files)
 * `--diagnostic-format <DIAGNOSTIC_FORMAT>` — Format used to render the diagnostic messages. Predefined formats are: ansi, json, gh_workflow_command. [default: ansi]
 * `--diagnostic-template <DIAGNOSTIC_TEMPLATE>` — Path to the directory where the diagnostic templates are located. [default: diagnostic_templates]
 * `--diagnostic-stdout <DIAGNOSTIC_STDOUT>` — Send the output to stdout instead of stderr. [default: false]

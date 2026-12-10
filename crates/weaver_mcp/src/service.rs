@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, PoisonError, RwLock};
 
+use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{ServerCapabilities, ServerInfo};
 use rmcp::{tool, tool_handler, tool_router, ServerHandler};
@@ -45,6 +46,7 @@ use crate::{McpConfig, RegistryLoader};
 /// - `get_registry_info` - Describe the served registry
 #[derive(Clone)]
 pub struct WeaverMcpService {
+    tool_router: ToolRouter<Self>,
     /// Registry the tools answer from, swapped as a whole by `load_registry`.
     served: Arc<RwLock<Arc<ServedRegistry>>>,
     /// Loader for `load_registry`; `None` disables the tool.
@@ -62,6 +64,7 @@ impl WeaverMcpService {
     #[must_use]
     pub fn new(source: String, registry: ForgeResolvedRegistry, config: McpConfig) -> Self {
         Self {
+            tool_router: Self::tool_router(),
             served: Arc::new(RwLock::new(Arc::new(ServedRegistry::new(source, registry)))),
             registry_loader: None,
             advice_policies: config.advice_policies,
@@ -74,6 +77,15 @@ impl WeaverMcpService {
     #[must_use]
     pub fn with_registry_loader(mut self, loader: Arc<dyn RegistryLoader>) -> Self {
         self.registry_loader = Some(loader);
+        self
+    }
+
+    /// Advertise and execute only tools that query the served snapshot.
+    #[must_use]
+    pub fn with_read_only_tools(mut self) -> Self {
+        self.tool_router.remove_route("live_check");
+        self.tool_router.remove_route("load_registry");
+        self.registry_loader = None;
         self
     }
 
@@ -284,16 +296,23 @@ fn collect_compact_findings(samples: &[Sample]) -> Vec<serde_json::Value> {
     out
 }
 
-#[tool_handler]
+#[tool_handler(router = self.tool_router)]
 impl ServerHandler for WeaverMcpService {
     fn get_info(&self) -> ServerInfo {
         let mut server_info = ServerInfo::default();
         let registry = &self.served().summary.registry;
-        server_info.instructions = Some(format!(
-            "MCP server for OpenTelemetry semantic conventions. Use 'search' to find \
-             conventions, 'get_*' tools to get details, and 'live_check' to validate samples. \
-             Serving registry: {registry}. Use 'load_registry' to switch to another registry."
-        ));
+        server_info.instructions = Some(if self.tool_router.has_route("load_registry") {
+            format!(
+                "MCP server for OpenTelemetry semantic conventions. Use 'search' to find \
+                 conventions, 'get_*' tools to get details, and 'live_check' to validate samples. \
+                 Serving registry: {registry}. Use 'load_registry' to switch to another registry."
+            )
+        } else {
+            format!(
+                "Read-only MCP server for OpenTelemetry semantic conventions. Use 'search' to find \
+                 conventions and 'get_*' tools to get details. Serving registry: {registry}."
+            )
+        });
         server_info.capabilities = ServerCapabilities::builder().enable_tools().build();
         server_info
     }

@@ -13,6 +13,7 @@ use std::sync::Arc;
 use clap::Args;
 use log::info;
 
+use crate::registry::cue::{cue_error, guard_cue_inputs, CueRegistry};
 use crate::registry::{load_config, resolve_advice_policies, RegistryArgs};
 use crate::weaver::{Error, Resolved, WeaverEngine};
 use crate::{DiagnosticArgs, ExitDirectives};
@@ -25,6 +26,9 @@ use weaver_config::{
 use weaver_forge::v2::registry::ForgeResolvedRegistry;
 use weaver_macros::weaver_command;
 use weaver_mcp::{McpConfig as ServerConfig, McpError, RegistryLoader, WeaverMcpService};
+use weaver_resolved_schema::v2::ResolvedTelemetrySchema;
+use weaver_resolver::NullSchemaResolver;
+use weaver_semconv::schema_url::SchemaUrl;
 
 /// Expose a semantic convention registry over the Model Context Protocol (MCP).
 #[weaver_command(section = "mcp", no_policy)]
@@ -34,6 +38,11 @@ pub struct RegistryMcpArgs {
     #[command(flatten)]
     #[shared(registry)]
     pub registry: RegistryArgs,
+
+    /// Standalone local CUE registry source for read-only browsing (repeat for multiple files).
+    #[arg(long, conflicts_with = "registry")]
+    #[config]
+    pub cue_file: Option<Vec<PathBuf>>,
 
     /// Diagnostic arguments.
     #[command(flatten)]
@@ -96,6 +105,32 @@ impl RegistryLoader for CliRegistryLoader {
     }
 }
 
+fn cue_registry(
+    files: &[PathBuf],
+) -> Result<(ForgeResolvedRegistry, Option<DiagnosticMessages>), DiagnosticMessages> {
+    let cue = CueRegistry::snapshot(
+        files,
+        None,
+        &[("package.cue", include_str!("../../cue-native/package.cue"))],
+    )?;
+    let dependencies: Vec<SchemaUrl> = cue.export("resolvedRegistry.dependencies.closure")?;
+    if !dependencies.is_empty() {
+        return Err(cue_error(
+            "CUE MCP supports only registries without dependencies",
+        ));
+    }
+    let warnings = cue.validate()?;
+    let wire: ResolvedTelemetrySchema = cue.export("publicationArtifacts.resolved")?;
+    let mut registry =
+        ForgeResolvedRegistry::try_from_resolved_schema(wire, &mut NullSchemaResolver)
+            .into_result_failing_non_fatal()
+            .map_err(cue_error)?;
+    let _ = registry
+        .dependency_graph
+        .insert(registry.schema_url.clone(), Vec::new());
+    Ok((registry, warnings))
+}
+
 /// Run the MCP server for the semantic convention registry.
 pub(crate) fn command(
     args: &RegistryMcpArgs,
@@ -106,6 +141,44 @@ pub(crate) fn command(
     info!("Loading semantic convention registry for MCP server");
     // Always produces V2 output.
     cmd_config.registry.v2 = true;
+
+    if let Some(files) = &cmd_config.config.cue_file {
+        guard_cue_inputs(files, cmd_config.registry.v2, &args.registry, cfg)?;
+        if cmd_config.registry.follow_symlinks
+            || cmd_config.registry.include_unreferenced
+            || !cmd_config.resolve.schema_url_overrides.is_empty()
+        {
+            return Err(cue_error(
+                "CUE MCP does not accept legacy resolution options",
+            ));
+        }
+        if cmd_config.config.advice_policies.is_some()
+            || cmd_config.config.advice_data.is_some()
+            || cmd_config.config.advice_preprocessor.is_some()
+            || cfg.is_some_and(|cfg| {
+                cfg.policy.paths.is_some()
+                    || cfg.policy.finding_filters.is_some()
+                    || cfg.policy.timeout.is_some()
+                    || cfg.policy.display_policy_coverage == Some(true)
+            })
+        {
+            return Err(cue_error(
+                "CUE MCP does not accept legacy advice or registry policy options",
+            ));
+        }
+        if args.diagnostic.to_effective(cfg).diagnostic_stdout {
+            return Err(cue_error("CUE MCP requires diagnostics on stderr"));
+        }
+        let (registry, warnings) = cue_registry(files)?;
+        let source = registry.schema_url.to_string();
+        let service =
+            WeaverMcpService::new(source, registry, ServerConfig::default()).with_read_only_tools();
+        weaver_mcp::run(service).map_err(DiagnosticMessages::from_error)?;
+        return Ok(ExitDirectives {
+            exit_code: 0,
+            warnings,
+        });
+    }
 
     let loader = CliRegistryLoader {
         registry: cmd_config.registry,
