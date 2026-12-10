@@ -172,6 +172,15 @@ serves a dependency-free CUE snapshot over stdio. Browse and search reply
 from the validated package projection. In this mode, live checking and
 registry replacement are not advertised or callable.
 
+## Export a materialized registry for compatibility
+
+The deprecated `weaver registry resolve --v2 --cue-file registry.cue
+--cue-file publication.cue --skip-policies` command exports the bound v2
+view of a dependency-free snapshot. It supports built-in YAML, JSON,
+JSONL and mute, not custom filters or lineage. With `--cue-policy-file`
+instead of `--skip-policies`, validation and policy failures leave any
+existing output untouched. Prefer `registry package` for distribution.
+
 ## Browse a CUE registry locally over HTTP
 
 `weaver serve --cue-file registry.cue --cue-file publication.cue --skip-policies`
@@ -411,8 +420,10 @@ provider with `provider_schema_url` and list glob `patterns`. This selects
 visible base events, not published refinement IDs. Unmatched patterns
 produce one warning per occurrence. Overlapping matches do not duplicate
 events, and attribute ownership and authored requirement presence stay
-distinct. This bounded path refuses local refinements and other dependency
-modes.
+distinct. This bounded path refuses other dependency modes. It allows at most one
+local child of a selected base event, with a note or eligible binding
+removals. The child retains external attribute owners but does not inherit
+the base event's signal provenance.
 
 ## Author, import, check, and package local events
 

@@ -13,7 +13,7 @@ their semantic-convention decisions to CUE where they actually consume them.
 | `weaver registry` | Rust host | Keep dispatch; remove alternate execution paths only once their workflows have replacements. |
 | `weaver registry check` | Partial | CUE v2 check and scoped policy, including span removals and previously stable metric unit/instrument, non-opt-in binding additions, and stable local attribute type changes against a separate CUE baseline. Broader comparisons and policy coverage remain. |
 | `weaver registry generate` | Partial | CUE registry index, metric/attribute namespace pages, and a bounded stock-compatible span page tree match pinned fixtures. Richer namespace pages, examples, external generators, and template compatibility remain. |
-| `weaver registry resolve` | Legacy deprecated | Decide the retirement or compatibility path with an explicit diagnostic and package replacement. |
+| `weaver registry resolve` | Deprecated; scoped CUE compatibility | Materialized v2 browse/export view for a dependency-free CUE registry, using built-in YAML, JSON, JSONL, or mute. Reports policy failures before writing. Prefer `registry package` for distribution. |
 | `weaver registry search` | Legacy deprecated | Decide its retirement or route it to the CUE-resolved model; do not silently drop it. |
 | `weaver registry stats` | Partial | CUE v2 metric, span, and event fixtures across output formats. Re-audit on a complete real registry. |
 | `weaver registry update-markdown` | Partial | Exact metric markers, span attribute references, and a guarded stock span selector share CUE-rendered blocks. Other markers, legacy arguments, jq queries, and broad downstream parity remain. |

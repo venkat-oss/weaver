@@ -210,6 +210,8 @@ Please use 'weaver registry generate' or 'weaver registry package' instead.
 
   Possible values: `true`, `false`
 
+* `--cue-file <CUE_FILE>` — Standalone CUE registry source (repeat for multiple files)
+* `--cue-policy-file <CUE_POLICY_FILE>` — CUE policy to enforce before output
 * `--lineage` — Flag to indicate if lineage information should be included in the resolved schema (not yet implemented)
 
   Default value: `false`
