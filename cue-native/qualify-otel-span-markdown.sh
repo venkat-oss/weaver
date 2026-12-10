@@ -84,12 +84,12 @@ PYTHON
 
 cat >unsupported.cue <<'CUE'
 package registry
-registry: attributes: "myapp.session.id": note: "Would require a footnote."
+registry: attributes: "myapp.session.id": deprecated: {reason: "obsoleted", note: "No longer emitted."}
 CUE
 if render_cue links.cue unsupported.cue >unsupported.json 2>unsupported.log; then
-    echo 'An attribute note outside the qualified projection was silently dropped' >&2
+    echo 'An attribute deprecation outside the qualified projection was silently dropped' >&2
     exit 1
 fi
 test ! -s unsupported.json
-grep -F 'Would require a footnote.' unsupported.log >/dev/null
+grep -F 'unsupported OTel Markdown attribute field deprecated' unsupported.log >/dev/null
 printf '%s\n' "CUE OTel span body: byte-equal to pinned stock generation and snippet bodies ($pin), including exact provider and unmapped links; unsupported feature refused."

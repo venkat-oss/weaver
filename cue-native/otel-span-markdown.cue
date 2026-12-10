@@ -40,6 +40,45 @@ _otelSpanRequirements: {
 	text: strings.Replace(strings.Replace(strings.Replace(description, "\\|", "\u0000", -1), "|", "\\|", -1), "\u0000", "\\|", -1)
 }
 
+#OtelNotePart: {
+	label:    "Note" | "Requirement level"
+	input:    string
+	text:     strings.TrimSpace(input)
+	numbered: len(strings.Split(text, "")) > 50 || strings.Contains(text, "\n") ||
+		strings.Contains(text, "|") || strings.HasPrefix(text, ">") || strings.HasPrefix(text, "```")
+	block: strings.HasPrefix(text, ">") || strings.HasPrefix(text, "```") || strings.HasPrefix(text, "|")
+	separator: {if block {"\n\n"}, if !block {" "}}
+}
+
+#OtelNumberedAttributes: {
+	ordered: [...string]
+	attributes: [string]: _
+	scope: string
+	let sourceRows = [
+		for key in ordered {
+			let object = attributes[key]
+			input: object
+			numbered: (#OtelSpanAttribute & {attribute: object}).needsFootnote
+		},
+	]
+	rows: [
+		for i, source in sourceRows {
+			let earlier = [for j, prior in sourceRows if j < i if prior.numbered {j}]
+			#OtelSpanAttribute & {
+				attribute:     source.input
+				footnoteScope: scope
+				if source.numbered {footnoteNumber: len(earlier) + 1}
+				if !source.numbered {footnoteNumber: 0}
+			}
+		},
+	]
+	notes: strings.Join([
+		if len([for row in rows if row.needsFootnote {row}]) > 0 {
+			"\n" + strings.Join([for row in rows if row.needsFootnote {row.footnote}], "\n")
+		},
+	], "")
+}
+
 #OtelSpanAttribute: {
 	attribute: {
 		key:               #OtelSpanDocKey
@@ -55,22 +94,14 @@ _otelSpanRequirements: {
 	}
 	let a = attribute
 	for field, item in a {
-		if field == "note" && item != "" {
-			row:          error("unsupported OTel Markdown attribute note for \(a.key): \(item)")
-			namespaceRow: error("unsupported OTel Markdown attribute note for \(a.key): \(item)")
-		}
 		if field == "deprecated" || (field == "sampling_relevant" && item == true) {
 			row:          error("unsupported OTel Markdown attribute field \(field) for \(a.key)")
 			namespaceRow: error("unsupported OTel Markdown attribute field \(field) for \(a.key)")
 		}
 	}
-	if (a.type & "string") == _|_ {
-		row:          error("unsupported OTel Markdown attribute type for \(a.key): expected string")
-		namespaceRow: error("unsupported OTel Markdown attribute type for \(a.key): expected string")
-	}
-	if (a.requirement_level & string) == _|_ {
-		row:          error("unsupported OTel Markdown conditional attribute requirement for \(a.key)")
-		namespaceRow: error("unsupported OTel Markdown conditional attribute requirement for \(a.key)")
+	if !(a.type == "string" || a.type == "int") {
+		row:          error("unsupported OTel Markdown attribute type for \(a.key): expected string or int")
+		namespaceRow: error("unsupported OTel Markdown attribute type for \(a.key): expected string or int")
 	}
 	let anchor = (#AttributeAnchor & {key: a.key})
 	let display = "`\(a.key)`"
@@ -85,20 +116,68 @@ _otelSpanRequirements: {
 		if upstream != "" {link: "[\(display)](\(upstream))"}
 	}
 	let cell = (#OtelTableCell & {input: a.brief}).text
-	let requirement = _otelSpanRequirements[a.requirement_level]
+	let ordinal = {
+		if (a.requirement_level & string) != _|_ {_otelSpanRequirements[a.requirement_level]}
+		if (a.requirement_level & string) == _|_ {{position: 2, label: "`Conditionally Required`"}}
+	}
+	let notes = [
+		for field, item in a if field == "requirement_level" if (item & string) == _|_ {
+			#OtelNotePart & {label: "Requirement level", input: item.conditionally_required}
+		},
+		for field, item in a if field == "note" {
+			#OtelNotePart & {label: "Note", input: item}
+		},
+	]
+	let numbered = [for part in notes if part.numbered {part}]
+	needsFootnote:  len(numbered) > 0
+	footnoteScope:  string
+	footnoteNumber: int & >=0
+	let anchorID = {
+		if footnoteScope == "" {"note-\(footnoteNumber)"}
+		if footnoteScope != "" {"\(footnoteScope)-note-\(footnoteNumber)"}
+	}
+	let marker = " [[\(footnoteNumber)]](#\(anchorID))"
+	let tails = {
+		for part in notes if part.text != "" {
+			(part.label): {
+				if part.numbered {marker}
+				if !part.numbered {" \(part.text)"}
+			}
+		}
+	}
+	let requirementTail = strings.Join([for label, tail in tails if label == "Requirement level" {tail}], "")
+	let noteTail = strings.Join([for label, tail in tails if label == "Note" {tail}], "")
+	if needsFootnote {
+		footnoteNumber: >0
+		footnote: "<a id=\"\(anchorID)\"></a>**[\(footnoteNumber)] \(display):**" + strings.Join([
+			if len(numbered) == 1 {"\(numbered[0].separator)\(numbered[0].text)"},
+			if len(numbered) > 1 {
+				strings.Join([for part in numbered {"\n\n**\(part.label):**\(part.separator)\(part.text)"}], "")
+			},
+		], "") + "\n"
+	}
+	if !needsFootnote {footnote: ""}
 	let badge = _otelSpanBadges[a.stability]
 	let exampleText = strings.Join([
 		for field, values in a if field == "examples" {
 			let examples = {
-				if (values & string) != _|_ {[values]}
-				if (values & [...string]) != _|_ {values}
+				if (values & #ExampleAtom) != _|_ {[values]}
+				if (values & [...#ExampleAtom]) != _|_ {values}
 			}
-			strings.Join([for item in examples {"`\(strings.TrimSpace(item & #OtelSpanExample))`"}], "; ") + " "
+			strings.Join([
+				for item in examples {
+					let printed = {
+						if a.type == "string" {strings.TrimSpace(item & #OtelSpanExample)}
+						if a.type == "int" {"\(item & #Int64)"}
+					}
+					"`\(printed)`"
+				},
+			], "; ") + " "
 		},
 	], "")
-	position:     requirement.position
-	row:          "| \(link) | \(badge) | \(requirement.label) | \(a.type) | \(cell) | \(exampleText)|\n"
-	namespaceRow: "| <a id=\"\(anchor.id)\">\(display)</a> | \(badge) | \(a.type) | \(cell) | \(exampleText)|\n"
+	position:     ordinal.position
+	row:          "| \(link) | \(badge) | \(ordinal.label)\(requirementTail) | \(a.type) | \(cell)\(noteTail) | \(exampleText)|\n"
+	namespaceRow: "| <a id=\"\(anchor.id)\">\(display)</a> | \(badge) | \(a.type) | \(cell)\(noteTail) | \(exampleText)|\n"
 }
 
 #OtelSpanBody: {
@@ -118,19 +197,21 @@ _otelSpanRequirements: {
 			(attributeKey): (#OtelSpanAttribute & {attribute: {key: attributeKey, value}})
 		}
 	}
-	let ordered = list.Sort([for key, _ in attrs {key}], {
+	let chosenOrder = list.Sort([for key, _ in attrs {key}], {
 		x: string
 		y: string
 		let a = attrs[x].position
 		let b = attrs[y].position
 		less: a < b || (a == b && x < y)
 	})
+	let original = {for key, item in attrs {(key): item.attribute}}
+	let layout = #OtelNumberedAttributes & {ordered: chosenOrder, attributes: original, scope: "span.\(s.type)"}
 	let table = strings.Join([
-		if len(ordered) > 0 {
+		if len(chosenOrder) > 0 {
 			"**Attributes:**\n\n" +
 			"| Key | Stability | [Requirement Level](\(otelSpanMarkdown.requirementURL)) | Value Type | Description | Example Values |\n" +
 			"| --- | --- | --- | --- | --- | --- |\n" +
-			strings.Join([for key in ordered {attrs[key].row}], "")
+			strings.Join([for row in layout.rows {row.row}], "") + layout.notes
 		},
 	], "")
 	let note = strings.Join([for key, value in s if key == "note" && value != "" {"\n\n\(strings.TrimSpace(value))"}], "")

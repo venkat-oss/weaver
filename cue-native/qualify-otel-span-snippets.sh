@@ -58,10 +58,10 @@ fi
 diff -ru "$tmp/stock-pages" "$tmp/native-pages"
 cat >unsupported.cue <<'CUE'
 package registry
-registry: attributes: "myapp.session.id": note: "Would require a footnote."
+registry: attributes: "myapp.session.id": deprecated: {reason: "obsoleted", note: "No longer emitted."}
 CUE
 if generate "$tmp/refused-pages" --cue-file unsupported.cue >error.log 2>&1; then
-    echo 'Unexpected omission of an unsupported attributed footnote' >&2
+    echo 'Unexpected omission of an unsupported deprecated attribute' >&2
     exit 1
 fi
 test ! -e "$tmp/refused-pages"
