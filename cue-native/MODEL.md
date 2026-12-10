@@ -56,6 +56,17 @@ and packaging must not resolve names again from a flattened map.
   CUE expressions such as `output` remain compatibility projections. Do not
   introduce an alternate Rust, template, or policy-owned registry model.
 
+The stock-only event parent upgrade fixture
+(`test-event-parent-upgrade-oracle.sh`) covers a separate dependency rule:
+Weaver resolves every inherited binding to its selected owner **before**
+processing an event refinement's removals. A missing or excluded selected
+member fails even for a slot the child intends to remove. A retained slot
+also distinguishes owner from content: with the authored parent and the
+old canonical definition loaded, unchanged examples follow the selected
+version and the parent note override survives. With only the published
+parent in that fixture, stock selects the same new owner but keeps the
+old bound examples. Native external event parent resolution remains open.
+
 ## Version mappings
 
 `evolution.cue` is the initial pure mapping contract, not a deployment tool.
