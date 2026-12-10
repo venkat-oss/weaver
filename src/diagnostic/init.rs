@@ -2,13 +2,20 @@
 
 //! Initializes a `diagnostic_templates` directory to define or override diagnostic output formats.
 
-use crate::diagnostic::{Error, DEFAULT_DIAGNOSTIC_TEMPLATES};
+use crate::diagnostic::Error;
+#[cfg(feature = "legacy-jinja")]
+use crate::diagnostic::DEFAULT_DIAGNOSTIC_TEMPLATES;
 use crate::{DiagnosticArgs, ExitDirectives};
 use clap::Args;
+#[cfg(feature = "legacy-jinja")]
 use include_dir::DirEntry;
+#[cfg(feature = "legacy-jinja")]
 use std::fs;
-use std::path::{Path, PathBuf};
+#[cfg(feature = "legacy-jinja")]
+use std::path::Path;
+use std::path::PathBuf;
 use weaver_common::diagnostic::DiagnosticMessages;
+#[cfg(feature = "legacy-jinja")]
 use weaver_common::log_success;
 
 /// Parameters for the `diagnostic init` sub-command
@@ -28,6 +35,7 @@ pub struct DiagnosticInitArgs {
 }
 
 /// Initializes a `diagnostic_templates` directory to define or override diagnostic output formats.
+#[cfg(feature = "legacy-jinja")]
 pub(crate) fn command(args: &DiagnosticInitArgs) -> Result<ExitDirectives, DiagnosticMessages> {
     extract(args.diagnostic_templates_dir.clone(), &args.target).map_err(|e| {
         Error::InitDiagnosticError {
@@ -46,8 +54,19 @@ pub(crate) fn command(args: &DiagnosticInitArgs) -> Result<ExitDirectives, Diagn
     })
 }
 
+/// Engine-free diagnostics are built in and have no overridable template assets.
+#[cfg(not(feature = "legacy-jinja"))]
+pub(crate) fn command(args: &DiagnosticInitArgs) -> Result<ExitDirectives, DiagnosticMessages> {
+    Err(Error::InitDiagnosticError {
+        path: args.diagnostic_templates_dir.clone(),
+        error: "Diagnostic templates are unavailable without legacy-jinja support. Use bundled ansi or json diagnostics.".to_owned(),
+    }
+    .into())
+}
+
 /// Extracts the diagnostic templates to the specified path for the given target.
 /// If the target is empty, all templates will be extracted.
+#[cfg(feature = "legacy-jinja")]
 fn extract<S: AsRef<Path>>(base_path: S, target: &str) -> std::io::Result<()> {
     let base_path = base_path.as_ref();
 
@@ -70,7 +89,7 @@ fn extract<S: AsRef<Path>>(base_path: S, target: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-jinja"))]
 mod tests {
     use std::fs;
 
@@ -140,7 +159,7 @@ mod tests {
         // The command should succeed.
         assert_eq!(exit_directive.exit_code, 0);
 
-        // Check the presence of 3 subdirectories in the temp_output directory
+        // Only the requested JSON template directory should be present.
         let subdirs = fs::read_dir(&temp_output).unwrap().count();
         assert_eq!(subdirs, 1);
     }

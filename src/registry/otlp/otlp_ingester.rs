@@ -394,10 +394,10 @@ mod tests {
     #[test]
     fn scalar_context_stays_with_its_export_even_for_identically_named_spans() {
         const URL: &str = "https://example.test/scope/v1";
-        let export = |with_context, id| {
+        let export = |context, id| {
             OtlpRequest::Traces(ExportTraceServiceRequest {
                 resource_spans: vec![ResourceSpans {
-                    resource: if with_context {
+                    resource: if context == 1 {
                         Some(Resource {
                             attributes: vec![string_attribute("service.name", "scope-probe")],
                             ..Default::default()
@@ -406,7 +406,16 @@ mod tests {
                         None
                     },
                     scope_spans: vec![ScopeSpans {
-                        schema_url: if with_context {
+                        scope: (context == 1).then(|| InstrumentationScope {
+                            name: "trace-library".to_owned(),
+                            version: "1.2.3".to_owned(),
+                            attributes: vec![kv(
+                                "scope.int",
+                                any_value::Value::IntValue(9007199254740993),
+                            )],
+                            ..Default::default()
+                        }),
+                        schema_url: if context != 0 {
                             URL.to_owned()
                         } else {
                             String::new()
@@ -417,33 +426,54 @@ mod tests {
                             trace_id: vec![3; 16],
                             ..Default::default()
                         }],
-                        ..Default::default()
                     }],
                     ..Default::default()
                 }],
             })
         };
-        let samples = collect(vec![export(true, 1), export(false, 2)]);
-        let [Sample::Resource(res), Sample::InstrumentationScope(scope), Sample::Span(first), Sample::Span(second)] =
+        let samples = collect(vec![export(1, 1), export(2, 2), export(0, 3)]);
+        let [Sample::Resource(res), Sample::InstrumentationScope(named), Sample::Span(first), Sample::InstrumentationScope(schema_only), Sample::Span(second), Sample::Span(third)] =
             samples.as_slice()
         else {
-            panic!("expected ordered resource, schema-only scope, and two spans");
+            panic!("expected each resource and scope before its own span");
         };
         assert_eq!(first.name, second.name);
+        assert_eq!(second.name, third.name);
         assert_eq!(first.span_id.as_deref(), Some("0101010101010101"));
         assert_eq!(second.span_id.as_deref(), Some("0202020202020202"));
-        assert_eq!(scope.name, "");
-        assert_eq!(scope.schema_url.as_deref(), Some(URL));
-        let attached_scope = first.instrumentation_scope.as_ref().expect("first scope");
-        assert_eq!(attached_scope.schema_url, scope.schema_url);
+        assert_eq!(third.span_id.as_deref(), Some("0303030303030303"));
+        assert_eq!(named.name, "trace-library");
+        assert_eq!(named.version.as_deref(), Some("1.2.3"));
+        assert_eq!(named.schema_url.as_deref(), Some(URL));
+        assert_eq!(
+            named.attributes[0].value.as_ref(),
+            Some(&json!(9007199254740993_i64))
+        );
+        let attached = first
+            .instrumentation_scope
+            .as_ref()
+            .expect("explicit scope");
+        assert_eq!(attached.name, named.name);
+        assert_eq!(attached.version, named.version);
+        assert_eq!(attached.schema_url, named.schema_url);
+        assert_eq!(attached.attributes, named.attributes);
         let attached_resource = first.resource.as_ref().expect("first resource");
         assert_eq!(attached_resource.attributes, res.attributes);
         assert_eq!(
             res.attributes[0].value.as_ref(),
             Some(&json!("scope-probe"))
         );
+        let attached = second
+            .instrumentation_scope
+            .as_ref()
+            .expect("schema-only scope");
+        assert_eq!(attached.name, "");
+        assert!(attached.version.is_none());
+        assert!(attached.attributes.is_empty());
+        assert_eq!(attached.schema_url, schema_only.schema_url);
         assert!(second.resource.is_none());
-        assert!(second.instrumentation_scope.is_none());
+        assert!(third.resource.is_none());
+        assert!(third.instrumentation_scope.is_none());
     }
 
     #[test]

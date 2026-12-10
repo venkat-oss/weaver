@@ -11,7 +11,7 @@ import (
 // providers, member deprecation/notes, or template-specific enum annotations.
 #OtelEntityEnum: {
 	key: #OtelSpanDocKey
-	members: [{#EnumMember, value: (#OtelSpanExample & =~"^[a-z][a-z0-9_-]*$"), note?: _|_, deprecated?: _|_}, ...{#EnumMember, value: (#OtelSpanExample & =~"^[a-z][a-z0-9_-]*$"), note?: _|_, deprecated?: _|_}]
+	members: [{#EnumMember, value: (#OtelSpanExample & =~"^[a-zA-Z][a-zA-Z0-9_-]*$"), note?: _|_, deprecated?: _|_}, ...{#EnumMember, value: (#OtelSpanExample & =~"^[a-zA-Z][a-zA-Z0-9_-]*$"), note?: _|_, deprecated?: _|_}]
 	let values = [for member in members {member.value}]
 	_uniqueValues: values & list.UniqueItems()
 	if _uniqueValues == _|_ {text: error("duplicate enum values are not supported for \(key)")}
@@ -109,8 +109,10 @@ import (
 #OtelEntityPage: {
 	namespace: #OtelNamespace
 	let ns = namespace
+	excludeDeprecated: *false | bool
+	let activeOnly = excludeDeprecated
 	let entities = {
-		for id, entity in resolvedRegistry.entities if strings.Split(id, ".")[0] == ns.id {
+		for id, entity in resolvedRegistry.entities if strings.Split(id, ".")[0] == ns.id if !activeOnly || entity.deprecated == _|_ {
 			(id): {
 				let signalID = id
 				let title = (#OtelSignalHeading & {id: signalID})
@@ -150,7 +152,9 @@ _otelEntityNamespaces: {
 	for id, _ in resolvedRegistry.entities {(strings.Split(id, ".")[0]): true}
 }
 otelEntityPages: {
-	for nsID, _ in _otelEntityNamespaces {
-		(nsID): (#OtelEntityPage & {namespace: {id: nsID}}).text
+	if !_otelMixedMode {
+		for nsID, _ in _otelEntityNamespaces {
+			(nsID): (#OtelEntityPage & {namespace: {id: nsID}}).text
+		}
 	}
 }

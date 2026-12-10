@@ -12,20 +12,20 @@ their semantic-convention decisions to CUE where they actually consume them.
 | `weaver` | Rust host | Keep CLI parsing and configuration plumbing; audit defaults and diagnostics after cutover. |
 | `weaver registry` | Rust host | Keep dispatch; remove alternate execution paths only once their workflows have replacements. |
 | `weaver registry check` | Partial | CUE v2 check and scoped policy, including span removals and retained stable span compatibility, scoped metric naming, and previously stable metric unit/instrument, non-opt-in binding additions, stable local attribute type changes, and event binding/disappearance/stability checks against a separate CUE baseline. Broader comparisons and policy coverage remain. |
-| `weaver registry generate` | Partial | CUE registry index, metric/attribute namespace pages, and bounded stock-compatible attribute, span, active-event, and entity pages match pinned fixtures. Richer namespace pages, examples, external generators, and template compatibility remain. |
+| `weaver registry generate` | Partial | CUE registry index, metric/attribute namespace pages, and bounded stock-compatible attribute, span, active-event, and entity pages match pinned fixtures, including the complete eight-file mixed `signals` tree under `cue-otel-signals-markdown`. Richer namespace pages, examples, external generators, and template compatibility remain. |
 | `weaver registry resolve` | Deprecated; scoped CUE compatibility | Materialized v2 browse/export view for a dependency-free CUE registry, using built-in YAML, JSON, JSONL, or mute. Reports policy failures before writing. Prefer `registry package` for distribution. |
 | `weaver registry search` | Deprecated; scoped CUE compatibility | Literal case-sensitive search of sorted unique local attribute keys from the canonical CUE registry. The v1 interactive path remains; dependency catalog and full signal search are out of scope. |
 | `weaver registry stats` | Partial | CUE v2 metric, span, and event fixtures across output formats. Re-audit on a complete real registry. |
 | `weaver registry update-markdown` | Partial | Exact metric markers, span attribute references, and guarded stock span, event, and entity selectors (including the tested obsolete example) share CUE-rendered blocks. Other markers, legacy arguments, jq queries, and broad downstream parity remain. |
 | `weaver registry json-schema` | Rust schema output | Preserve diagnostic/config/registry schema output and verify it against the new authoritative CUE contract. |
-| `weaver registry diff` | Partial | Local v2 JSON and built-in Markdown, ANSI, and ANSI summary reports cover add/remove/deprecation with deterministic ordering. Local public group identities use the same subject projection. Versioned mappings can also check the inverse domain of a declared rollback cohort without attesting to external fences or authorizing deployment rollback. Dependency-backed inputs, deeper group comparisons and custom formats remain. |
+| `weaver registry diff` | Partial | Local v2 JSON and built-in Markdown, ANSI, and ANSI summary reports cover add/remove/deprecation with deterministic ordering. Local public group identities use the same subject projection. Versioned mappings can also check the inverse domain of a declared rollback cohort without attesting to external fences or authorizing deployment rollback. Bounded reversible metric rename batches preserve record identity, order, and decoded payload in both directions. Dependency-backed inputs, deeper group comparisons and custom formats remain. |
 | `weaver registry emit` | Partial; Rust transport | Opt-in CUE input reaches the existing SDK. Stock stdout parity covers event, histogram, and span examples. Local gRPC validates exact log attributes and no output on invalid input. Broader transport paths remain. |
-| `weaver registry live-check` | Partial; Rust effects | CUE-backed local JSON replay matches stock span findings and scoped filtering. Namespace collision, namespace shape, and scalar attribute-name format advice are opt-in CUE. Namespace shape replay admits bounded nested scalar span events and records the actual binding lookup per occurrence. Explicit loopback OTLP admits one scalar span per request, optionally with bounded resource and schema-only scope context, against a frozen CUE registry with live advice disabled. Broader OTLP shapes and native advice, real remote ingress, and custom formats remain. |
+| `weaver registry live-check` | Partial; Rust effects | CUE-backed local JSON replay matches stock span findings and scoped filtering. Namespace collision, namespace shape, and scalar attribute-name format advice are opt-in CUE. Namespace shape replay admits bounded nested scalar span events and records the actual binding lookup per occurrence. Explicit loopback OTLP admits one scalar span per request, optionally with bounded resource and instrumentation scope context, against a frozen CUE registry with live advice disabled. Broader OTLP shapes and native advice, real remote ingress, and custom formats remain. |
 | `weaver registry mcp` | Partial; Rust protocol | Local CUE package backs read-only stdio browse/search; registry switching and live checking stay out of this lane. |
 | `weaver registry infer` | Partial; Rust sample collection | Explicit CUE output validates the exact inferred proposal before writing, distinct from authoritative definitions. Default YAML is unchanged; wider telemetry shapes remain. |
 | `weaver registry package` | Partial | Pinned CUE v2 dependency, signal, override, provenance, and exact published event-parent fixtures. General graphs, other imports, rich attributes, and full policy gate remain. |
 | `weaver diagnostic` | Partial | Bundled lowercase JSON and common ANSI diagnostics use typed host serialization. Custom templates, complex ANSI policy context, and other formats remain. |
-| `weaver diagnostic init` | Rust host, legacy assets | Verify bundled diagnostic assets match the final formatter. |
+| `weaver diagnostic init` | Rust host, optional legacy assets | Stock and default extract identical legacy assets. The Jinja-free profile omits the assets and refuses extraction without writing; bundled ANSI and JSON stay available. |
 | `weaver completion` | Rust host | Regenerate and verify against the final command surface. |
 | `weaver serve` | Partial; Rust HTTP | Opt-in CUE dependency-free snapshot for read-only loopback browse/search and statistics. The jq route is disabled and removed from OpenAPI in this mode; custom and broader workflows remain. |
 
@@ -39,7 +39,7 @@ observations and public schema formats as separate boundary types.
 The CUE dependency selection kernel distinguishes observed manifest edges
 from the selected wire closure and drives pinned, no-upgrade metric-only
 resolution. The staged [mixed relay selector](MIXED-RELAY.md) covers up to
-three disjoint event/metric branches and checks selected same-kind rivals. A
+four disjoint event/metric branches (at most two per kind) and checks selected same-kind rivals. A
 separate bounded staged witness admits an unequal-depth two-route shared
 leaf for a single metric, optionally with up to two leaf-owned scalar bindings. General
 dependency discovery and graph shapes remain open. The mixed YAML importer
@@ -163,14 +163,22 @@ Use `registry live-check --v2 --cue-file <registry.cue> --cue-skip-live-advice
 --cue-otlp-spans --input-source otlp --input-format json --format json` with
 loopback listener addresses and a 1–60 second inactivity timeout. The source
 is frozen and validated before binding. Each request must contain exactly one
-span and may include a scalar-attribute resource and a schema-only scope
-(a scope schema URL without a scope object). A request can carry at most
-32 attributes across its span and resource, and a run admits at most 64
+span and may include a scalar-attribute resource, a schema-only scope, or a
+named instrumentation scope with bounded name, version, URL, and scalar
+attributes. A request can carry at most 32 attributes across its span,
+resource, and scope, and a run admits at most 64
 requests. A scope schema URL is observed metadata, not a new registry pin.
 The queue acknowledgment is not a persistence or checking receipt; accepted
 exports are ordered before a terminal event. HTTP is tested by the
 `test-cue-otlp-span-cli.sh` and `test-cue-otlp-context-cli.sh` scenarios;
 `qualify-cue-otlp-span-grpc.sh` exercises gRPC with HTTP/2 curl. Native
-streaming advice, full scope objects, resource schema URLs and entity
+streaming advice, unnamed explicit scope objects, resource schema URLs and entity
 references, dropped context, events, links, and other signals remain outside
 this lane.
+
+### Explicit Markdown differences
+
+Stock treats explained opt-in as a JSON fallback in a one-row attribute table
+but can fail to sort it against other rows. The CUE renderer preserves the
+same literal rationale and sorts the row at the opt-in rank. This is an
+explicit difference, not a claim of parity for stock cases that error.

@@ -61,6 +61,13 @@ pub struct RegistryDiffArgs {
     #[config]
     cue_evolution_cohort: Option<PathBuf>,
 
+    /// JSON batch of identified records for a reversible metric rename.
+    #[arg(long, conflicts_with_all = [
+        "registry", "baseline_registry", "cue_evolution_record", "cue_evolution_cohort"
+    ])]
+    #[config]
+    cue_evolution_batch: Option<PathBuf>,
+
     /// Format used to render the schema changes. Predefined formats are: ansi, json,
     /// and markdown.
     #[arg(long, alias = "diff-format")]
@@ -208,6 +215,7 @@ fn cue_evolution(
     mapping: &Path,
     record: Option<&Path>,
     cohort: Option<&Path>,
+    batch: Option<&Path>,
     output: Option<&Path>,
 ) -> Result<ExitDirectives, DiagnosticMessages> {
     let baseline = CueRegistry::snapshot(baseline, None, &[])?;
@@ -230,7 +238,16 @@ fn cue_evolution(
         snapshot(&head)?,
         json_literal(&read_evolution_json(mapping)?)?,
     );
-    let (expression, filename) = if let Some(file) = cohort {
+    let (expression, filename) = if let Some(file) = batch {
+        use std::fmt::Write as _;
+        writeln!(
+            input,
+            "evolutionBatch: json.Unmarshal({})",
+            json_literal(&read_evolution_json(file)?)?,
+        )
+        .map_err(cue_error)?;
+        ("evolvedMetricBatch", "evolved-metric-batch.json")
+    } else if let Some(file) = cohort {
         use std::fmt::Write as _;
         writeln!(
             input,
@@ -271,6 +288,12 @@ fn cue_evolution(
             include_str!("../../cue-native/evolution-cohort.cue"),
         ));
     }
+    if batch.is_some() {
+        overlays.push((
+            "evolution_batch.cue",
+            include_str!("../../cue-native/evolution-batch.cue"),
+        ));
+    }
     let evaluator = CueRegistry::snapshot(&[], None, &overlays)?;
     let _ = evaluator.validate()?;
     let data = evaluator.export_raw(expression, "json")?;
@@ -303,6 +326,18 @@ pub(crate) fn command(
         if config.cue_evolution_record.is_some() {
             return Err(cue_error(
                 "--cue-evolution-cohort conflicts with --cue-evolution-record",
+            ));
+        }
+    }
+    if config.cue_evolution_batch.is_some() {
+        if config.cue_evolution_map.is_none() {
+            return Err(cue_error(
+                "--cue-evolution-batch requires --cue-evolution-map",
+            ));
+        }
+        if config.cue_evolution_record.is_some() || config.cue_evolution_cohort.is_some() {
+            return Err(cue_error(
+                "--cue-evolution-batch conflicts with --cue-evolution-record and --cue-evolution-cohort",
             ));
         }
     }
@@ -340,6 +375,7 @@ pub(crate) fn command(
                 mapping,
                 config.cue_evolution_record.as_deref(),
                 config.cue_evolution_cohort.as_deref(),
+                config.cue_evolution_batch.as_deref(),
                 config.output.as_deref(),
             );
         }
@@ -455,6 +491,7 @@ mod tests {
                     cue_evolution_map: None,
                     cue_evolution_record: None,
                     cue_evolution_cohort: None,
+                    cue_evolution_batch: None,
                     format: Some("json".to_owned()),
                     templates: None,
                     output: None,
@@ -491,6 +528,7 @@ mod tests {
                 cue_evolution_map: None,
                 cue_evolution_record: None,
                 cue_evolution_cohort: None,
+                cue_evolution_batch: None,
                 format: Some("json".to_owned()),
                 templates: None,
                 output: Some(temp_dir.path().to_path_buf()),

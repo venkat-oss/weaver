@@ -113,7 +113,9 @@ otelAttributeMarkdown: {
 #OtelAttributeNamespacePage: {
 	namespace: #OtelNamespace
 	let ns = namespace
-	let ids = list.SortStrings([for id, _ in resolvedRegistry.attributes.local if strings.Split(id, ".")[0] == ns.id {id}])
+	excludeDeprecated: *false | bool
+	let activeOnly = excludeDeprecated
+	let ids = list.SortStrings([for id, attr in resolvedRegistry.attributes.local if strings.Split(id, ".")[0] == ns.id if !activeOnly || attr.deprecated == _|_ {id}])
 	let inputs = [for id in ids {
 		key:   id
 		input: resolvedRegistry.attributes.local[id]
@@ -127,8 +129,8 @@ otelAttributeMarkdown: {
 	let enumTables = [for row in rows if row.enumTable != "" {row.enumTable}]
 	if len(enumTables) > 1 {readme: error("multiple OTel attribute enum tables are unqualified")}
 	let enums = strings.Join(enumTables, "\n")
-	readme: (#OtelPageHeader & {template: "namespace_readme"}).text + "# \(ns.title)\n\n" +
-		"- [Attributes](#attributes)\n\n## Attributes\n\n" +
+	readme: (#OtelPageHeader & {template: "namespace_readme"}).text + "# \(ns.title)\n\n- [Attributes](#attributes)\n\n" + section
+	section: "## Attributes\n\n" +
 		"Attributes defined in the `\(ns.id)` namespace. Application developers are encouraged to reuse existing attributes; see these [naming recommendations](\(otelSpanMarkdown.namingRecommendationsURL)) regarding attribute selection and naming for custom use cases.\n\n" +
 		"| Key | Stability | Value Type | Description | Example Values |\n| --- | --- | --- | --- | --- |\n" +
 		strings.Join([for row in rows {row.row}], "") + strings.Join([if notes != "" {"\n" + notes}, if enums != "" {"\n" + enums}], "")
@@ -138,20 +140,22 @@ _otelAttributeNamespaces: {
 	for id, _ in resolvedRegistry.attributes.local {(strings.Split(id, ".")[0]): true}
 }
 otelAttributePages: {
-	for key, memberID in otelAttributeMarkdown.enumFallback {
-		let attr = resolvedRegistry.attributes.local[key]
-		let matches = [for member in attr.type.members if member.id == memberID {member}]
-		if (attr.type & #EnumType) == _|_ || len(matches) != 1 {
-			index: error("unknown enum fallback member \(memberID) for \(key)")
+	if !_otelMixedMode {
+		for key, memberID in otelAttributeMarkdown.enumFallback {
+			let attr = resolvedRegistry.attributes.local[key]
+			let matches = [for member in attr.type.members if member.id == memberID {member}]
+			if (attr.type & #EnumType) == _|_ || len(matches) != 1 {
+				index: error("unknown enum fallback member \(memberID) for \(key)")
+			}
 		}
+		if len(resolvedRegistry.metrics)+len(resolvedRegistry.events)+len(resolvedRegistry.spans)+len(resolvedRegistry.entities)+len(_publicAttributeGroups) > 0 ||
+			len([for _, a in resolvedRegistry.attributes.visible if a.provenance != _|_ {a}]) > 0 {
+			index: error("the OTel attribute Markdown target requires an attribute-only local registry")
+		}
+		let nsIDs = list.SortStrings([for id, _ in _otelAttributeNamespaces {id}])
+		index: (#OtelRegistryReadme & {ids: nsIDs}).text
+		namespaces: {for nsID in nsIDs {
+			(nsID): {readme: (#OtelAttributeNamespacePage & {namespace: {id: nsID}}).readme}
+		}}
 	}
-	if len(resolvedRegistry.metrics)+len(resolvedRegistry.events)+len(resolvedRegistry.spans)+len(resolvedRegistry.entities)+len(_publicAttributeGroups) > 0 ||
-		len([for _, a in resolvedRegistry.attributes.visible if a.provenance != _|_ {a}]) > 0 {
-		index: error("the OTel attribute Markdown target requires an attribute-only local registry")
-	}
-	let nsIDs = list.SortStrings([for id, _ in _otelAttributeNamespaces {id}])
-	index: (#OtelRegistryReadme & {ids: nsIDs}).text
-	namespaces: {for nsID in nsIDs {
-		(nsID): {readme: (#OtelAttributeNamespacePage & {namespace: {id: nsID}}).readme}
-	}}
 }

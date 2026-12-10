@@ -3,6 +3,7 @@
 package registry
 
 import (
+	"encoding/json"
 	"list"
 	"strings"
 )
@@ -185,12 +186,31 @@ _otelDeprecatedBadge: "![Deprecated](https://img.shields.io/badge/-deprecated-re
 	let cell = (#OtelTableCell & {input: a.brief}).text
 	let ordinal = {
 		if (a.requirement_level & string) != _|_ {_otelSpanRequirements[a.requirement_level]}
-		if (a.requirement_level & string) == _|_ {{position: 2, label: "`Conditionally Required`"}}
+		if (a.requirement_level & string) == _|_ {
+			for key, rationale in a.requirement_level let rawRequirement = "{\(json.Marshal(key)): \(json.Marshal(rationale))}" {
+				if key == "conditionally_required" {
+					position: 2
+					if rationale != "" {label: "`Conditionally Required`"}
+					if rationale == "" {label: rawRequirement}
+				}
+				if key == "recommended" {
+					position: 3
+					if rationale != "" {label: _otelSpanRequirements.recommended.label}
+					if rationale == "" {label: rawRequirement}
+				}
+				if key == "opt_in" {
+					// Stock renders this JSON fallback for a one-row table, but
+					// its sort errors when it compares this arm to another row.
+					position: 4
+					label:    rawRequirement
+				}
+			}
+		}
 	}
 	let notes = [
-		for field, item in a if field == "requirement_level" if (item & string) == _|_ {
-			#OtelNotePart & {label: "Requirement level", input: item.conditionally_required}
-		},
+		for field, item in a if field == "requirement_level" if (item & string) == _|_
+		for category, rationale in item if category == "conditionally_required" || category == "recommended"
+		if rationale != "" {#OtelNotePart & {label: "Requirement level", input: rationale}},
 		for field, item in a if field == "note" {
 			#OtelNotePart & {label: "Note", input: item}
 		},
@@ -257,6 +277,7 @@ _otelDeprecatedBadge: "![Deprecated](https://img.shields.io/badge/-deprecated-re
 	let includeRenamed = allowRenamed
 	input: [string]: _
 	tableScope: string
+	enumAnchors: [string]: string
 	let attrs = {
 		for attributeKey, value in input {
 			(attributeKey): (#OtelSpanAttribute & {attribute: {key: attributeKey, value}, allowRenamed: includeRenamed})
@@ -276,7 +297,11 @@ _otelDeprecatedBadge: "![Deprecated](https://img.shields.io/badge/-deprecated-re
 			"**Attributes:**\n\n" +
 			"| Key | Stability | [Requirement Level](\(otelSpanMarkdown.requirementURL)) | Value Type | Description | Example Values |\n" +
 			"| --- | --- | --- | --- | --- | --- |\n" +
-			strings.Join([for row in layout.rows {row.row}], "") + layout.notes
+			strings.Join([for i, row in layout.rows {
+				let key = chosenOrder[i]
+				if enumAnchors[key] == _|_ {row.row}
+				if enumAnchors[key] != _|_ {strings.TrimSuffix(row.row, "|\n") + "[(see more)](#\(enumAnchors[key])) |\n"}
+			}], "") + layout.notes
 		},
 	], "")
 }
@@ -293,7 +318,11 @@ _otelDeprecatedBadge: "![Deprecated](https://img.shields.io/badge/-deprecated-re
 	for field, _ in s.name if field == "templates" {
 		text: error("unsupported OTel span name templates for \(s.type)")
 	}
-	let table = (#OtelSignalAttributeTable & {input: s.attributes, tableScope: "span.\(s.type)"}).text
+	renderedAttributes: string
+	if !_otelMixedMode {
+		renderedAttributes: (#OtelSignalAttributeTable & {input: s.attributes, tableScope: "span.\(s.type)"}).text
+	}
+	let table = renderedAttributes
 	let note = strings.Join([for key, value in s if key == "note" && value != "" {"\n\n\(strings.TrimSpace(value))"}], "")
 	let nameNote = strings.Join([for key, value in s.name if key == "note" && value != "" {"\n\(strings.TrimSpace(value))"}], "")
 	let header =
@@ -309,9 +338,13 @@ _otelDeprecatedBadge: "![Deprecated](https://img.shields.io/badge/-deprecated-re
 	}
 }
 
+_otelMixedMode: *false | bool
+
 otelSpanBodies: {
-	for id, resolved in resolvedRegistry.spans {
-		(id): (#OtelSpanBody & {span: resolved}).text
+	if !_otelMixedMode {
+		for id, resolved in resolvedRegistry.spans {
+			(id): (#OtelSpanBody & {span: resolved}).text
+		}
 	}
 }
 

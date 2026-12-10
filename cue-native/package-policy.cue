@@ -560,7 +560,7 @@ _signalBindingStabilityFindings: [
 	let exception = "\(signal.signal_type)_lower_stability_attribute"
 	if !list.Contains(signal.exceptions, exception)
 	for attr in signal.attributes
-	if len([for k, v in attr if k == "requirement_level" if v == "opt_in" {true}]) == 0
+	if len([for k, v in attr if k == "requirement_level" if (v & #OptInRequirement) != _|_ {true}]) == 0
 	if _policyStabilityRank[signal.stability] > _policyStabilityRank[attr.stability] {
 		id: "stability_\(exception)"
 		context: {attribute_key: attr.key, attribute_stability: attr.stability, signal_stability: signal.stability}

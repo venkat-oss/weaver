@@ -11,9 +11,13 @@ import (
 	"struct"
 )
 
-#Requirement: "required" | "recommended" | "opt_in" | {
-	conditionally_required: string & !=""
-}
+// Keep the resolved wire shape, including object-versus-string and an
+// explicitly empty rationale. Definitions close each arm independently.
+#ConditionalRequirement: {conditionally_required: string}
+#ExplainedRecommendation: {recommended: string}
+#ExplainedOptIn: {opt_in: string}
+#OptInRequirement: "opt_in" | #ExplainedOptIn
+#Requirement:      "required" | "recommended" | #OptInRequirement | #ConditionalRequirement | #ExplainedRecommendation
 
 #ScalarType:             "string" | "int" | "boolean" | "double"
 #ArrayType:              "string[]" | "int[]" | "boolean[]" | "double[]"
@@ -875,10 +879,11 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	rows: [string]: payload: #ResolvedEvent & {provenance?: _|_, entity_associations?: _|_}
 })
 
-// One additional same-kind relay is qualified. It must be disjoint from
-// both existing branches, with neither shared leaves nor supersession.
+// Up to two relays per signal kind, all with disjoint leaves and no
+// version supersession. Selection still rejects multiple owners per signal.
 #MixedRelayProviders: ([#DependencyGraphURL, #DependencyGraphURL] |
-	[#DependencyGraphURL, #DependencyGraphURL, #DependencyGraphURL]) & list.UniqueItems()
+	[#DependencyGraphURL, #DependencyGraphURL, #DependencyGraphURL] |
+	[#DependencyGraphURL, #DependencyGraphURL, #DependencyGraphURL, #DependencyGraphURL]) & list.UniqueItems()
 
 #MixedRelayInput: {
 	root:      #DependencyGraphURL
@@ -907,6 +912,11 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 		disjoint: [for url in urls {url}, for branch in branches {branch.direct[0]}] & list.UniqueItems()
 		noSupersession: list.SortStrings(disjoint) & selectedGraph.closure
 		bothKinds: ["events", "metrics"] & list.SortStrings([for kind, _ in {for branch in branches {(branch.kind): true}} {kind}])
+		perKind: {
+			for kind in ["events", "metrics"] {
+				(kind): <=2 & len([for branch in branches if branch.kind == kind {branch}])
+			}
+		}
 		requirementPresence: [
 			for branch in branches for _, row in branch.rows {
 				let explicit = [for k, requirement in row.explicit_requirement if k == "requirement_level" {requirement}]
@@ -2570,6 +2580,8 @@ _semanticSpanRefinements: {
 	keys: list.SortStrings([
 		for key, attr in input.attributes
 		// Compare the selected value, not whether its constraints permit opt_in.
+		// Pinned compatibility Rego exempts only the literal, unlike
+		// the stability rule (which also exempts explained opt-in).
 		if attr.requirement_level != "opt_in" {key},
 	])
 }

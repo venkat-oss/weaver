@@ -7,13 +7,15 @@ pub(crate) mod preflight;
 
 use crate::CmdResult;
 use clap::{Args, Subcommand};
+#[cfg(feature = "legacy-jinja")]
 use include_dir::{include_dir, Dir};
 use miette::Diagnostic;
 use serde::Serialize;
 use std::path::PathBuf;
 use weaver_common::diagnostic::{DiagnosticMessage, DiagnosticMessages};
 
-/// Embedded default diagnostic templates
+/// Embedded default diagnostic templates for the legacy renderer.
+#[cfg(feature = "legacy-jinja")]
 pub(crate) static DEFAULT_DIAGNOSTIC_TEMPLATES: Dir<'_> =
     include_dir!("defaults/diagnostic_templates");
 

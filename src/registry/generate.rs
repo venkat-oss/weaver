@@ -130,6 +130,7 @@ pub(crate) const CUE_OTEL_ENTITY_MARKDOWN: &str = "cue-otel-entity-markdown";
 
 const CUE_OTEL_ATTRIBUTE_MARKDOWN: &str = "cue-otel-attribute-markdown";
 const CUE_OTEL_METRIC_MARKDOWN: &str = "cue-otel-metric-markdown";
+const CUE_OTEL_SIGNALS_MARKDOWN: &str = "cue-otel-signals-markdown";
 
 pub(crate) fn cue_otel_event_projections() -> Vec<(&'static str, &'static str)> {
     // The shared table/title helpers live with the span body. Do not add span
@@ -177,6 +178,12 @@ struct OtelSpanPages {
 struct OtelNamespacePages {
     readme: String,
     spans: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct OtelMixedPages {
+    index: String,
+    namespaces: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 struct MarkdownTree {
@@ -249,6 +256,29 @@ fn otel_readme_markdown_tree(pages: OtelSpanPages) -> Result<MarkdownTree, Diagn
     })
 }
 
+fn otel_mixed_markdown_tree(pages: OtelMixedPages) -> Result<MarkdownTree, DiagnosticMessages> {
+    if pages.namespaces.is_empty()
+        || !pages.namespaces.iter().all(|(name, files)| {
+            safe_namespace(name)
+                && files.contains_key("README.md")
+                && files.keys().all(|file| {
+                    matches!(
+                        file.as_str(),
+                        "README.md" | "spans.md" | "metrics.md" | "events.md" | "entities.md"
+                    )
+                })
+        })
+    {
+        return Err(cue_error(
+            "expected non-empty OTel Markdown with known paths",
+        ));
+    }
+    Ok(MarkdownTree {
+        index: Some(("README.md", pages.index)),
+        directories: pages.namespaces,
+    })
+}
+
 fn otel_signal_page_tree(
     pages: BTreeMap<String, String>,
     signal: &str,
@@ -287,6 +317,27 @@ fn generate_cue_markdown(
             include_str!("../../cue-native/otel-span-pages.cue"),
         ));
         projections
+    } else if target == CUE_OTEL_SIGNALS_MARKDOWN {
+        let mut projections = cue_otel_entity_projections();
+        projections.extend([
+            (
+                "otel_event_markdown.cue",
+                include_str!("../../cue-native/otel-event-markdown.cue"),
+            ),
+            (
+                "otel_metric_markdown.cue",
+                include_str!("../../cue-native/otel-metric-markdown.cue"),
+            ),
+            (
+                "otel_attribute_pages.cue",
+                include_str!("../../cue-native/otel-attribute-pages.cue"),
+            ),
+            (
+                "otel_signals_markdown.cue",
+                include_str!("../../cue-native/otel-signals-markdown.cue"),
+            ),
+        ]);
+        projections
     } else if target == CUE_OTEL_ATTRIBUTE_MARKDOWN {
         let mut projections = cue_otel_entity_projections();
         projections.push((
@@ -312,6 +363,8 @@ fn generate_cue_markdown(
     let warnings = cue.validate()?;
     let tree = if otel_span {
         otel_readme_markdown_tree(cue.export("otelSpanPages")?)?
+    } else if target == CUE_OTEL_SIGNALS_MARKDOWN {
+        otel_mixed_markdown_tree(cue.export("otelMixedPages")?)?
     } else if target == CUE_OTEL_ATTRIBUTE_MARKDOWN {
         otel_readme_markdown_tree(cue.export("otelAttributePages")?)?
     } else if target == CUE_OTEL_METRIC_MARKDOWN {
@@ -378,6 +431,7 @@ pub(crate) fn command(
             | CUE_OTEL_ENTITY_MARKDOWN
             | CUE_OTEL_ATTRIBUTE_MARKDOWN
             | CUE_OTEL_METRIC_MARKDOWN
+            | CUE_OTEL_SIGNALS_MARKDOWN
     ) {
         let Some(files) = &config.cue_file else {
             return Err(cue_error(format!("{} requires --cue-file", config.target)));
@@ -408,7 +462,7 @@ pub(crate) fn command(
     }
     if config.cue_file.is_some() || config.cue_policy_file.is_some() {
         return Err(cue_error(
-            "CUE inputs require cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, cue-otel-event-markdown, cue-otel-entity-markdown, cue-otel-attribute-markdown, or cue-otel-metric-markdown",
+            "CUE inputs require cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, cue-otel-event-markdown, cue-otel-entity-markdown, cue-otel-attribute-markdown, cue-otel-metric-markdown, or cue-otel-signals-markdown",
         ));
     }
     info!(

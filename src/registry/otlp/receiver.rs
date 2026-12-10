@@ -79,7 +79,6 @@ fn check_cue_export(request: &OtlpRequest) -> Result<(), Status> {
         ));
     };
     if !resource.schema_url.is_empty()
-        || scope.scope.is_some()
         || !span.events.is_empty()
         || !span.links.is_empty()
         || span.dropped_attributes_count != 0
@@ -87,7 +86,7 @@ fn check_cue_export(request: &OtlpRequest) -> Result<(), Status> {
         || span.dropped_links_count != 0
     {
         return Err(Status::invalid_argument(
-            "CUE OTLP spans do not accept resource schema URLs, explicit scopes, events, links, or dropped span items",
+            "CUE OTLP spans do not accept resource schema URLs, events, links, or dropped span items",
         ));
     }
     let resource_attributes = if let Some(resource) = &resource.resource {
@@ -100,9 +99,23 @@ fn check_cue_export(request: &OtlpRequest) -> Result<(), Status> {
     } else {
         &[]
     };
+    let scope_attributes = if let Some(instrumentation) = &scope.scope {
+        if instrumentation.name.is_empty()
+            || instrumentation.name.len() > MAX_CUE_TEXT_BYTES
+            || instrumentation.version.len() > MAX_CUE_TEXT_BYTES
+            || instrumentation.dropped_attributes_count != 0
+        {
+            return Err(Status::invalid_argument(
+                "CUE OTLP scope objects require a bounded, nonempty name, bounded version, and no dropped attributes",
+            ));
+        }
+        instrumentation.attributes.as_slice()
+    } else {
+        &[]
+    };
     if scope.schema_url.len() > MAX_CUE_TEXT_BYTES
-        || resource_attributes.len() > MAX_CUE_ATTRIBUTES
-        || span.attributes.len() > MAX_CUE_ATTRIBUTES - resource_attributes.len()
+        || resource_attributes.len() + scope_attributes.len() + span.attributes.len()
+            > MAX_CUE_ATTRIBUTES
     {
         return Err(Status::invalid_argument(
             "CUE OTLP export exceeds the scope URL or combined attribute bounds",
@@ -128,9 +141,10 @@ fn check_cue_export(request: &OtlpRequest) -> Result<(), Status> {
             "CUE OTLP span exceeds the scalar-span bounds",
         ));
     }
-    // The pinned ingester emits resource and schema-only scope samples before
+    // The pinned ingester emits resource and instrumentation scope samples before
     // their span and binds each context to this envelope, not to the span name.
     check_cue_attributes(resource_attributes, true)?;
+    check_cue_attributes(scope_attributes, true)?;
     check_cue_attributes(&span.attributes, false)?;
     Ok(())
 }
@@ -151,7 +165,7 @@ fn check_cue_attributes(attributes: &[KeyValue], unique: bool) -> Result<(), Sta
         }
         if unique && (attr.key_strindex != 0 || !keys.insert(attr.key.as_str())) {
             return Err(Status::invalid_argument(
-                "CUE OTLP resource attribute keys must be unique literal strings",
+                "CUE OTLP context attribute keys must be unique literal strings",
             ));
         }
     }

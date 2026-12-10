@@ -434,6 +434,7 @@ This diff can then be rendered in multiple formats:
 * `--cue-evolution-map <CUE_EVOLUTION_MAP>` — JSON evolution mapping for the two CUE snapshots. Requires --format json
 * `--cue-evolution-record <CUE_EVOLUTION_RECORD>` — Optional JSON record with direction and value; otherwise show the evolution plan
 * `--cue-evolution-cohort <CUE_EVOLUTION_COHORT>` — JSON inventory and scans to assess a declared rollback cohort locally
+* `--cue-evolution-batch <CUE_EVOLUTION_BATCH>` — JSON batch of identified records for a reversible metric rename
 * `--format <FORMAT>` — Format used to render the schema changes. Predefined formats are: ansi, json, and markdown. [default: ansi]
 * `--templates <TEMPLATES>` — Path to the directory where the schema changes templates are located. [default: diff_templates]
 * `-o`, `--output <OUTPUT>` — Path to the directory where the generated artifacts will be saved. If not specified, the diff report is printed to stdout

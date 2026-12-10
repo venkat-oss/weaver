@@ -14,10 +14,13 @@ use std::io::Write;
 use registry::{resolve_weaver_config, semconv_registry};
 use weaver_common::diagnostic::{enable_future_mode, DiagnosticMessages};
 use weaver_common::log_error;
+#[cfg(feature = "legacy-jinja")]
 use weaver_forge::config::Params;
+#[cfg(feature = "legacy-jinja")]
 use weaver_forge::{OutputProcessor, OutputTarget};
 
 use crate::cli::{Cli, Commands};
+#[cfg(feature = "legacy-jinja")]
 use crate::diagnostic::DEFAULT_DIAGNOSTIC_TEMPLATES;
 
 mod cli;
@@ -362,26 +365,29 @@ fn print_diagnostics(
     {
         return Ok(());
     }
-    if !weaver_forge::JINJA_AVAILABLE {
-        // No template renderer is reachable. ANSI's scoped renderer declines
-        // non-string policy contexts, so preserve complete data and exit
-        // semantics using the bundled JSON serializer instead.
-        return print_bundled_json_diagnostics(diagnostics.diagnostic_stdout, diagnostic_messages);
+    #[cfg(not(feature = "legacy-jinja"))]
+    {
+        // ANSI's scoped renderer declines non-string policy contexts. Keep
+        // all structured evidence using the bundled JSON serializer instead.
+        print_bundled_json_diagnostics(diagnostics.diagnostic_stdout, diagnostic_messages)
     }
-    let target = if diagnostics.diagnostic_stdout {
-        OutputTarget::Stdout
-    } else {
-        OutputTarget::Stderr
-    };
-    let mut output = OutputProcessor::new(
-        &diagnostics.diagnostic_format,
-        "errors",
-        Some(&DEFAULT_DIAGNOSTIC_TEMPLATES),
-        Some(diagnostics.diagnostic_template.clone()),
-        target,
-        Params::default(),
-    )?;
-    output.generate(diagnostic_messages)
+    #[cfg(feature = "legacy-jinja")]
+    {
+        let target = if diagnostics.diagnostic_stdout {
+            OutputTarget::Stdout
+        } else {
+            OutputTarget::Stderr
+        };
+        let mut output = OutputProcessor::new(
+            &diagnostics.diagnostic_format,
+            "errors",
+            Some(&DEFAULT_DIAGNOSTIC_TEMPLATES),
+            Some(diagnostics.diagnostic_template.clone()),
+            target,
+            Params::default(),
+        )?;
+        output.generate(diagnostic_messages)
+    }
 }
 
 /// Render the diagnostic messages based on the diagnostic configuration and return the exit

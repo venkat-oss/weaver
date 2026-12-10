@@ -128,7 +128,7 @@ NATIVE_POLICIES = {
             "stability/attribute_group_experimental_attribute",
             "stability/entity_experimental_attribute",
             "stability/event_experimental_attribute",
-            # The explanation-bearing opt_in requirement is not losslessly imported yet.
+            "stability/metric_experimental_attribute",
             "stability/metric_experimental_attribute_exception",
             "stability/metric_lower_stability_release_candidate",
             "stability/span_experimental_attribute",

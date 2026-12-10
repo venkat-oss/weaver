@@ -278,7 +278,7 @@
       "status": 1,
       "findings": 1,
       "diagnostic_rows": 3,
-      "native_mapping": "unported"
+      "native_mapping": "native_signal_binding_stability_policy"
     },
     {
       "id": "stability/metric_experimental_attribute_exception",
