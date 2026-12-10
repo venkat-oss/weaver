@@ -8,6 +8,9 @@ import (
 )
 
 otelSpanMarkdown: {
+	humanizeHeadings: *false | bool
+	namespaceTitles: [#OtelTitleKey]: string & =~"^[A-Za-z0-9]+([ ./-]+[A-Za-z0-9]+)*$"
+	acronyms: *[] | [...(string & =~"^[A-Za-z][A-Za-z0-9]*$")]
 	namingRecommendationsURL: *"https://opentelemetry.io/docs/specs/semconv/general/naming/#recommendations-for-application-developers" | #OtelDocURL
 }
 
@@ -23,18 +26,52 @@ _otelNamespaceIDs: list.SortStrings([for id, _ in _otelSpanPageNames {id}])
 		"<!-- see templates/docs/markdown/\(template).md.j2 -->\n\n"
 }
 
+#OtelTitleKey: string & =~"^[a-z][a-z0-9]*$"
+_otelAcronymTitles: {
+	for spelling in otelSpanMarkdown.acronyms {(strings.ToLower(spelling)): spelling}
+}
+
+#OtelTitle: {
+	key: #OtelTitleKey
+	let explicit = [for token, value in otelSpanMarkdown.namespaceTitles if token == key {value}]
+	let acronym = [for token, value in _otelAcronymTitles if token == key {value}]
+	let letters = strings.Split(key, "")
+	text: string
+	if len(explicit) == 1 {text: explicit[0]}
+	if len(explicit) == 0 {
+		if len(acronym) == 1 {text: acronym[0]}
+		if len(acronym) == 0 {text: strings.ToUpper(letters[0]) + strings.Join(list.Drop(letters, 1), "")}
+	}
+}
+
 #OtelNamespace: {
-	id: #MarkdownAttributeKey & =~"^[a-z][a-z0-9]*$"
-	let letters = strings.Split(id, "")
-	title: strings.ToUpper(letters[0]) + strings.Join(list.Drop(letters, 1), "")
-	url:   "\(markdownLinks.registryRoot)/\(id)"
+	id: #OtelTitleKey
+	let namespaceID = id
+	title: (#OtelTitle & {key: namespaceID}).text
+	url: "\(markdownLinks.registryRoot)/\(id)"
+}
+
+#OtelSpanHeading: {
+	id:     #OtelSpanDocKey
+	text:   string
+	anchor: string
+	if !otelSpanMarkdown.humanizeHeadings {
+		text:   "`\(id)`"
+		anchor: strings.Replace(id, ".", "", -1)
+	}
+	if otelSpanMarkdown.humanizeHeadings {
+		text: strings.Join([
+			for word in strings.Split(id, ".") {(#OtelTitle & {key: word}).text},
+		], " ")
+		anchor: strings.Replace(strings.Replace(strings.Replace(strings.ToLower(text), "/", "", -1), ".", "", -1), " ", "-", -1)
+	}
 }
 
 #OtelSpanSummaryRow: {
 	input: #ResolvedSpan
 	path:  string
-	let anchor = strings.Replace(input.type, ".", "", -1)
 	let source = input
+	let anchor = (#OtelSpanHeading & {id: source.type}).anchor
 	let description = (#OtelTableCell & {input: source.brief}).text
 	text: "| [`\(input.type)`](\(path)#\(anchor)) | \(_otelSpanBadges[input.stability]) | \(description) |\n"
 }
@@ -81,6 +118,15 @@ _otelNamespaceIDs: list.SortStrings([for id, _ in _otelSpanPageNames {id}])
 	], "") + readmeSpans + readmeAttributes
 	if len(spanIDs) > 0 {
 		let pageHeader = (#OtelPageHeader & {template: "span_namespace"}).text
+		let headings = {
+			for spanID in spanIDs {
+				(spanID): (#OtelSpanHeading & {id: spanID})
+			}
+		}
+		let anchors = [for spanID in spanIDs {headings[spanID].anchor}]
+		if (anchors & list.UniqueItems()) == _|_ {
+			spans: error("span headings must have unique anchors in namespace \(ns.id)")
+		}
 		spans: pageHeader + "# \(ns.title) spans\n\n" + spanOverview + strings.Join([
 			for id in spanIDs {(#OtelSpanSummaryRow & {input: resolvedRegistry.spans[id], path: ""}).text},
 		], "") + "\n" + strings.Join([
@@ -90,7 +136,7 @@ _otelNamespaceIDs: list.SortStrings([for id, _ in _otelSpanPageNames {id}])
 					if len([for key, _ in span.attributes {key}]) == 0 {"\n\n"}
 					if len([for key, _ in span.attributes {key}]) > 0 {""}
 				}
-				"## `\(span.type)`\n\n" + otelSpanBodies[id] + padding
+				"## \(headings[id].text)\n\n" + otelSpanBodies[id] + padding
 			},
 		], "\n---\n\n")
 	}
