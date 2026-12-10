@@ -9,27 +9,6 @@ import (
 
 // Scoped downstream projection, not an alternative entity model. No upstream
 // providers, member deprecation/notes, or template-specific enum annotations.
-#OtelEntityEnum: {
-	key: #OtelSpanDocKey
-	members: [{#EnumMember, value: (#OtelSpanExample & =~"^[a-zA-Z][a-zA-Z0-9_-]*$"), note?: _|_, deprecated?: _|_}, ...{#EnumMember, value: (#OtelSpanExample & =~"^[a-zA-Z][a-zA-Z0-9_-]*$"), note?: _|_, deprecated?: _|_}]
-	let values = [for member in members {member.value}]
-	_uniqueValues: values & list.UniqueItems()
-	if _uniqueValues == _|_ {text: error("duplicate enum values are not supported for \(key)")}
-	let enumKey = key
-	id: (#AttributeAnchor & {key: enumKey}).id + "-values"
-	examples: list.Take(values, 3)
-	let byValue = {for member in members {(member.value): member}}
-	text: "<a id=\"\(id)\"></a>\n\n" +
-		"`\(key)` has the following list of well-known values. If one of them applies, then the respective value MUST be used; otherwise, a custom value MAY be used.\n\n" +
-		"| Value | Description | Stability |\n| --- | --- | --- |\n" +
-		strings.Join([for value in list.SortStrings(values) {
-			let member = byValue[value]
-			let briefs = [for k, v in member if k == "brief" && v != "" {v}]
-			let description = {if len(briefs) == 1 {briefs[0]}, if len(briefs) == 0 {member.id}}
-			"| `\(value)` | \((#OtelTableCell & {input: description}).text) | \(_otelSpanBadges[member.stability]) |\n"
-		}], "")
-}
-
 #OtelEntitySection: {
 	input: #ResolvedEntity & {type: #OtelSpanDocKey}
 	let entity = input
@@ -48,7 +27,7 @@ import (
 	}
 	let enums = {
 		for k, attr in entityAttrs if (attr.type & #EnumType) != _|_ {
-			(k): (#OtelEntityEnum & {key: k, members: attr.type.members})
+			(k): (#OtelDocumentedEnum & {key: k, members: attr.type.members})
 		}
 	}
 

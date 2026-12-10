@@ -350,6 +350,10 @@ fn replace_static_snippets_with_mode(
                         ("metric", parser::parse_exact_otel_metric_query(&args.query)),
                         ("event", parser::parse_exact_otel_event_query(&args.query)),
                         ("entity", parser::parse_exact_otel_entity_query(&args.query)),
+                        (
+                            "attribute_group",
+                            parser::parse_exact_otel_attribute_group_query(&args.query),
+                        ),
                     ]
                     .into_iter()
                     .find_map(|(kind, id)| Some((kind, id?)))

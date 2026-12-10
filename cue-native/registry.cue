@@ -1154,6 +1154,8 @@ registry: close({
 	// Exact direct pins for independent, dependency-free attribute providers.
 	// No remote discovery or compatible-version choice is implied.
 	attribute_dependencies?: [#SchemaURL, #SchemaURL, ...#SchemaURL] & list.UniqueItems()
+	// Exactly two direct attribute branches may share one observed leaf.
+	attribute_shared_leaf?: #SchemaURL
 	group_dependency?:         #GroupDependency
 	group_attribute_upgrade?:  #SchemaURL
 	metric_attribute_upgrade?: #SchemaURL
@@ -1182,6 +1184,7 @@ registry: close({
 // discover remote dependencies or choose compatible versions.
 #AttributeProvider: {
 	schema_url: #SchemaURL
+	leaf_schema_url?: #SchemaURL
 	attributes: struct.MinFields(1) & {[string & !=""]: #Attribute & {
 		annotations?: {dependency_resolution?: {exclude: false}}
 	}}
@@ -1394,6 +1397,7 @@ _directDependencyURLs: list.SortStrings(list.Concat([_associationProviderPins, _
 _dependencyURLSet: {
 	for url in _directDependencyURLs {(url): true}
 	for provider in _effectiveMetricBranches {(provider.leaf_schema_url): true}
+	for leaf in _attributeLeafPins {(leaf): true}
 }
 _dependencyURLs: list.SortStrings([for url, _ in _dependencyURLSet {url}])
 
@@ -1605,7 +1609,22 @@ _expectedProviders: [
 ]
 _providerURLs: [for provider in _providerInputs {provider.schema_url}] & list.UniqueItems()
 _providerMatches: list.SortStrings(_expectedProviders) & list.SortStrings(_providerURLs)
+_attributeLeafPins: [for k, leaf in registry if k == "attribute_shared_leaf" {leaf}]
+_attributeProviderLeafClaims: [
+	for provider in _providerInputs for k, leaf in provider if k == "leaf_schema_url" {leaf},
+]
 _attributeProviderMode: {
+	if len(_attributeLeafPins) == 0 {
+		noLeafClaims: 0 & len(_attributeProviderLeafClaims)
+	}
+	for leaf in _attributeLeafPins {
+		directCount: 2 & len(_directDependencyURLs) & len(dependencyInputs.attributeProviders)
+		leafClaims: [leaf, leaf] & _attributeProviderLeafClaims
+		distinctOwners: false & list.Contains(_directDependencyURLs, leaf)
+		if sourcePublication != _|_ {
+			notRoot: false & (sourcePublication.schema_url == leaf)
+		}
+	}
 	if registry.attribute_dependencies != _|_ {
 		legacyPin:   false & (registry.attribute_dependency != _|_)
 		legacyInput: false & (dependencyInputs.attributeProvider != _|_)
@@ -3226,6 +3245,10 @@ resolvedRegistry: #ResolvedRegistry & {
 					(sourcePublication.schema_url): _directDependencyURLs
 				}
 				for provider in _associationProviders {(provider.schema_url): []}
+				for leaf in _attributeLeafPins {
+					(leaf): []
+					for provider in _providerInputs {(provider.schema_url): [leaf]}
+				}
 				for provider in _groupProviders {
 					if provider.member_schema_url == _|_ {(provider.schema_url): []}
 					if provider.member_schema_url != _|_ {

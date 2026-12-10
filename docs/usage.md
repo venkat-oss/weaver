@@ -432,9 +432,11 @@ This diff can then be rendered in multiple formats:
 * `--cue-file <CUE_FILE>` — Head CUE source for a native v2 diff (repeat for multiple files)
 * `--cue-baseline-file <CUE_BASELINE_FILE>` — Baseline CUE source for a native v2 diff (repeat for multiple files)
 * `--cue-evolution-map <CUE_EVOLUTION_MAP>` — JSON evolution mapping for the two CUE snapshots. Requires --format json
+* `--cue-evolution-middle-file <CUE_EVOLUTION_MIDDLE_FILE>` — Intermediate CUE snapshot for a composed two-edge evolution batch
+* `--cue-evolution-next-map <CUE_EVOLUTION_NEXT_MAP>` — Second JSON mapping, from the intermediate snapshot to the head
 * `--cue-evolution-record <CUE_EVOLUTION_RECORD>` — Optional JSON record with direction and value; otherwise show the evolution plan
 * `--cue-evolution-cohort <CUE_EVOLUTION_COHORT>` — JSON inventory and scans to assess a declared rollback cohort locally
-* `--cue-evolution-batch <CUE_EVOLUTION_BATCH>` — JSON batch of identified records for a reversible metric rename
+* `--cue-evolution-batch <CUE_EVOLUTION_BATCH>` — JSON batch of identified records for a metric rename or gauge width mapping
 * `--format <FORMAT>` — Format used to render the schema changes. Predefined formats are: ansi, json, and markdown. [default: ansi]
 * `--templates <TEMPLATES>` — Path to the directory where the schema changes templates are located. [default: diff_templates]
 * `-o`, `--output <OUTPUT>` — Path to the directory where the generated artifacts will be saved. If not specified, the diff report is printed to stdout
@@ -525,7 +527,7 @@ Includes: Flexible input ingestion, configurable assessment, and template-based 
 * `--cue-illegal-namespace-advice` — Enable CUE illegal-namespace advice for span attributes in replay or loopback OTLP; no Rego
 * `--cue-invalid-attribute-format-advice` — Enable CUE invalid attribute name formatting advice for scalar span replay or loopback OTLP
 * `--cue-namespace-shape-advice` — Enable CUE missing and extended namespace advice for local scalar span replay
-* `--cue-invalid-metric-format-advice` — Replay standalone metrics without data points and scalar attributes with CUE format advice
+* `--cue-invalid-metric-format-advice` — Replay standalone metrics and scalar attributes with CUE format advice
 * `-p`, `--policy <POLICIES>` — Optional list of policy files or directories to check against the files of the semantic convention registry.  If a directory is provided all `.rego` files in the directory will be loaded
 * `--skip-policies <SKIP_POLICIES>` — Skip the policy checks. A bare `--skip-policies` means `true`; use the `=` form (e.g. `--skip-policies=false`) to override a `.weaver.toml` value from the CLI. [default: false]
 

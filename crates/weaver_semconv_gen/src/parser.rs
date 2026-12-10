@@ -316,6 +316,10 @@ pub(crate) fn parse_exact_otel_entity_query(query: &str) -> Option<&str> {
     parse_exact_otel_signal_query(query, r#".registry.entities[] | select(.type == ""#)
 }
 
+pub(crate) fn parse_exact_otel_attribute_group_query(query: &str) -> Option<&str> {
+    parse_exact_otel_signal_query(query, r#".registry.attribute_groups[] | select(.id == ""#)
+}
+
 fn parse_exact_otel_signal_query<'a>(query: &'a str, prefix: &str) -> Option<&'a str> {
     let id = query.strip_prefix(prefix)?.strip_suffix(r#"")"#)?;
     id.split('.')

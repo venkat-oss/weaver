@@ -38,7 +38,7 @@ verify() {
     WEAVER_ADVICE_ORACLE_ONLY=1 WEAVER_DIAMOND_NATIVE_TEST=0 \
         python3 "$repo/cue-native/qualify-shell-scenarios.py" \
         --stock "$stock" --candidate "$stock" --cue "$cue" --packages "$tmp/packages-source" \
-        --jobs 1 "$receipt"
+        --jobs 1 "$@" "$receipt"
 }
 status=0
 verify >"$tmp/stdout" 2>"$tmp/stderr" || status=$?
@@ -90,4 +90,35 @@ assert result["inputDrift"] == ["packages snapshot"]
 assert result["verifiedScenarioCount"] == 0
 PY
 test ! -e "$tmp/packages-source/qualifier-drift"
-printf '%s\n' 'Qualification runner: isolated pinned inputs, drift refusal, complete failed-run evidence, and no overwrite.'
+git -C "$repo" restore cue-native/test-z-still-runs.sh
+cat >"$repo/cue-native/test-b-stalls.sh" <<'END'
+#!/bin/sh
+printf 'before timeout\n'
+(sleep 2; printf 'orphan wrote after timeout\n') &
+wait
+END
+chmod +x "$repo/cue-native/test-b-stalls.sh"
+receipt="$tmp/timeout"
+status=0
+verify --timeout-seconds 1 >"$tmp/stdout" 2>"$tmp/stderr" || status=$?
+test "$status" -eq 1
+grep -F 'test-b-stalls.sh.log; exceeded 1s' "$tmp/stderr" >/dev/null
+sleep 2
+python3 - "$receipt" <<'PY'
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+p = Path(sys.argv[1])
+result = json.loads((p / "result.json").read_text())
+assert result["scenarioTimeoutSeconds"] == 1 and result["inputDrift"] == []
+assert result["verifiedScenarioCount"] == 1
+assert [(row["status"], row["timedOut"]) for row in result["cases"]] == [
+    (17, False), (124, True), (0, False),
+]
+log = (p / "test-b-stalls.sh.log").read_bytes()
+assert log == b"before timeout\n"
+assert hashlib.sha256(log).hexdigest() == result["cases"][1]["logSha256"]
+PY
+printf '%s\n' 'Qualification runner: pinned inputs, drift/timeout refusal, failed-run evidence and no overwrite.'

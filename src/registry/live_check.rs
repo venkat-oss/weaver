@@ -29,7 +29,7 @@ use weaver_config::live_check::{LiveCheckConfig, LiveCheckOtlpConfig, MatcherSam
 use weaver_config::{CommandConfig, FailOnLevel, WeaverConfig};
 use weaver_emit::DEFAULT_OTLP_ENDPOINT;
 use weaver_forge::v2::attribute::Attribute;
-use weaver_forge::v2::metric::{Metric, MetricRefinement};
+use weaver_forge::v2::metric::{Metric, MetricAttribute, MetricRefinement};
 use weaver_forge::v2::registry::{ForgeResolvedRegistry, Refinements, Registry};
 use weaver_forge::v2::span::{Span, SpanAttribute, SpanRefinement};
 use weaver_forge::{OutputProcessor, OutputTarget};
@@ -43,6 +43,7 @@ use weaver_live_check::json_stdin_ingester::JsonStdinIngester;
 use weaver_live_check::live_checker::LiveChecker;
 use weaver_live_check::otlp_logger::OtlpEmitter;
 use weaver_live_check::sample_attribute::SampleAttribute;
+use weaver_live_check::sample_metric::{DataPoints, SampleInstrument};
 use weaver_live_check::sample_span::SampleSpan;
 use weaver_live_check::text_file_ingester::TextFileIngester;
 use weaver_live_check::text_stdin_ingester::TextStdinIngester;
@@ -53,6 +54,7 @@ use weaver_live_check::{
 use weaver_macros::weaver_command;
 use weaver_semconv::schema_url::SchemaUrl;
 use weaver_semconv::v1::attribute::PrimitiveOrArrayTypeSpec;
+use weaver_semconv::v1::group::InstrumentSpec;
 use weaver_semconv::v2::attribute::RequirementLevel;
 use weaver_semconv::v2::signal_id::SignalId;
 
@@ -155,7 +157,7 @@ pub struct RegistryLiveCheckArgs {
     #[arg(long, requires = "cue_file")]
     cue_namespace_shape_advice: bool,
 
-    /// Replay standalone metrics without data points and scalar attributes with CUE format advice.
+    /// Replay standalone metrics and scalar attributes with CUE format advice.
     #[arg(
         long,
         requires = "cue_file",
@@ -395,7 +397,7 @@ fn unseen_summary(unseen: &[&str]) -> String {
     }
 }
 
-// The Forge span-attribute serde shape flattens strict nested structs and
+// Forge's binding serde shapes flatten strict nested structs and
 // is not self-deserializable. Use an explicit transport shape for bindings.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -404,7 +406,14 @@ struct CueReplayRegistry {
     attributes: Vec<Attribute>,
     spans: Vec<CueReplaySpan>,
     #[serde(default)]
-    metrics: Vec<Metric>,
+    metrics: Vec<CueReplayMetric>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CueReplayMetric {
+    metric: Metric,
+    attributes: Vec<CueReplayBinding>,
 }
 
 #[derive(Deserialize)]
@@ -446,20 +455,32 @@ impl From<CueReplayRegistry> for ForgeResolvedRegistry {
                 (span, alias)
             })
             .unzip();
-        let metric_aliases = input
+        let (metrics, metric_aliases) = input
             .metrics
-            .iter()
-            .map(|metric| MetricRefinement {
-                id: metric.name.clone(),
-                metric: metric.clone(),
+            .into_iter()
+            .map(|item| {
+                let mut metric = item.metric;
+                metric.attributes = item
+                    .attributes
+                    .into_iter()
+                    .map(|attr| MetricAttribute {
+                        base: attr.base,
+                        requirement_level: attr.requirement_level,
+                    })
+                    .collect();
+                let alias = MetricRefinement {
+                    id: metric.name.clone(),
+                    metric: metric.clone(),
+                };
+                (metric, alias)
             })
-            .collect();
+            .unzip();
         ForgeResolvedRegistry {
             schema_url: input.schema_url.clone(),
             registry: Registry {
                 attributes: input.attributes,
                 attribute_groups: Vec::new(),
-                metrics: input.metrics,
+                metrics,
                 spans,
                 events: Vec::new(),
                 entities: Vec::new(),
@@ -619,10 +640,16 @@ fn cue_replay_registry(
         let registry = CueRegistry::snapshot(
             files,
             None,
-            &[(
-                "live_metric_replay.cue",
-                include_str!("../../cue-native/live-metric-replay.cue"),
-            )],
+            &[
+                (
+                    "live_metric_replay.cue",
+                    include_str!("../../cue-native/live-metric-replay.cue"),
+                ),
+                (
+                    "live_namespace_rule.cue",
+                    include_str!("../../cue-native/live-namespace-rule.cue"),
+                ),
+            ],
         )?;
         let _ = registry.validate()?;
         let input: CueReplayRegistry = registry.export("liveMetricReplayRegistry")?;
@@ -645,6 +672,10 @@ fn cue_replay_registry(
         ));
     }
     if args.cue_namespace_shape_advice {
+        projections.push((
+            "live_namespace_rule.cue",
+            include_str!("../../cue-native/live-namespace-rule.cue"),
+        ));
         projections.push((
             "live_advice_namespace_shape.cue",
             include_str!("../../cue-native/live-advice-namespace-shape.cue"),
@@ -713,6 +744,8 @@ struct CueNamespaceShapeAdvice {
 struct CueMetricReplayAdvisor {
     metrics: CueFindingsByKey,
     attributes: CueFindingsByKey,
+    #[serde(skip)]
+    namespaces: BTreeMap<String, CueNamespaceShapeAdvice>,
 }
 
 impl Advisor for CueMetricReplayAdvisor {
@@ -720,7 +753,7 @@ impl Advisor for CueMetricReplayAdvisor {
         &mut self,
         sample: SampleRef<'_>,
         signal: &Sample,
-        _registry_attribute: Option<Rc<VersionedAttribute>>,
+        registry_attribute: Option<Rc<VersionedAttribute>>,
         _registry_group: Option<Rc<VersionedSignal>>,
         _otlp_emitter: Option<Rc<OtlpEmitter>>,
     ) -> Result<Vec<PolicyFinding>, Error> {
@@ -735,6 +768,20 @@ impl Advisor for CueMetricReplayAdvisor {
                 error: format!("Missing CUE metric replay advice evaluation for '{name}'"),
             })?
             .clone();
+        if matches!(sample, SampleRef::Attribute(_)) && matches!(signal, Sample::Metric(_)) {
+            let row = self
+                .namespaces
+                .get(name)
+                .ok_or_else(|| Error::AdviceError {
+                    error: format!("Missing CUE metric namespace advice evaluation for '{name}'"),
+                })?;
+            let extensions = if registry_attribute.is_some() {
+                &row.bound_extensions
+            } else {
+                &row.unbound_extensions
+            };
+            findings.extend(row.missing_namespace.iter().chain(extensions).cloned());
+        }
         for finding in &mut findings {
             finding.signal_type = signal.signal_type();
             finding.signal_name = signal.signal_name();
@@ -752,21 +799,55 @@ fn prepare_metric_replay(
     let mut attributes = BTreeMap::new();
     for sample in &samples {
         match sample {
-            Sample::Metric(metric) if metric.data_points.is_none() => {
+            Sample::Metric(metric) => {
                 let _ = metrics.insert(metric.name.as_str(), true);
+                if let Some(data_points) = &metric.data_points {
+                    let points = match data_points {
+                        DataPoints::Number(points)
+                            if !points.is_empty()
+                                && points.len() <= 32
+                                && matches!(
+                                    metric.instrument,
+                                    SampleInstrument::Supported(
+                                        InstrumentSpec::Counter
+                                            | InstrumentSpec::UpDownCounter
+                                            | InstrumentSpec::Gauge
+                                    )
+                                )
+                                && points.iter().all(|point| {
+                                    (point.value.is_i64() || point.value.is_f64())
+                                        && point.exemplars.is_empty()
+                                        && point.attributes.len() <= 32
+                                        && !point.attributes.iter().any(non_scalar_attribute)
+                                }) =>
+                        {
+                            points
+                        }
+                        _ => {
+                            return Err(cue_error(
+                                "CUE metric replay supports only standalone metrics without data points and standalone scalar attributes, or counter, up-down counter, and gauge metrics with 1–32 numeric data points, at most 32 scalar attributes per point, and no exemplars",
+                            ));
+                        }
+                    };
+                    for attribute in points.iter().flat_map(|point| &point.attributes) {
+                        let _ = attributes.insert(attribute.name.as_str(), true);
+                    }
+                }
             }
             Sample::Attribute(attribute) if !non_scalar_attribute(attribute) => {
                 let _ = attributes.insert(attribute.name.as_str(), true);
             }
             _ => {
                 return Err(cue_error(
-                    "CUE metric replay supports only standalone metrics without data points and standalone scalar attributes",
+                    "CUE metric replay supports only standalone metrics without data points and standalone scalar attributes, or metrics with bounded numeric data points",
                 ));
             }
         }
     }
     snapshot.attach_metric_replay_observations(&metrics, &attributes)?;
-    let advisor: CueMetricReplayAdvisor = snapshot.export("liveMetricReplayAdvice")?;
+    let mut advisor: CueMetricReplayAdvisor = snapshot.export("liveMetricReplayAdvice")?;
+    advisor.namespaces = snapshot.export("liveMetricNamespaceShapeByAttribute")?;
+    replay_key_coverage(&advisor.namespaces, &attributes)?;
     replay_key_coverage(&advisor.metrics, &metrics)?;
     replay_key_coverage(&advisor.attributes, &attributes)?;
     Ok((samples, advisor))

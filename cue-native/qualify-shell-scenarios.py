@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -43,10 +44,14 @@ def main():
     parser.add_argument("--packages", required=True, type=Path)
     parser.add_argument("--cue", default="cue", type=executable)
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--timeout-seconds", type=int, default=300,
+                        help="maximum duration of each scenario, including its child processes")
     parser.add_argument("evidence", type=Path, help="a new directory")
     args = parser.parse_args()
     if not 1 <= args.jobs <= 32:
         parser.error("--jobs must be between 1 and 32")
+    if not 1 <= args.timeout_seconds <= 3600:
+        parser.error("--timeout-seconds must be between 1 and 3600")
     if run(args.stock, "--version") != "weaver 0.29.0":
         parser.error("the stock oracle must be Weaver 0.29.0")
     cue_version = run(args.cue, "version").splitlines()[0]
@@ -83,6 +88,7 @@ def main():
         "cueVersion": cue_version,
         "packages": PINNED_PACKAGES,
         "nativeDiamond": True,
+        "scenarioTimeoutSeconds": args.timeout_seconds,
     }
     if evidence.exists():
         parser.error("evidence directory already exists")
@@ -91,14 +97,27 @@ def main():
 
     def invoke(path):
         log = evidence / f"{path.name}.log"
+        timed_out = False
         with log.open("wb") as stream:
-            status = subprocess.run(
+            proc = subprocess.Popen(
                 [str(path)], cwd=ROOT, env=env, stdout=stream,
-                stderr=subprocess.STDOUT, check=False,
-            ).returncode
+                stderr=subprocess.STDOUT, start_new_session=True,
+            )
+            try:
+                status = proc.wait(timeout=args.timeout_seconds)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                # A test shell may be waiting on CUE, a server, or another child.
+                # Terminate the whole isolated group before trusting the log.
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                proc.wait()
+                status = 124
         return {
             "scenario": path.name, "scriptSha256": hashes[path.name],
-            "status": status, "logSha256": sha(log),
+            "status": status, "timedOut": timed_out, "logSha256": sha(log),
         }
 
     # Some scenarios consume files from the package checkout directly, while
@@ -137,10 +156,12 @@ def main():
     manifest["cases"] = rows
     manifest["verifiedScenarioCount"] = 0 if drift else sum(row["status"] == 0 for row in rows)
     (evidence / "result.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    failed = [row["scenario"] for row in rows if row["status"] != 0]
+    failed = [row for row in rows if row["status"] != 0]
     print(f"Shell scenarios: {len(rows) - len(failed)} of {len(cases)} passed.")
-    for name in failed:
-        print(f"Failed: {name} (see {name}.log)", file=sys.stderr)
+    for row in failed:
+        name = row["scenario"]
+        reason = f"; exceeded {args.timeout_seconds}s" if row["timedOut"] else ""
+        print(f"Failed: {name} (see {name}.log{reason})", file=sys.stderr)
     if drift:
         print(f"Evidence invalidated by input drift: {', '.join(drift)}", file=sys.stderr)
         return 2

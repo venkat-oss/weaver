@@ -59,7 +59,7 @@ pub(crate) fn command(args: &DiagnosticInitArgs) -> Result<ExitDirectives, Diagn
 pub(crate) fn command(args: &DiagnosticInitArgs) -> Result<ExitDirectives, DiagnosticMessages> {
     Err(Error::InitDiagnosticError {
         path: args.diagnostic_templates_dir.clone(),
-        error: "Diagnostic templates are unavailable without legacy-jinja support. Use bundled ansi or json diagnostics.".to_owned(),
+        error: "Diagnostic templates are unavailable without legacy-jinja support. Use bundled ansi, json, or gh_workflow_command diagnostics.".to_owned(),
     }
     .into())
 }

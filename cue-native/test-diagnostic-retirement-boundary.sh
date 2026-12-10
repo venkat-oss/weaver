@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")/.."
 export TERM=dumb NO_COLOR=1
 exec python3 - <<'PY'
-"""Legacy oracle for deciding whether MiniJinja can be removed.
+"""Stock CLI oracle for bundled GitHub workflow-command diagnostics.
 
 The observed legacy behaviors here are not all desired native behaviors. In
 particular, don't use a failing exit or an empty diagnostic stream as evidence
@@ -51,10 +51,11 @@ with tempfile.TemporaryDirectory(prefix="weaver-diag-") as tmp:
     (custom / "weaver.yaml").write_bytes((defaults / "weaver.yaml").read_bytes())
     custom_template = custom / "errors.txt.j2"
 
-    def run(binpath, command, *options, format=gh, stdout=True, template=None):
+    def run(binpath, command, *options, format=gh, stdout=True, template=None, v2=True):
         template = template if template is not None else root / "no-overrides"
         return subprocess.run(
-            [binpath, "--quiet", "--config", config, "registry", command, "--v2",
+            [binpath, "--quiet", "--config", config, "registry", command,
+             *(["--v2"] if v2 else []),
              "--diagnostic-format", format, "--diagnostic-template", template,
              f"--diagnostic-stdout={str(stdout).lower()}", *options],
             capture_output=True,
@@ -76,6 +77,8 @@ with tempfile.TemporaryDirectory(prefix="weaver-diag-") as tmp:
     assert not missing_gh.stderr
     missing_to_stderr = compare("check", *missing, stdout=False, status=1)
     assert not missing_to_stderr.stdout and missing_to_stderr.stderr == missing_gh.stdout
+    warned = compare("check", "-r", source, "--skip-policies", status=0)
+    assert warned.stdout == missing_gh.stdout and not warned.stderr
 
     # Stock hides ordinary diagnostics in this format; the same failure has a
     # substantive message in JSON. An empty group is not proof of zero findings.
@@ -93,6 +96,35 @@ with tempfile.TemporaryDirectory(prefix="weaver-diag-") as tmp:
     assert b"Policy violation: id=qa_policy" in mixed.stdout
     assert b"requirement_level" not in mixed.stdout
     assert not mixed.stderr
+    mixed_to_stderr = compare("check", *policy, stdout=False, status=1)
+    assert not mixed_to_stderr.stdout and mixed_to_stderr.stderr == mixed.stdout
+
+    # V1 permits a clean source with no warning, so test an isolated policy
+    # annotation (and an entirely empty stream when policies are skipped).
+    v1 = root / "v1-source"
+    v1.mkdir()
+    (v1 / "model.yaml").write_text(
+        "groups:\n"
+        "  - id: registry.example\n"
+        "    type: attribute_group\n"
+        "    brief: Example.\n"
+        "    stability: stable\n"
+        "    attributes:\n"
+        "      - id: example.value\n"
+        "        type: string\n"
+        "        brief: Example attribute.\n"
+        "        stability: stable\n"
+        '        examples: ["demo"]\n'
+    )
+    clean = compare("check", "-r", v1, "--skip-policies", status=0, v2=False)
+    assert not clean.stdout and not clean.stderr
+    policy_only = compare("check", "-r", v1, "-p", rego, status=1, v2=False)
+    assert policy_only.stdout == (
+        b"\n::group::Policy violation report\n"
+        + annotation.replace(str(source).encode(), str(v1).encode())
+        + b"\n::endgroup::\n\n"
+    )
+    assert not policy_only.stderr
     mixed_json = compare("check", *policy, format="json", status=1)
     rows = json.loads(mixed_json.stdout)
     assert any(row["diagnostic"].get("severity") == "Warning" for row in rows)

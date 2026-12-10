@@ -4,8 +4,8 @@ package registry
 
 import "list"
 
-// This local replay lane does not project data points or bound metric attributes.
-// Reject unsupported registry semantics before replay rather than discarding them.
+// This local replay lane projects concrete scalar metric bindings. Reject
+// unsupported registry semantics before replay rather than discarding them.
 _liveMetricUnsupportedBindings: [
 	for metric in materialized.metrics
 	for key, _ in metric
@@ -13,7 +13,8 @@ _liveMetricUnsupportedBindings: [
 ]
 _liveMetricUnsupportedAttributes: [
 	for metric in materialized.metrics
-	for attr in metric.attributes {attr.key},
+	for attr in metric.attributes
+	if (attr.type & #ScalarType) == _|_ {attr.key},
 	for key, attr in resolvedRegistry.attributes.local
 	if (attr.type & #ScalarType) == _|_ {key},
 ]
@@ -37,7 +38,17 @@ liveMetricReplayRegistry: {
 			},
 		]
 		spans: []
-		metrics: materialized.metrics
+		metrics: [
+			for row in materialized.metrics {
+				metric: {for k, v in row if k != "attributes" {(k): v}}
+				attributes: [
+					for binding in row.attributes {
+						base: {for k, v in binding if k != "requirement_level" {(k): v}}
+						requirement_level: binding.requirement_level
+					},
+				]
+			},
+		]
 	}
 }
 
@@ -72,3 +83,17 @@ liveMetricReplayAdvice: {
 		}
 	})
 }
+
+// Only metric-point occurrences use namespace-shape advice. The same key can
+// bind on one metric and be unbound on another, so Rust selects between these
+// CUE-computed rows using the actual signal binding from the existing matcher.
+liveMetricNamespaceShapeByAttribute: close({
+	for key, _ in _liveMetricReplayAttributeKeys {
+		(key): {
+			let rule = #LiveNamespaceShapeByKey & {attributeKey: key}
+			missingNamespace:  rule.missingNamespace
+			boundExtensions:   rule.boundExtensions
+			unboundExtensions: rule.unboundExtensions
+		}
+	}
+})

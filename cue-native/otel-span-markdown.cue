@@ -176,7 +176,7 @@ _otelDeprecatedBadge: "![Deprecated](https://img.shields.io/badge/-deprecated-re
 	let includeRenamed = allowRenamed
 	ordered: [...string]
 	attributes: [string]: _
-	scope: string
+	scope:      string
 	priorNotes: *0 | int & >=0
 	let sourceRows = [
 		for key in ordered {
@@ -217,6 +217,7 @@ _otelDeprecatedBadge: "![Deprecated](https://img.shields.io/badge/-deprecated-re
 		deprecated?:        #V2Deprecation
 		note?:              string
 		sampling_relevant?: bool
+		annotations?:       #AttributeAnnotations
 	}
 	let a = attribute
 	for field, item in a {
@@ -225,12 +226,13 @@ _otelDeprecatedBadge: "![Deprecated](https://img.shields.io/badge/-deprecated-re
 			namespaceRow: error("unsupported OTel Markdown attribute field \(field) for \(a.key)")
 		}
 	}
-	if !(a.type == "string" || a.type == "int") {
-		row:          error("unsupported OTel Markdown attribute type for \(a.key): expected string or int")
-		namespaceRow: error("unsupported OTel Markdown attribute type for \(a.key): expected string or int")
+	if !(a.type == "string" || a.type == "int" || a.type == "template[string[]]") {
+		row:          error("unsupported OTel Markdown attribute type for \(a.key): expected string, int or template[string[]]")
+		namespaceRow: error("unsupported OTel Markdown attribute type for \(a.key): expected string, int or template[string[]]")
 	}
 	let anchor = (#AttributeAnchor & {key: a.key})
-	let display = "`\(a.key)`"
+	let display = "`" + (#OtelAttributeDisplay & {key: a.key, type: a.type}).keyLabel + "`"
+	let displayType = (#OtelAttributeDisplay & {key: a.key, type: a.type}).typeLabel
 	let origins = [for field, item in a if field == "provenance" {item}]
 	link: string
 	if len(origins) == 0 {
@@ -269,10 +271,11 @@ _otelDeprecatedBadge: "![Deprecated](https://img.shields.io/badge/-deprecated-re
 		for field, item in a if field == "requirement_level" if (item & string) == _|_
 		for category, rationale in item if category == "conditionally_required" || category == "recommended"
 		if rationale != "" {#OtelNotePart & {label: "Requirement level", input: rationale}},
-		for field, item in a if field == "note" {
-			#OtelNotePart & {label: "Note", input: item}
-		},
+		if noteWithWarning != "" {#OtelNotePart & {label: "Note", input: noteWithWarning}},
 	]
+	let noteWithWarning = (#OtelAttributeNote & {
+		input: {for k, v in a if k == "note" || k == "annotations" {(k): v}}
+	}).text
 	let numbered = [for part in notes if part.numbered {part}]
 	needsFootnote:  len(numbered) > 0
 	footnoteScope:  string
@@ -308,7 +311,10 @@ _otelDeprecatedBadge: "![Deprecated](https://img.shields.io/badge/-deprecated-re
 	let badge = strings.Join([if len(renamed) > 0 {_otelDeprecatedBadge}, _otelSpanBadges[a.stability]], " ")
 	let deprecationTail = strings.Join([for item in renamed {"<br>**Renamed:** \(item.note)"}], "")
 	let exampleText = strings.Join([
-		for field, values in a if field == "examples" {
+		for field, values in a if field == "examples" && a.type == "template[string[]]" {
+			strings.Join([for v in values {(#OtelAttributeArrayExample & {value: v}).text}], "; ") + " "
+		},
+		for field, values in a if field == "examples" && a.type != "template[string[]]" {
 			let examples = {
 				if (values & #ExampleAtom) != _|_ {[values]}
 				if (values & [...#ExampleAtom]) != _|_ {values}
@@ -325,8 +331,8 @@ _otelDeprecatedBadge: "![Deprecated](https://img.shields.io/badge/-deprecated-re
 		},
 	], "")
 	position:     ordinal.position
-	row:          "| \(link) | \(badge) | \(ordinal.label)\(requirementTail) | \(a.type) | \(cell)\(noteTail)\(deprecationTail) | \(exampleText)|\n"
-	namespaceRow: "| <a id=\"\(anchor.id)\">\(display)</a> | \(badge) | \(a.type) | \(cell)\(noteTail) | \(exampleText)|\n"
+	row:          "| \(link) | \(badge) | \(ordinal.label)\(requirementTail) | \(displayType) | \(cell)\(noteTail)\(deprecationTail) | \(exampleText)|\n"
+	namespaceRow: "| <a id=\"\(anchor.id)\">\(display)</a> | \(badge) | \(displayType) | \(cell)\(noteTail) | \(exampleText)|\n"
 }
 
 // The Forge attribute table is the same for supported spans and events.
@@ -378,8 +384,9 @@ _otelDeprecatedBadge: "![Deprecated](https://img.shields.io/badge/-deprecated-re
 	for field, _ in s.name if field == "templates" {
 		text: error("unsupported OTel span name templates for \(s.type)")
 	}
+	renderExtended:     *_otelMixedMode | bool
 	renderedAttributes: string
-	if !_otelMixedMode {
+	if !renderExtended {
 		renderedAttributes: (#OtelSignalAttributeTable & {input: s.attributes, tableScope: "span.\(s.type)"}).text
 	}
 	let table = renderedAttributes
@@ -424,4 +431,95 @@ otelSpanBodies: {
 				"- [\(ns.title)](\(ns.url)/README.md)\n"
 			},
 		], "")
+}
+
+#OtelDocumentedEnum: {
+	key: #OtelSpanDocKey
+	members: [{#EnumMember, value: (#OtelSpanExample & =~"^[a-zA-Z][a-zA-Z0-9_-]*$"), note?: _|_, deprecated?: _|_}, ...{#EnumMember, value: (#OtelSpanExample & =~"^[a-zA-Z][a-zA-Z0-9_-]*$"), note?: _|_, deprecated?: _|_}]
+	let values = [for member in members {member.value}]
+	_uniqueValues: values & list.UniqueItems()
+	if _uniqueValues == _|_ {text: error("duplicate enum values are not supported for \(key)")}
+	let enumKey = key
+	id: (#AttributeAnchor & {key: enumKey}).id + "-values"
+	examples: list.Take(values, 3)
+	let byValue = {for member in members {(member.value): member}}
+	text: "<a id=\"\(id)\"></a>\n\n" +
+		"`\(key)` has the following list of well-known values. If one of them applies, then the respective value MUST be used; otherwise, a custom value MAY be used.\n\n" +
+		"| Value | Description | Stability |\n| --- | --- | --- |\n" +
+		strings.Join([for value in list.SortStrings(values) {
+			let member = byValue[value]
+			let briefs = [for k, v in member if k == "brief" && v != "" {v}]
+			let description = {if len(briefs) == 1 {briefs[0]}, if len(briefs) == 0 {member.id}}
+			"| `\(value)` | \((#OtelTableCell & {input: description}).text) | \(_otelSpanBadges[member.stability]) |\n"
+		}], "")
+}
+
+#OtelAttributeArrayExample: {
+	value: [...(string & =~"^[a-zA-Z0-9._/ -]*$")]
+	text: "`[" + strings.Join([for member in value {json.Marshal(member)}], ", ") + "]`"
+}
+
+#OtelDocumentedSpan: {
+	input: #ResolvedSpan
+	let source = input
+	let enums = {
+		for key, attr in source.attributes if (attr.type & #EnumType) != _|_ {
+			let enumKey = key
+			(key): (#OtelDocumentedEnum & {key: enumKey, members: attr.type.members})
+		}
+	}
+	let enumKeys = list.SortStrings([for key, _ in enums {key}])
+	if len(enumKeys) > 1 {body: error("multiple OTel span enum tables are unqualified")}
+	let rows = {
+		for key, attr in source.attributes {
+			(key): {
+				for field, item in attr if field != "type" {(field): item}
+				if (attr.type & #EnumType) == _|_ {type: attr.type}
+				if (attr.type & #EnumType) != _|_ {
+					type:     "string"
+					examples: enums[key].examples
+					if attr.examples != _|_ {
+						examples: error("explicit examples are unqualified for documented span enum \(key)")
+					}
+				}
+			}
+		}
+	}
+	let table = (#OtelSignalAttributeTable & {
+		input:      rows
+		tableScope: "span.\(source.type)"
+		enumAnchors: {for k, v in enums {(k): v.id}}
+	}).text + strings.Join([for key in enumKeys {"\n" + enums[key].text}], "")
+	let title = (#OtelSignalHeading & {id: source.type})
+	anchor:  title.anchor
+	heading: title.text
+	body: (#OtelSpanBody & {span: source, renderedAttributes: table, renderExtended: true}).text
+}
+
+#OtelAttributeDisplay: {
+	key:       string
+	type:      #ConcreteAttributeType
+	keyLabel:  string
+	typeLabel: string
+	if type == "template[string[]]" {
+		keyLabel:  key + ".<key>"
+		typeLabel: "string[]"
+	}
+	if type != "template[string[]]" {
+		keyLabel:  key
+		typeLabel: type & string
+	}
+}
+
+#OtelAttributeNote: {
+	input: {note?: string, annotations?: #AttributeAnnotations}
+	let warning = [
+		for field, namespaces in input if field == "annotations"
+		for ns, properties in namespaces if ns == "value"
+		for setting, enabled in properties if setting == "unbounded_size" && enabled {
+			"> [!WARNING]\n> This attribute may contain large values. Applications should configure the OpenTelemetry SDK [attribute value limits](https://opentelemetry.io/docs/specs/otel/common/#attribute-limits). Instrumentations SHOULD additionally enforce an implementation-specific size limit before constructing or recording the value to avoid unbounded memory consumption."
+		},
+	]
+	let authored = [for field, val in input if field == "note" if strings.TrimSpace(val) != "" {strings.TrimSpace(val)}]
+	text: strings.Join(list.Concat([warning, authored]), "\n\n")
 }

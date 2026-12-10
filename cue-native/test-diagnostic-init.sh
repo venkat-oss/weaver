@@ -106,6 +106,10 @@ with tempfile.TemporaryDirectory(prefix="weaver-diagnostic-init-") as path:
                 assert not absent.parent.exists()
         res = run(candidate, "-t", absent, "--diagnostic-format", "gh_workflow_command")
         assert res.returncode == 1 and not res.stdout, res
+        assert res.stderr == b"\n::group::Diagnostic report\n\n::endgroup::\n\n", res
+        assert not absent.parent.exists()
+        res = run(candidate, "-t", absent, "--diagnostic-format", "custom-format")
+        assert res.returncode == 1 and not res.stdout, res
         assert b"unavailable without legacy-jinja support" in res.stderr, res
         assert not absent.parent.exists()
 print("Diagnostic init: pinned stock asset bytes and selected extraction;"

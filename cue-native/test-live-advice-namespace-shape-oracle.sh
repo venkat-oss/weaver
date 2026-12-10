@@ -63,7 +63,7 @@ print("_liveAdviceAttributeKeys: close(" + json.dumps(keys) + ")")
 PYTHON
 project() {
     "$cue" export cue-native/registry.cue cue-native/materialized.cue cue-native/live-check.cue \
-        cue-native/live-advice.cue cue-native/live-advice-namespace-shape.cue \
+        cue-native/live-advice.cue cue-native/live-namespace-rule.cue cue-native/live-advice-namespace-shape.cue \
         "$tmp/model.cue" "$tmp/keys.cue" "$@" -e liveNamespaceShapeAdviceByAttribute
 }
 project >"$tmp/projection.json"

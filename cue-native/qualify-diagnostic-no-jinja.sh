@@ -26,6 +26,8 @@ with tempfile.TemporaryDirectory(prefix="weaver-no-jinja-diag-") as tmp:
     redirect = root / "templates"
     (redirect / "ansi").mkdir(parents=True)
     (redirect / "ansi/errors.txt.j2").write_text("{{\n")
+    (redirect / "gh_workflow_command").mkdir()
+    (redirect / "gh_workflow_command/errors.txt.j2").write_text("{{\n")
     conf = root / "config.toml"
     conf.write_text(
         '[diagnostics]\nformat = "gh_workflow_command"\n'
@@ -43,7 +45,8 @@ with tempfile.TemporaryDirectory(prefix="weaver-no-jinja-diag-") as tmp:
         )
 
     for destination in (untouched, absent):
-        for override in ([], ["--diagnostic-format", "ansi"]):
+        for override in ([], ["--diagnostic-format", "ansi"],
+                         ["--diagnostic-format", "custom-format"]):
             result = run("resolve", "--skip-policies", "--format", "json",
                          "--output", destination, *override)
             assert result.returncode == 1 and not result.stdout, result
@@ -53,6 +56,21 @@ with tempfile.TemporaryDirectory(prefix="weaver-no-jinja-diag-") as tmp:
              "--diagnostic-format", "json")
     assert ok.returncode == 0, ok
     assert json.loads(absent.read_bytes())["schema_url"].endswith("/no-jinja-diag/1.0.0")
+
+    # Built-in GitHub workflow commands work without Jinja. Compare streams,
+    # including the legacy omission of ordinary diagnostic text.
+    gh = ("--diagnostic-format", "gh_workflow_command",
+          "--diagnostic-template", root / "no-overrides")
+    ordinary = run("check", "--skip-policies", *gh, renderer=stock)
+    observed = run("check", "--skip-policies", *gh)
+    assert ordinary.returncode == observed.returncode == 0, (ordinary, observed)
+    assert ordinary.stdout == observed.stdout == b"\n::group::Diagnostic report\n\n::endgroup::\n\n"
+    assert not ordinary.stderr and not observed.stderr
+    for renderer in (stock, binary):
+        stderr = run("check", "--skip-policies", *gh, "--diagnostic-stdout=false",
+                     renderer=renderer)
+        assert stderr.returncode == 0 and not stderr.stdout, stderr
+        assert stderr.stderr == ordinary.stdout
 
     rego = root / "scope.rego"
     rego.write_text(
@@ -84,5 +102,14 @@ with tempfile.TemporaryDirectory(prefix="weaver-no-jinja-diag-") as tmp:
     assert len(violations) == 1 and violations[0]["id"] == "scalar", violations
     assert violations[0]["context"] == 17
 
-print("No-Jinja diagnostics: renderer refusals before writes; stock ANSI object contexts; scalar evidence preserved.")
+    expected = run("check", "-p", rego, *gh, renderer=stock)
+    observed = run("check", "-p", rego, *gh)
+    assert expected.returncode == observed.returncode == 1, (expected, observed)
+    assert not expected.stderr and not observed.stderr
+    assert expected.stdout == observed.stdout
+    assert b"::group::Policy violation report" in observed.stdout
+    assert b"context=17" in observed.stdout
+    assert b"requirement_level" not in observed.stdout
+
+print("No-Jinja diagnostics: custom renderer preflight; stock ANSI and workflow-command bytes; scalar evidence preserved.")
 PY

@@ -3,7 +3,6 @@
 package registry
 
 import (
-	"encoding/json"
 	"list"
 	"strings"
 )
@@ -24,11 +23,6 @@ otelAttributeMarkdown: {
 		text: "`\(S & #OtelSpanExample)`"
 	}
 }
-#OtelAttributeArrayExample: {
-	value: [...(string & =~"^[a-zA-Z0-9._ -]*$")]
-	text: "`[" + strings.Join([for member in value {json.Marshal(member)}], ", ") + "]`"
-}
-
 #OtelAttributeDocRow: {
 	key:    #OtelSpanDocKey
 	input:  #ResolvedAttributeDefinition
@@ -38,7 +32,11 @@ otelAttributeMarkdown: {
 	let anchor = (#AttributeAnchor & {key: keyID}).id
 	let badge = _otelSpanBadges[source.stability]
 	let description = (#OtelTableCell & {input: source.brief}).text
-	let note = (#OtelNotePart & {label: "Note", input: strings.Join([for name, item in source if name == "note" {item}], "")})
+	let displayKey = (#OtelAttributeDisplay & {key: keyID, type: source.type}).keyLabel
+	let note = (#OtelNotePart & {
+		label: "Note"
+		input: (#OtelAttributeNote & {input: {for k, v in source if k == "note" || k == "annotations" {(k): v}}}).text
+	})
 	needsFootnote: note.numbered
 	let noteID = "note-\(number)"
 	let suffix = strings.Join([
@@ -47,7 +45,7 @@ otelAttributeMarkdown: {
 	], "")
 	if note.numbered {
 		number:   >0
-		footnote: "<a id=\"\(noteID)\"></a>**[\(number)] `\(key)`:**\(note.separator)\(note.text)\n"
+		footnote: "<a id=\"\(noteID)\"></a>**[\(number)] `\(displayKey)`:**\(note.separator)\(note.text)\n"
 	}
 	if !note.numbered {footnote: ""}
 	if source.deprecated != _|_ {row: error("deprecated OTel attribute \(key) is unqualified")}
@@ -74,14 +72,15 @@ otelAttributeMarkdown: {
 			enumTable:   ""
 		}
 		if !fallbackOnly {
-			let table = #OtelEntityEnum & {key: keyID, members: active}
+			let table = #OtelDocumentedEnum & {key: keyID, members: active}
 			exampleText: shown + " [(see more)](#\(table.id)) "
 			enumTable:   table.text
 		}
 	}
 	if !isEnum {
-		displayType: source.type & ("string" | "int" | "boolean" | "string[]")
-		enumTable:   ""
+		displayType: (#OtelAttributeDisplay & {key: keyID, type: source.type}).typeLabel &
+			("string" | "int" | "boolean" | "string[]")
+		enumTable: ""
 		exampleText: strings.Join([for raw in examples {
 			let rendered = {
 				if displayType == "string[]" && (raw & [...string]) != _|_ {
@@ -107,7 +106,7 @@ otelAttributeMarkdown: {
 			strings.Join(rendered, "; ") + " "
 		}], "")
 	}
-	row: "| <a id=\"\(anchor)\">`\(key)`</a> | \(badge) | \(displayType) | \(description)\(suffix) | \(exampleText)|\n"
+	row: "| <a id=\"\(anchor)\">`\(displayKey)`</a> | \(badge) | \(displayType) | \(description)\(suffix) | \(exampleText)|\n"
 }
 
 #OtelAttributeNamespacePage: {

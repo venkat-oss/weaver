@@ -53,6 +53,16 @@ pub struct RegistryDiffArgs {
     #[config]
     cue_evolution_map: Option<PathBuf>,
 
+    /// Intermediate CUE snapshot for a composed two-edge evolution batch.
+    #[arg(long, conflicts_with_all = ["registry", "baseline_registry"])]
+    #[config]
+    cue_evolution_middle_file: Option<PathBuf>,
+
+    /// Second JSON mapping, from the intermediate snapshot to the head.
+    #[arg(long, conflicts_with_all = ["registry", "baseline_registry"])]
+    #[config]
+    cue_evolution_next_map: Option<PathBuf>,
+
     /// Optional JSON record with direction and value; otherwise show the evolution plan.
     #[arg(long, conflicts_with_all = ["registry", "baseline_registry"])]
     #[config]
@@ -63,7 +73,7 @@ pub struct RegistryDiffArgs {
     #[config]
     cue_evolution_cohort: Option<PathBuf>,
 
-    /// JSON batch of identified records for a reversible metric rename.
+    /// JSON batch of identified records for a metric rename or gauge width mapping.
     #[arg(long, conflicts_with_all = [
         "registry", "baseline_registry", "cue_evolution_record", "cue_evolution_cohort"
     ])]
@@ -211,41 +221,33 @@ fn read_evolution_json(path: &Path) -> Result<String, DiagnosticMessages> {
     fs::read_to_string(path).map_err(|e| cue_error(format!("{}: {e}", path.display())))
 }
 
-fn cue_evolution(
-    baseline: &[PathBuf],
-    head: &[PathBuf],
-    mapping: &Path,
-    record: Option<&Path>,
-    cohort: Option<&Path>,
-    batch: Option<&Path>,
-    output: Option<&Path>,
-) -> Result<ExitDirectives, DiagnosticMessages> {
-    let baseline = CueRegistry::snapshot(baseline, None, &[])?;
-    let _ = baseline.validate()?;
-    let head = CueRegistry::snapshot(head, None, &[])?;
-    let warnings = head.validate()?;
+fn evolution_snapshot(registry: &CueRegistry) -> Result<String, DiagnosticMessages> {
+    String::from_utf8(registry.export_raw("resolvedRegistry", "json")?).map_err(cue_error)
+}
 
-    // Never evaluate caller-authored .cue source alongside the evolution contract.
-    // Pass only the two canonical values and JSON data, via escaped string literals.
-    // In particular, do not decode numbers via Rust's f64-backed JSON value.
+fn evaluate_evolution(
+    baseline: &str,
+    head: &str,
+    mapping: &str,
+    record: Option<&str>,
+    cohort: Option<&str>,
+    batch: Option<&str>,
+) -> Result<(Vec<u8>, &'static str), DiagnosticMessages> {
+    // Pass only canonical snapshots and JSON text via escaped CUE literals.
+    // Rust must not decode payload numbers using an f64-backed value.
     let json_literal = |value: &str| serde_json::to_string(value).map_err(cue_error);
-    let snapshot = |registry: &CueRegistry| {
-        let data = registry.export_raw("resolvedRegistry", "json")?;
-        let text = String::from_utf8(data).map_err(cue_error)?;
-        json_literal(&text)
-    };
     let mut input = format!(
         "package registry\nimport \"encoding/json\"\nevolutionBaseline: json.Unmarshal({})\nevolutionHead: json.Unmarshal({})\nevolutionMapping: json.Unmarshal({})\n",
-        snapshot(&baseline)?,
-        snapshot(&head)?,
-        json_literal(&read_evolution_json(mapping)?)?,
+        json_literal(baseline)?,
+        json_literal(head)?,
+        json_literal(mapping)?,
     );
     let (expression, filename) = if let Some(file) = batch {
         use std::fmt::Write as _;
         writeln!(
             input,
             "evolutionBatch: json.Unmarshal({})",
-            json_literal(&read_evolution_json(file)?)?,
+            json_literal(file)?,
         )
         .map_err(cue_error)?;
         ("evolvedMetricBatch", "evolved-metric-batch.json")
@@ -254,7 +256,7 @@ fn cue_evolution(
         writeln!(
             input,
             "evolutionCohortInput: json.Unmarshal({}) & close({{inventory!: _, scans!: _}})\nrollbackInventory: evolutionCohortInput.inventory\nrollbackScans: evolutionCohortInput.scans",
-            json_literal(&read_evolution_json(file)?)?,
+            json_literal(file)?,
         )
         .map_err(cue_error)?;
         (
@@ -266,7 +268,7 @@ fn cue_evolution(
         writeln!(
             input,
             "evolutionRecord: json.Unmarshal({})",
-            json_literal(&read_evolution_json(file)?)?,
+            json_literal(file)?,
         )
         .map_err(cue_error)?;
         ("evolvedMetric", "evolved-metric.json")
@@ -298,8 +300,150 @@ fn cue_evolution(
     }
     let evaluator = CueRegistry::snapshot(&[], None, &overlays)?;
     let _ = evaluator.validate()?;
-    let data = evaluator.export_raw(expression, "json")?;
+    Ok((evaluator.export_raw(expression, "json")?, filename))
+}
+
+fn cue_evolution(
+    baseline: &[PathBuf],
+    head: &[PathBuf],
+    mapping: &Path,
+    record: Option<&Path>,
+    cohort: Option<&Path>,
+    batch: Option<&Path>,
+    output: Option<&Path>,
+) -> Result<ExitDirectives, DiagnosticMessages> {
+    let baseline = CueRegistry::snapshot(baseline, None, &[])?;
+    let _ = baseline.validate()?;
+    let head = CueRegistry::snapshot(head, None, &[])?;
+    let warnings = head.validate()?;
+    let (data, filename) = evaluate_evolution(
+        &evolution_snapshot(&baseline)?,
+        &evolution_snapshot(&head)?,
+        &read_evolution_json(mapping)?,
+        record.map(read_evolution_json).transpose()?.as_deref(),
+        cohort.map(read_evolution_json).transpose()?.as_deref(),
+        batch.map(read_evolution_json).transpose()?.as_deref(),
+    )?;
     write_native_view(output, filename, &data)?;
+    Ok(ExitDirectives {
+        exit_code: 0,
+        warnings,
+    })
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum EvolutionDirection {
+    Forward,
+    Reverse,
+}
+
+#[derive(serde::Deserialize)]
+struct EvolutionBatchRoute {
+    direction: EvolutionDirection,
+}
+
+fn check_composition(first_plan: Vec<u8>, next_plan: Vec<u8>) -> Result<(), DiagnosticMessages> {
+    let json_literal = |data: Vec<u8>| {
+        let text = String::from_utf8(data).map_err(cue_error)?;
+        serde_json::to_string(&text).map_err(cue_error)
+    };
+    let input = format!(
+        "package registry\nimport \"encoding/json\"\n_first: json.Unmarshal({})\n_next: json.Unmarshal({})\n",
+        json_literal(first_plan)?,
+        json_literal(next_plan)?,
+    );
+    let overlays = [
+        (
+            "evolution_projection_seed.cue",
+            include_str!("../../cue-native/evolution-projection-seed.cue"),
+        ),
+        (
+            "evolution_composition.cue",
+            include_str!("../../cue-native/evolution-composition.cue"),
+        ),
+        ("composition_input.cue", input.as_str()),
+    ];
+    let evaluator = CueRegistry::snapshot(&[], None, &overlays)?;
+    let _ = evaluator.validate()?;
+    Ok(())
+}
+
+fn label_evolution_error(stage: &str, error: DiagnosticMessages) -> DiagnosticMessages {
+    let mut context = cue_error(format!("composed evolution {stage}"));
+    context.extend(error);
+    context
+}
+
+fn cue_composed_evolution(
+    baseline: &[PathBuf],
+    middle: &Path,
+    head: &[PathBuf],
+    mappings: (&Path, &Path),
+    batch: &Path,
+    output: Option<&Path>,
+) -> Result<ExitDirectives, DiagnosticMessages> {
+    let baseline = CueRegistry::snapshot(baseline, None, &[])?;
+    let _ = baseline.validate()?;
+    let middle = CueRegistry::snapshot(std::slice::from_ref(&middle.to_path_buf()), None, &[])?;
+    let _ = middle.validate()?;
+    let head = CueRegistry::snapshot(head, None, &[])?;
+    let warnings = head.validate()?;
+    let baseline = evolution_snapshot(&baseline)?;
+    let middle = evolution_snapshot(&middle)?;
+    let head = evolution_snapshot(&head)?;
+    let first_map = read_evolution_json(mappings.0)?;
+    let next_map = read_evolution_json(mappings.1)?;
+    let width = (&baseline[..], &middle[..], &first_map[..]);
+    let rename = (&middle[..], &head[..], &next_map[..]);
+
+    // Both plans use the exact same staged middle snapshot. Validate the
+    // declared edges before reading any records, even when traversing reverse.
+    let plan = |edge: (&str, &str, &str), stage| {
+        evaluate_evolution(edge.0, edge.1, edge.2, None, None, None)
+            .map(|(data, _)| data)
+            .map_err(|error| label_evolution_error(stage, error))
+    };
+    let first_plan = plan(width, "first-edge preflight failed")?;
+    let next_plan = plan(rename, "second-edge preflight failed")?;
+    check_composition(first_plan, next_plan)
+        .map_err(|error| label_evolution_error("edge join preflight failed", error))?;
+    let batch = read_evolution_json(batch)?;
+    // Only read routing metadata in Rust; CUE validates and transforms the
+    // untouched numeric payloads, IDs, and every intermediate value.
+    let route: EvolutionBatchRoute = serde_json::from_str(&batch).map_err(cue_error)?;
+    let (first, second) = match route.direction {
+        EvolutionDirection::Forward => ((width, "gauge-width"), (rename, "rename")),
+        EvolutionDirection::Reverse => ((rename, "rename"), (width, "gauge-width")),
+    };
+    let apply = |step: ((&str, &str, &str), &str), data| {
+        let ((before, after, mapping), label) = step;
+        evaluate_evolution(before, after, mapping, None, None, Some(data))
+            .map_err(|error| label_evolution_error(&format!("{label} batch edge failed"), error))
+    };
+    let (intermediate, _) = apply(first, &batch)?;
+    let intermediate = String::from_utf8(intermediate).map_err(cue_error)?;
+    let (data, name) = apply(second, &intermediate)?;
+    // Evaluate both edges before opening an output. For a file destination,
+    // also stage its bytes before publishing the single no-clobber artifact.
+    if let Some(dir) = output {
+        let write_error = |path: &Path, error: io::Error| Error::OutputWrite {
+            path: path.to_path_buf(),
+            error: error.to_string(),
+        };
+        fs::create_dir_all(dir).map_err(|error| write_error(dir, error))?;
+        let path = dir.join(name);
+        let mut pending =
+            tempfile::NamedTempFile::new_in(dir).map_err(|error| write_error(dir, error))?;
+        pending
+            .write_all(&data)
+            .map_err(|error| write_error(&path, error))?;
+        let _ = pending
+            .persist_noclobber(&path)
+            .map_err(|error| write_error(&path, error.error))?;
+    } else {
+        write_native_view(None, name, &data)?;
+    }
     Ok(ExitDirectives {
         exit_code: 0,
         warnings,
@@ -314,6 +458,18 @@ pub(crate) fn command(
 ) -> Result<ExitDirectives, DiagnosticMessages> {
     let cmd_config = load_config(args, cfg)?;
     let config = &cmd_config.config;
+    let composed =
+        config.cue_evolution_middle_file.is_some() || config.cue_evolution_next_map.is_some();
+    if composed
+        && (config.cue_evolution_middle_file.is_none()
+            || config.cue_evolution_next_map.is_none()
+            || config.cue_evolution_map.is_none()
+            || config.cue_evolution_batch.is_none())
+    {
+        return Err(cue_error(
+            "composed evolution requires --cue-evolution-middle-file, --cue-evolution-next-map, --cue-evolution-map and --cue-evolution-batch",
+        ));
+    }
     if config.cue_evolution_record.is_some() && config.cue_evolution_map.is_none() {
         return Err(cue_error(
             "--cue-evolution-record requires --cue-evolution-map",
@@ -370,6 +526,20 @@ pub(crate) fn command(
         if let Some(mapping) = config.cue_evolution_map.as_deref() {
             if !matches!(format, CueDiffFormat::Json) {
                 return Err(cue_error("CUE evolution requires --format json"));
+            }
+            if let (Some(middle), Some(next), Some(batch)) = (
+                config.cue_evolution_middle_file.as_deref(),
+                config.cue_evolution_next_map.as_deref(),
+                config.cue_evolution_batch.as_deref(),
+            ) {
+                return cue_composed_evolution(
+                    baseline,
+                    middle,
+                    head,
+                    (mapping, next),
+                    batch,
+                    config.output.as_deref(),
+                );
             }
             return cue_evolution(
                 baseline,
@@ -496,6 +666,8 @@ mod tests {
                     cue_file: None,
                     cue_baseline_file: None,
                     cue_evolution_map: None,
+                    cue_evolution_middle_file: None,
+                    cue_evolution_next_map: None,
                     cue_evolution_record: None,
                     cue_evolution_cohort: None,
                     cue_evolution_batch: None,
@@ -533,6 +705,8 @@ mod tests {
                 cue_file: None,
                 cue_baseline_file: None,
                 cue_evolution_map: None,
+                cue_evolution_middle_file: None,
+                cue_evolution_next_map: None,
                 cue_evolution_record: None,
                 cue_evolution_cohort: None,
                 cue_evolution_batch: None,

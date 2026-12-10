@@ -278,6 +278,74 @@ struct AnsiDiagnosticMessage {
 }
 
 #[derive(serde::Deserialize)]
+struct GithubPolicyError {
+    provenance: String,
+    violation: GithubPolicyFinding,
+}
+
+#[derive(serde::Deserialize)]
+struct GithubPolicyFinding {
+    id: String,
+    message: String,
+}
+
+/// Preserve the legacy workflow-command projection, including its empty
+/// ordinary group and the repeated policy text for mixed reports. Use the
+/// bundled JSON format for complete diagnostic records.
+#[allow(clippy::print_stderr)]
+fn print_bundled_github_diagnostics(
+    stdout: bool,
+    messages: &DiagnosticMessages,
+) -> Result<(), weaver_forge::error::Error> {
+    use std::fmt::Write as _;
+
+    let serialization_error =
+        |error: serde_json::Error| weaver_forge::error::Error::SerializationError {
+            error: error.to_string(),
+        };
+    let rows: Vec<AnsiDiagnosticRow> =
+        serde_json::from_value(serde_json::to_value(messages).map_err(serialization_error)?)
+            .map_err(serialization_error)?;
+    let mut policy_messages = Vec::new();
+    let mut output = String::new();
+    let mut has_other_diagnostics = false;
+    for row in rows {
+        if row.error.get("type").and_then(serde_json::Value::as_str) != Some("policy_violation") {
+            has_other_diagnostics = true;
+            continue;
+        }
+        let policy: GithubPolicyError =
+            serde_json::from_value(row.error).map_err(serialization_error)?;
+        if policy_messages.is_empty() {
+            output.push_str("\n::group::Policy violation report\n");
+        }
+        writeln!(
+            output,
+            "::error file={}, title={}::message={}",
+            policy.provenance, policy.violation.id, policy.violation.message
+        )
+        .expect("writing to a String cannot fail");
+        policy_messages.push(row.diagnostic.ansi_message);
+    }
+    if !policy_messages.is_empty() {
+        output.push_str("::endgroup::\n");
+    }
+    if has_other_diagnostics {
+        output.push_str("\n::group::Diagnostic report\n");
+        for message in policy_messages {
+            writeln!(output, "\n{message}").expect("writing to a String cannot fail");
+        }
+        output.push_str("\n::endgroup::\n");
+    }
+    if stdout {
+        println!("{output}");
+    } else {
+        eprintln!("{output}");
+    }
+    Ok(())
+}
+
+#[derive(serde::Deserialize)]
 struct AnsiPolicyError {
     provenance: String,
     violation: AnsiPolicyFinding,
@@ -427,6 +495,17 @@ fn print_diagnostics(
         && print_bundled_ansi_diagnostics(diagnostics.diagnostic_stdout, diagnostic_messages)?
     {
         return Ok(());
+    }
+    if diagnostics.diagnostic_format == "gh_workflow_command"
+        && !diagnostics
+            .diagnostic_template
+            .join("gh_workflow_command")
+            .exists()
+    {
+        return print_bundled_github_diagnostics(
+            diagnostics.diagnostic_stdout,
+            diagnostic_messages,
+        );
     }
     #[cfg(not(feature = "legacy-jinja"))]
     {

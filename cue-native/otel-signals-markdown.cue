@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-_otelMixedMode: true
+_otelMixedMode:               true
 _enableCompactMetricMarkdown: false
 
 // The stock default view omits deprecated definitions without removing them
@@ -30,48 +30,11 @@ _otelSignalNamespaces: {
 	for id, _ in _otelActiveEntities {(strings.Split(id, ".")[0]): true}
 }
 
-#OtelDocumentedSpan: {
-	input: #ResolvedSpan
-	let source = input
-	let enums = {
-		for key, attr in source.attributes if (attr.type & #EnumType) != _|_ {
-			let enumKey = key
-			(key): (#OtelEntityEnum & {key: enumKey, members: attr.type.members})
-		}
-	}
-	let enumKeys = list.SortStrings([for key, _ in enums {key}])
-	if len(enumKeys) > 1 {body: error("multiple OTel span enum tables are unqualified")}
-	let rows = {
-		for key, attr in source.attributes {
-			(key): {
-				for field, item in attr if field != "type" {(field): item}
-				if (attr.type & #EnumType) == _|_ {type: attr.type}
-				if (attr.type & #EnumType) != _|_ {
-					type:     "string"
-					examples: enums[key].examples
-					if attr.examples != _|_ {
-						examples: error("explicit examples are unqualified for documented span enum \(key)")
-					}
-				}
-			}
-		}
-	}
-	let table = (#OtelSignalAttributeTable & {
-		input:      rows
-		tableScope: "span.\(source.type)"
-		enumAnchors: {for k, v in enums {(k): v.id}}
-	}).text + strings.Join([for key in enumKeys {"\n" + enums[key].text}], "")
-	let title = (#OtelSignalHeading & {id: source.type})
-	anchor:  title.anchor
-	heading: title.text
-	body: (#OtelSpanBody & {span: source, renderedAttributes: table}).text
-}
-
 #OtelOverview: {
 	rows: [string]:   "stable" | "development"
 	briefs: [string]: string
-	link:  string
-	label: "Name" | "Type"
+	link:                  string
+	label:                 "Name" | "Type"
 	allowDuplicateAnchors: *false | bool
 	let ids = list.SortStrings([for k, _ in rows {k}])
 	let anchors = {for id in ids { let key = id, (id): (#OtelSignalHeading & {id: key}).anchor}}
@@ -120,9 +83,9 @@ otelMixedPages: {
 				title:  name
 				anchor: strings.ToLower(name)
 				let view = #OtelOverview & {
-					label: kind.label
+					label:                 kind.label
 					allowDuplicateAnchors: name == "Metrics" && otelMetricMarkdown.allowDuplicateAnchors
-					link:  "\(ns.url)/\(kind.page)"
+					link:                  "\(ns.url)/\(kind.page)"
 					rows: {for id, item in signals {(id): item.stability}}
 					briefs: {for id, item in signals {(id): item.brief}}
 				}

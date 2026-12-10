@@ -20,12 +20,21 @@ _otelDocumentedMetrics: {
 }
 
 #OtelMetricAttribute: {
-	input: #ResolvedAttributeUse
-	omit:  bool
+	input:       #ResolvedAttributeUse
+	omit:        bool
+	renderTable: bool
+	enumExamples: [...string]
 	let use = input
 	let enum = (use.type & #EnumType) != _|_
 	attribute: {
-		for key, value in use if key != "type" {(key): value}
+		for key, value in use if key != "type" && !(key == "examples" && renderTable) {(key): value}
+		if renderTable {
+			type:     "string"
+			examples: enumExamples
+			if use.examples != _|_ {
+				examples: error("explicit examples are unqualified for documented metric enum")
+			}
+		}
 		if !enum {type: use.type}
 		if enum && omit {
 			type: "string"
@@ -35,14 +44,15 @@ _otelDocumentedMetrics: {
 			let nonString = [for member in use.type.members if (member.value & string) == _|_ {member.id}]
 			if len(nonString) > 0 {type: error("OTel metric enum suppression requires string values")}
 		}
-		if enum && !omit {
+		if enum && !omit && !renderTable {
 			type: error("OTel metric enum tables are not supported; qualified enum suppression requires explicit options")
 		}
 	}
 }
 
 #OtelMetricPageRow: {
-	metric: #ResolvedMetric
+	metric:      #ResolvedMetric
+	renderEnums: *_otelMixedMode | bool
 	let current = metric
 	let heading = #OtelSignalHeading & {id: current.name}
 	anchor: heading.anchor
@@ -71,14 +81,30 @@ _otelDocumentedMetrics: {
 		"\n<a id=\"\(associationID)\"></a>**[\(associationIndex)]:** \(associations.paragraph)\n"
 	}]
 	let instrument = {counter: "Counter", updowncounter: "UpDownCounter", gauge: "Gauge", histogram: "Histogram"}[current.instrument]
+	let omitKeys = [for name, attrs in otelMetricMarkdown.omitEnumTable if name == current.name for attr, _ in attrs {attr}]
+	let enums = {
+		for key, use in current.attributes
+		if renderEnums && !list.Contains(omitKeys, key) && (use.type & #EnumType) != _|_ {
+			let attrKey = key
+			(key): (#OtelDocumentedEnum & {key: attrKey, members: use.type.members})
+		}
+	}
+	let enumKeys = list.SortStrings([for key, _ in enums {key}])
+	if len(enumKeys) > 1 {section: error("multiple OTel metric enum tables are unqualified")}
 	let attributes = {
 		for key, use in current.attributes {
-			let options = [for name, attrs in otelMetricMarkdown.omitEnumTable if name == current.name for attr, _ in attrs if attr == key {attr}]
-			(key): (#OtelMetricAttribute & {input: use, omit: len(options) == 1}).attribute
+			(key): (#OtelMetricAttribute & {
+				input:       use
+				omit:        list.Contains(omitKeys, key)
+				renderTable: enums[key] != _|_
+				enumExamples: [for k, value in enums if k == key for example in value.examples {example}]
+			}).attribute
 		}
 	}
 	let unit = current.unit & =~"^[^\\x60|\\n\\r]+$"
-	let attrTable = (#OtelSignalAttributeTable & {input: attributes, tableScope: "metric.\(current.name)", priorNotes: len(metricNotes) + len(associationNotes)}).text
+	let attrTable = (#OtelSignalAttributeTable & {input: attributes, tableScope: "metric.\(current.name)", priorNotes: len(metricNotes) + len(associationNotes)
+		enumAnchors: {for k, v in enums {(k): v.id}}
+	}).text + strings.Join([for key in enumKeys {"\n" + enums[key].text}], "")
 	body: "## \(heading.text)\n\n" + section
 	section:
 		"| Name | Instrument Type | Unit (UCUM) | Description | Stability | Entity Associations |\n" +

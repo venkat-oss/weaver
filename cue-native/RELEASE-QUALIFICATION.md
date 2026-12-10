@@ -104,6 +104,8 @@ It requires both pinned tool versions, reruns all executable scenarios
 without inherited projection-only flags, explicitly enables the native
 diamond test, and tests with a fresh checkout of the locked package tree.
 It records per-test output, exit status, and input/output digests in a new
-evidence directory; drift invalidates the receipt. It records a result for every scenario
-even if one fails. This is an executable regression suite, not an override
-of the full release gates above.
+evidence directory; drift invalidates the receipt. It records a result for
+every scenario even if one fails or exceeds its time budget. The default
+budget is 300 seconds per scenario. A timeout terminates the scenario and
+its process group, then records the failure and the captured output. This
+is a regression suite, not an override of the full release gates above.
