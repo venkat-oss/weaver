@@ -161,6 +161,14 @@ pub struct RegistryLiveCheckArgs {
     )]
     cue_otlp_numeric_gauge: bool,
 
+    /// Admit bounded loopback OTLP exports of up to 32 context-free cumulative counter points.
+    #[arg(
+        long,
+        requires_all = ["cue_file", "cue_skip_live_advice"],
+        conflicts_with_all = ["cue_otlp_spans", "cue_otlp_integer_gauge", "cue_otlp_numeric_gauge"]
+    )]
+    cue_otlp_cumulative_counter: bool,
+
     /// Enable CUE illegal-namespace advice for span attributes in replay or loopback OTLP; no Rego.
     #[arg(long, requires = "cue_file")]
     cue_illegal_namespace_advice: bool,
@@ -518,6 +526,10 @@ impl RegistryLiveCheckArgs {
         self.cue_otlp_integer_gauge || self.cue_otlp_numeric_gauge
     }
 
+    fn has_cue_otlp_number_metric(&self) -> bool {
+        self.has_cue_otlp_gauge() || self.cue_otlp_cumulative_counter
+    }
+
     fn has_cue_live_advice(&self) -> bool {
         self.cue_illegal_namespace_advice
             || self.cue_invalid_attribute_format_advice
@@ -587,7 +599,7 @@ fn cue_replay_registry(
         return Err(cue_error("CUE replay does not emit OTLP logs"));
     }
     if !args.cue_otlp_spans
-        && !args.has_cue_otlp_gauge()
+        && !args.has_cue_otlp_number_metric()
         && (config.otlp != LiveCheckOtlpConfig::default()
             || args.otlp_grpc_address.is_some()
             || args.otlp_grpc_port.is_some()
@@ -622,12 +634,21 @@ fn cue_replay_registry(
     {
         return Err(cue_error("CUE replay supports only span matchers"));
     }
-    if args.has_cue_otlp_gauge() && !config.matchers.is_empty() {
-        return Err(cue_error("CUE OTLP gauge does not accept custom matchers"));
+    if args.has_cue_otlp_number_metric() && !config.matchers.is_empty() {
+        let lane = if args.cue_otlp_cumulative_counter {
+            "counter"
+        } else {
+            "gauge"
+        };
+        return Err(cue_error(format!(
+            "CUE OTLP {lane} does not accept custom matchers"
+        )));
     }
-    if args.cue_otlp_spans || args.has_cue_otlp_gauge() {
+    if args.cue_otlp_spans || args.has_cue_otlp_number_metric() {
         let lane = if args.cue_otlp_spans {
             "spans"
+        } else if args.cue_otlp_cumulative_counter {
+            "cumulative counters"
         } else if args.cue_otlp_numeric_gauge {
             "numeric gauges"
         } else {
@@ -667,7 +688,7 @@ fn cue_replay_registry(
             return Err(cue_error("CUE replay requires a regular JSON sample file"));
         }
     }
-    if args.cue_invalid_metric_format_advice || args.has_cue_otlp_gauge() {
+    if args.cue_invalid_metric_format_advice || args.has_cue_otlp_number_metric() {
         let mut projections = vec![
             (
                 "live_metric_replay.cue",
@@ -684,6 +705,12 @@ fn cue_replay_registry(
                 include_str!("../../cue-native/live-otlp-integer-gauge.cue"),
             ));
             "liveOtlpIntegerGaugeRegistry"
+        } else if args.cue_otlp_cumulative_counter {
+            projections.push((
+                "live_otlp_cumulative_counter.cue",
+                include_str!("../../cue-native/live-otlp-cumulative-counter.cue"),
+            ));
+            "liveOtlpCumulativeCounterRegistry"
         } else {
             "liveMetricReplayRegistry"
         };
@@ -1233,6 +1260,8 @@ pub(crate) fn command(
                 inactivity_timeout,
                 admission: if args.cue_otlp_spans {
                     OtlpAdmission::LoopbackScalarSpans
+                } else if args.cue_otlp_cumulative_counter {
+                    OtlpAdmission::LoopbackCumulativeCounter
                 } else if args.cue_otlp_numeric_gauge {
                     OtlpAdmission::LoopbackNumericGauge
                 } else if args.cue_otlp_integer_gauge {
@@ -1255,7 +1284,7 @@ pub(crate) fn command(
         let (samples, advisor) = prepare_metric_replay(snapshot, ingester)?;
         live_checker.add_advisor(Box::new(advisor));
         Box::new(samples.into_iter())
-    } else if cue_replay && !args.cue_otlp_spans && !args.has_cue_otlp_gauge() {
+    } else if cue_replay && !args.cue_otlp_spans && !args.has_cue_otlp_number_metric() {
         let mut samples = Vec::new();
         let mut has_events = false;
         for sample in ingester {

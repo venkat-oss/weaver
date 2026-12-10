@@ -131,3 +131,9 @@ stock and candidate legacy V1/V2 outputs using an identical relative model
 path. V1 resolves 888 groups; both executables reject the V2 conversion of
 this input with the same diagnostic. That joint refusal is not native
 success, and the whole-tree receipt explicitly does not claim CUE parity.
+Pass `--cue CUE` to attempt native ingress on all 242 original YAML
+definitions, including both `.yml` files, in stable relative-path order.
+This keeps the exact input paths and raw native streams in the receipt.
+Typed refusal must produce no CUE output; timeout, process failure, or
+unrelated errors are not accepted as valid refusal. Even successful ingress
+is only a first stage, not whole-tree publication or runtime parity.

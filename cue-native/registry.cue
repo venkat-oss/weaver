@@ -274,7 +274,7 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 
 #Metric: {
 	attribute_entries?: #GroupEntries
-	annotations?:       #SignalPolicyAnnotations
+	annotations?:       #MetricPolicyAnnotations
 	deprecated?:        #V2Deprecation
 	#HasAssociations
 	instrument:         #Instrument
@@ -298,7 +298,7 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	note?:        string
 	stability?:   #V2SignalStability
 	deprecated?:  #V2Deprecation
-	annotations?: #SignalPolicyAnnotations
+	annotations?: #MetricPolicyAnnotations
 }
 
 #SpanKind: "internal" | "client" | "server" | "producer" | "consumer"
@@ -463,6 +463,19 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 #SignalPolicyAnnotations: {
 	#DependencyExclusion
 	code_generation?: #CodeGenerationExclusion
+	#SignalPolicyAnnotationNamespaces
+}
+
+#MetricPolicyAnnotations: {
+	#DependencyExclusion
+	#SignalPolicyAnnotationNamespaces
+	code_generation?: {
+		#CodeGenerationExclusion
+		metric_value_type?: "int" | "double"
+	}
+}
+
+#SignalPolicyAnnotationNamespaces: {
 	naming_conventions?: {policy_exceptions: [...string]}
 	compatibility?: {policy_exceptions?: [...string]}
 	stability?: {policy_exceptions?: [...string]}
@@ -2222,7 +2235,7 @@ _metricRefinementInputs: {
 			for field, val in decl if field == "entity_associations" {
 				entity_associations: (#ResolveAssociations & {input: val}).value
 			}
-			_mergedAnnotations: (#MergeTypedPolicyAnnotations & {parent: parentMetric, child: decl}).value
+			_mergedAnnotations: (#MergeTypedPolicyAnnotations & {parent: parentMetric, child: decl, metric: true}).value
 			if len(_mergedAnnotations) > 0 {annotations: _mergedAnnotations}
 			attributes: (#RefineSignalAttributes & {
 				parent:       parentMetric.attributes
@@ -2594,7 +2607,10 @@ _semanticEntityRefinements: {
 #MergeTypedPolicyAnnotations: {
 	parent: {...}
 	child: {...}
-	value: #SignalPolicyAnnotations & {
+	metric: *false | bool
+	value: {
+		if metric {#MetricPolicyAnnotations}
+		if !metric {#SignalPolicyAnnotations}
 		let parentAnnotations = [for k, v in parent if k == "annotations" {v}]
 		let childAnnotations = [for k, v in child if k == "annotations" {v}]
 		let namespaces = list.Concat([
@@ -3002,7 +3018,7 @@ _semanticSpanRefinements: {
 	#ResolvedSignalMetadata
 	stability:    #V2SignalStability
 	note?:        string
-	annotations?: #SignalPolicyAnnotations
+	annotations?: #MetricPolicyAnnotations
 	name:         string
 	instrument:   #Instrument
 	unit:         string & !=""

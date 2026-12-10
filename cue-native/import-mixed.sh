@@ -16,7 +16,7 @@ cue=${CUE:-cue}
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 if [ "$expression" = mixedImportWithSources ]; then
-    printf '%s\n' 'package registry' '_mixedRetainsLegacyDisplayName: true' >"$tmp/source-mode.cue"
+    printf '%s\n' 'package registry' '_mixedRetainsAuthoredSources: true' >"$tmp/source-mode.cue"
 fi
 i=0
 for input do

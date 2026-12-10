@@ -16,7 +16,7 @@ import "list"
 	id: string & !=""
 }
 #SourceMetric: {
-	annotations?: #SignalPolicyAnnotations
+	annotations?: #MetricPolicyAnnotations
 	deprecated?:  #V2Deprecation
 	#HasAssociations
 	name:               string & !=""

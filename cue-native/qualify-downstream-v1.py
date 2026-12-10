@@ -86,6 +86,35 @@ def resolve(binary, model, config, lane, evidence):
     return result
 
 
+def native_ingress(cue, model, evidence):
+    """Exercise all original definitions, including the two .yml files."""
+    paths = sorted(path.relative_to(model.parent).as_posix() for path in model.rglob("*")
+                   if path.is_file() and path.suffix in {".yaml", ".yml"})
+    require(len(paths) == 242 and sum(path.endswith(".yml") for path in paths) == 2,
+            "native denominator must contain all 242 original YAML definitions")
+    script = ROOT / "cue-native" / "import-mixed.sh"
+    before = file_sha(cue)
+    version = subprocess.check_output([str(cue), "version"], text=True, timeout=10)
+    require(version.splitlines()[0] == "cue version v0.17.1", "wrong pinned CUE version")
+    env = {key: value for key, value in os.environ.items() if not key.startswith("WEAVER_")}
+    env.update(CUE=str(cue), GOMAXPROCS="2")
+    proc = subprocess.run([str(script), "--with-sources", *paths], cwd=model.parent,
+                          env=env, capture_output=True, timeout=120, check=False)
+    (evidence / "native-ingress.stdout").write_bytes(proc.stdout)
+    (evidence / "native-ingress.stderr").write_bytes(proc.stderr)
+    require(file_sha(cue) == before, "CUE executable changed during qualification")
+    if proc.returncode == 0:
+        require(proc.stdout.startswith(b"package registry\n"), "missing native ingress result")
+        status = "accepted-ingress-only"
+    else:
+        require(proc.returncode == 1 and not proc.stdout and b"_mixedInputs." in proc.stderr,
+                "native ingress did not produce a clean typed source-stage rejection")
+        status = "refused-at-typed-ingress"
+    return {"status": status, "exit": proc.returncode, "definitions": paths,
+            "cueSha256": before, "scriptSha256": file_sha(script),
+            "stdoutSha256": sha(proc.stdout), "stderrSha256": sha(proc.stderr)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("semconv", type=Path, help="checkout containing pinned v1.40.0 Git objects")
@@ -93,6 +122,8 @@ def main():
     parser.add_argument("--stock", type=executable, required=True)
     parser.add_argument("--candidate", type=executable,
                         help="optional actual CLI, exercised in legacy compatibility mode")
+    parser.add_argument("--cue", type=executable,
+                        help="also attempt original whole-tree CUE ingress with pinned CUE")
     args = parser.parse_args()
     semconv = args.semconv.resolve(strict=True)
     evidence = args.evidence.resolve()
@@ -123,15 +154,18 @@ def main():
             cases = resolve(binary, model, config, lane, evidence)
             require(file_sha(binary) == digest, f"{lane} executable changed during qualification")
             runs[lane] = {"sha256": digest, "cases": cases}
+        ingress = native_ingress(args.cue, model, evidence) if args.cue else None
         require(before == model_tree(model), "downstream model tree changed during qualification")
         if args.candidate:
             require(runs["stock"]["cases"] == runs["candidateLegacy"]["cases"],
                     "candidate legacy differs from stock")
         summary = {"revision": REVISION, "tree": TREE, "modelArchiveSha256": file_sha(archive),
                    "modelFiles": len(before), "v1GroupCounts": GROUPS, "lanes": runs,
-                   "nativeCueParity": "not-tested"}
+                   "nativeCueIngress": ingress, "nativeCueParity": "not-tested"}
         (evidence / "result.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(f"Verified {', '.join(lanes)}: complete V1 resolves 888 groups, V2 refuses exactly.")
+    if ingress:
+        print(f"Native full-tree ingress: {ingress['status']}; no publication parity credited.")
     return 0
 
 

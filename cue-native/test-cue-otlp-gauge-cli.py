@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Compare complete bounded gauge streams over real loopback transports."""
+"""Compare complete bounded gauge and cumulative counter streams over loopback."""
 import json, math, os, struct, subprocess, sys, tempfile, urllib.request, runpy
 from pathlib import Path
 
-numeric = sys.argv[1:] == ["--numeric"]
+counter = sys.argv[1:] == ["--cumulative-counter"]
+numeric = counter or sys.argv[1:] == ["--numeric"]
 assert numeric or not sys.argv[1:], sys.argv[1:]
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -16,7 +17,12 @@ root = Path(scratch.name)
 model = root / "registry"
 model.mkdir()
 (model / "manifest.yaml").write_text("file_format: definition_manifest/2.0\nschema_url: https://test.example/metric-wire/1.0.0\nstability: stable\n")
-(model / "model.yaml").write_text("file_format: definition/2\nmetrics:\n  - name: lab.gauge\n    instrument: gauge\n    unit: '1'\n    stability: stable\n    brief: Exact gauge.\n    requirement_level: recommended\n")
+instrument = "counter" if counter else "gauge"
+name = f"lab.{instrument}"
+model_text = (f"file_format: definition/2\nmetrics:\n  - name: {name}\n"
+              f"    instrument: {instrument}\n    unit: '1'\n    stability: stable\n"
+              "    brief: Exact scalar metric.\n    requirement_level: recommended\n")
+(model / "model.yaml").write_text(model_text)
 config = root / "empty.toml"
 config.touch()
 native_model = root / "registry.cue"
@@ -47,14 +53,21 @@ def field(n, data):
 def fixed(n, value):
     return varint(n * 8 + 1) + struct.pack("<Q", value)
 
-def gauge_export(points):
+def metric_export(points, *, temporality=2, monotonic=True, as_gauge=False, scope_extra=b"", unit=b"1"):
     data = b"".join(field(1, point) for point in points)
-    metric = field(1, b"lab.gauge") + field(3, b"1") + field(5, data)
-    return field(1, field(2, field(2, metric)))
+    wire_kind = 5
+    if counter and not as_gauge:
+        wire_kind = 7  # Metric.sum
+        data += varint(2 * 8) + varint(temporality)
+        data += varint(3 * 8) + varint(int(monotonic))
+    metric = field(1, name.encode()) + field(3, unit) + field(wire_kind, data)
+    return field(1, field(2, field(2, metric) + scope_extra))
 
 def number_point(i, value=None, *, end=None, start=None, extra=b""):
     stamp = 1765396800000000001 + i if end is None else end
-    if start is None and i == 0:
+    if start is None and counter:
+        start = 1765396800000000000
+    elif start is None and i == 0:
         start = 0
     point = (b"" if start is None else fixed(2, start)) + fixed(3, stamp)
     if type(value) is int:
@@ -66,7 +79,7 @@ def number_point(i, value=None, *, end=None, start=None, extra=b""):
     return point + extra
 
 def request(i, end=None, extra=b""):
-    return gauge_export([number_point(i, 9007199254740992 + i, end=end, extra=extra)])
+    return metric_export([number_point(i, 9007199254740992 + i, end=end, extra=extra)])
 
 expected_numeric = [
     [-(2**63), -0.0, 9007199254740993, 0.1, math.nextafter(1.0, 2.0)],
@@ -74,10 +87,20 @@ expected_numeric = [
      *[i / -8.0 for i in range(2, 32)]],
 ]
 
+if counter:
+    # Each element is an independent sample in the report; do not infer a
+    # cross-export cumulative series from it. Preserve exact numeric types.
+    expected_numeric = [
+        [0, -0.0, 9007199254740993, 0.1, math.nextafter(1.0, 2.0)],
+        [float.fromhex("0x1.fffffffffffffp+1023"),
+         float.fromhex("0x0.0000000000001p-1022"), *[i / 8.0 for i in range(2, 32)]],
+    ]
+
+
 def accepted_requests():
     if numeric:
         return [
-            gauge_export([
+            metric_export([
                 number_point(i, value, start=1765396800000000000 if i == 1 else None)
                 for i, value in enumerate(values)
             ])
@@ -90,14 +113,26 @@ def rejected_requests():
     exemplar = request(0, extra=field(5, b""))
     good = number_point(0, 0.125)
     # A malformed final point must reject the entire request, including its good prefix.
-    invalid = [b"", request(0) + request(1), bad_timestamp, exemplar, gauge_export([])]
+    invalid = [b"", request(0) + request(1), bad_timestamp, exemplar, metric_export([])]
     if numeric:
         for value in (None, math.nan, math.inf, -math.inf):
-            invalid.append(gauge_export([good, number_point(1, value)]))
-        invalid.append(gauge_export([good, number_point(1, 1.25, start=1765396800000000003)]))
-        invalid.append(gauge_export([good] * 33))
+            invalid.append(metric_export([good, number_point(1, value)]))
+        invalid.append(metric_export([good, number_point(1, 1.25, start=1765396800000000003)]))
+        invalid.append(metric_export([good] * 33))
+        if counter:
+            invalid.extend([
+                metric_export([good], temporality=1),  # Delta
+                metric_export([good], temporality=0),  # Unspecified
+                metric_export([good], temporality=127),  # Unknown future temporality
+                metric_export([good], monotonic=False),  # Up-down counter
+                metric_export([good], as_gauge=True),
+                metric_export([good], scope_extra=field(1, b"")),
+                metric_export([good, number_point(1, -1)]),
+                metric_export([good, number_point(1, -0.125)]),
+                metric_export([good, number_point(1, 1, start=0)]),
+            ])
     else:
-        invalid += [gauge_export([good]), gauge_export([number_point(0, 1)] * 2)]
+        invalid += [metric_export([good]), metric_export([number_point(0, 1)] * 2)]
     return invalid
 
 def post(url, data, ctype):
@@ -136,8 +171,9 @@ def run(binary, mode, native=False):
             "--otlp-grpc-port", "0", "--otlp-http-port", "0", "--admin-port", "0",
             "--inactivity-timeout", "20"]
     if native:
-        gauge_flag = "--cue-otlp-numeric-gauge" if numeric else "--cue-otlp-integer-gauge"
-        args += [gauge_flag, "--cue-skip-live-advice",
+        lane_flag = ("--cue-otlp-cumulative-counter" if counter else
+                     "--cue-otlp-numeric-gauge" if numeric else "--cue-otlp-integer-gauge")
+        args += [lane_flag, "--cue-skip-live-advice",
                  "--cue-file", str(native_model), "--cue-file", str(publication)]
     else:
         args += ["-r", str(model)]
@@ -175,10 +211,11 @@ def run(binary, mode, native=False):
 projection = json.loads(subprocess.check_output(
     [converter, "export", *(str(ROOT / "cue-native" / name) for name in
        ("registry.cue", "materialized.cue", "live-metric-replay.cue", "live-namespace-rule.cue",
-        "live-otlp-integer-gauge.cue")),
-     str(native_model), str(publication), "-e", "liveOtlpIntegerGaugeRegistry"]
+        "live-otlp-cumulative-counter.cue" if counter else "live-otlp-integer-gauge.cue")),
+     str(native_model), str(publication), "-e",
+     "liveOtlpCumulativeCounterRegistry" if counter else "liveOtlpIntegerGaugeRegistry"]
 ))
-assert [m["metric"]["name"] for m in projection["metrics"]] == ["lab.gauge"]
+assert [m["metric"]["name"] for m in projection["metrics"]] == [name]
 
 stock_frames = run(stock, "http")
 assert run(stock, "grpc") == stock_frames
@@ -195,7 +232,7 @@ if numeric:
             else:
                 assert observed == value
             assert row["end_time"] == f"2025-12-10T20:00:00.{i + 1:09d}+00:00"
-            if i == 1:
+            if counter or i == 1:
                 assert row["start_time"] == "2025-12-10T20:00:00+00:00"
             else:
                 assert "start_time" not in row
@@ -220,3 +257,17 @@ if os.environ.get("WEAVER_GAUGE_STOCK_ONLY") != "1":
                     assert type(value) is type(oracle["value"])
                     if type(value) is float:
                         assert struct.pack("<d", value) == struct.pack("<d", oracle["value"])
+
+if counter and os.environ.get("WEAVER_GAUGE_STOCK_ONLY") != "1":
+    wrong_model = root / "wrong.cue"
+    wrong_model.write_text(native_model.read_text().replace('"counter"', '"gauge"'))
+    mismatch = subprocess.run(
+        [candidate, "--config", str(config), "registry", "live-check", "--v2",
+         "--skip-policies", "--format", "json", "--input-source", "otlp", "--input-format", "json",
+         "--cue-otlp-cumulative-counter", "--cue-skip-live-advice",
+         "--cue-file", str(wrong_model), "--cue-file", str(publication)],
+        capture_output=True, cwd=root, timeout=10,
+    )
+    assert mismatch.returncode == 1 and not mismatch.stdout, mismatch
+    assert b"_liveOtlpCounterSupported" in mismatch.stderr, mismatch.stderr
+    assert b"listening" not in mismatch.stderr.lower(), mismatch.stderr

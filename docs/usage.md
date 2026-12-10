@@ -530,6 +530,7 @@ Includes: Flexible input ingestion, configurable assessment, and template-based 
 * `--cue-otlp-spans` — Admit a bounded loopback OTLP stream of scalar spans with optional context against a frozen CUE model
 * `--cue-otlp-integer-gauge` — Admit bounded loopback OTLP exports of one context-free integer gauge point
 * `--cue-otlp-numeric-gauge` — Admit bounded loopback OTLP exports of up to 32 context-free integer or finite double gauge points
+* `--cue-otlp-cumulative-counter` — Admit bounded loopback OTLP exports of up to 32 context-free cumulative counter points
 * `--cue-illegal-namespace-advice` — Enable CUE illegal-namespace advice for span attributes in replay or loopback OTLP; no Rego
 * `--cue-invalid-attribute-format-advice` — Enable CUE invalid attribute name formatting advice for scalar span replay or loopback OTLP
 * `--cue-namespace-shape-advice` — Enable CUE missing and extended namespace advice for local scalar span replay

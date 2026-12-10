@@ -20,6 +20,7 @@ native = os.environ.get("WEAVER_CLI", "target/debug/weaver")
 opener = build_opener(ProxyHandler({}))
 schema_url = "https://example.test/serve/1.0.0"
 fixture = repo / "cue-native/testdata/events"
+metrics = Path(__file__).resolve().parent
 
 
 def args_for(binary, cfg, *args):
@@ -72,10 +73,12 @@ def browse(root, args, use_cue, disabled_build=False):
             stats = request("/api/v1/registry/stats")
             assert stats["schema_url"] == schema_url
             assert stats["version"] == "v2"
-            assert stats["registry"]["attributes"]["attribute_count"] == 1
+            assert stats["registry"]["attributes"]["attribute_count"] == 2
             assert stats["registry"]["events"]["common"]["count"] == 2
             events = stats["registry"]["events"]["event_names"]
             stats["registry"]["events"]["event_names"] = sorted(events)
+            metric_stats = stats["registry"]["metrics"]
+            metric_stats["metric_names"] = sorted(metric_stats["metric_names"])
 
             attribute = request("/api/v1/registry/attribute/app.status")
             assert attribute["examples"] == ["succeeded", "failed"]
@@ -102,6 +105,14 @@ def browse(root, args, use_cue, disabled_build=False):
                 {"name": "app.completed", "stability": "stable"},
                 {"name": "app.started", "stability": "development"},
             ]
+            expected_inventory = [
+                {"name": "app.duration", "instrument": "histogram", "unit": "s",
+                 "stability": "stable", "required_attributes": []},
+                {"name": "app.requests", "instrument": "counter", "unit": "{request}",
+                 "stability": "stable", "required_attributes": ["app.region", "app.status"]},
+                {"name": "app.throughput", "instrument": "gauge", "unit": "1/s",
+                 "stability": "development", "required_attributes": []},
+            ]
             if use_cue:
                 assert jq_path not in api["paths"]
                 assert projection_doc in api["paths"]
@@ -109,6 +120,8 @@ def browse(root, args, use_cue, disabled_build=False):
                 assert request(jq, expected=501) == {"error": "jq filters are unavailable in CUE browse mode"}
                 assert request(projection + "/schema-url") == schema_url
                 assert request(projection + "/event-summary") == expected_summary
+                assert request(projection + "/metric-inventory") == expected_inventory
+                assert request(projection + "/metric-inventory", expected=405, method="POST") == b""
                 assert request(projection + "/event-summary", expected=405, method="POST") == b""
                 assert request(projection + "/.schema_url", expected=404) == {
                     "error": "Unknown CUE registry projection", "name": ".schema_url"}
@@ -124,6 +137,12 @@ def browse(root, args, use_cue, disabled_build=False):
                 assert request(jq) == schema_url
                 query = urlencode({"filter": ".registry.events | map({name, stability}) | sort_by(.name)"})
                 assert request(jq_path + "?" + query) == expected_summary
+                query = urlencode({"filter": (
+                    '.registry.metrics | map({name, instrument, unit, stability, '
+                    'required_attributes: ((.attributes // []) | '
+                    'map(select(.requirement_level == "required") | .key) | sort)}) | sort_by(.name)'
+                )})
+                assert request(jq_path + "?" + query) == expected_inventory
             schema = request("/api/v1/schema/MaterializedRegistryV2")
             assert schema["title"] == "ForgeResolvedRegistry"
             return (stats, attribute, event, page, filtered, api["paths"], schema)
@@ -166,15 +185,17 @@ with tempfile.TemporaryDirectory() as directory:
         f"file_format: definition_manifest/2.0\nschema_url: {schema_url}\nstability: stable\n",
         encoding="utf-8")
     (source / "model.yaml").write_bytes((fixture / "model.yaml").read_bytes())
+    (source / "metrics.yaml").write_bytes((metrics / "metrics.yaml").read_bytes())
     publication = root / "publication.cue"
     publication.write_text(
         f'package registry\npublication: {{schema_url: "{schema_url}", stability: "stable"}}\n',
         encoding="utf-8")
     exemplar = args_for(stock, cfg, "--skip-policies", "-r", source)
-    local = args_for(native, cfg, "--cue-file", fixture / "registry.cue", "--cue-file", publication)
+    local = args_for(native, cfg, "--cue-file", fixture / "registry.cue", "--cue-file", metrics / "metrics.cue",
+                     "--cue-file", publication)
     expected = browse(root, exemplar, False)
     if sys.argv[2:] == ["--stock-only"]:
-        print("Verified pinned stock jq output for both named projections.")
+        print("Verified pinned stock jq output for all three named projections.")
         sys.exit(0)
     observed = browse(root, [*local, "--skip-policies"], True)
     # The generated schema reflects current Rust types (including today's

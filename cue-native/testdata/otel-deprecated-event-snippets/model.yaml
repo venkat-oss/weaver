@@ -1,0 +1,46 @@
+file_format: definition/2
+attributes:
+  - key: myapp.action
+    type: string
+    brief: Action label.
+    stability: stable
+    examples: start
+events:
+  - name: myapp.new
+    stability: stable
+    requirement_level: opt_in
+    brief: Current event.
+    attributes:
+      - ref: myapp.action
+        requirement_level: required
+  - name: myapp.old
+    stability: stable
+    requirement_level: opt_in
+    brief: Old event.
+    deprecated:
+      reason: renamed
+      renamed_to: myapp.new
+      note: Use `myapp.new` instead.
+    attributes:
+      - ref: myapp.action
+        requirement_level: required
+  - name: myapp.other
+    stability: development
+    requirement_level: opt_in
+    brief: Other retired event.
+    deprecated:
+      reason: uncategorized
+      note: Migration is application dependent.
+    attributes:
+      - ref: myapp.action
+        requirement_level: recommended
+  - name: myapp.default
+    stability: stable
+    requirement_level: opt_in
+    brief: Retired event with an omitted rename note.
+    deprecated:
+      reason: renamed
+      renamed_to: myapp.new
+    attributes:
+      - ref: myapp.action
+        requirement_level: required

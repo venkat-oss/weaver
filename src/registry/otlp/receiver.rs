@@ -44,7 +44,9 @@ use super::grpc_stubs::proto::collector::trace::v1::{
     ExportTraceServiceRequest, ExportTraceServiceResponse,
 };
 use super::grpc_stubs::proto::common::v1::{any_value::Value, KeyValue};
-use super::grpc_stubs::proto::metrics::v1::{metric::Data, number_data_point::Value as PointValue};
+use super::grpc_stubs::proto::metrics::v1::{
+    metric::Data, number_data_point::Value as PointValue, AggregationTemporality,
+};
 use super::OtlpRequest;
 
 /// Export admission is separate from checking and applies before acknowledging a queue write.
@@ -54,6 +56,7 @@ pub enum OtlpAdmission {
     LoopbackScalarSpans,
     LoopbackIntegerGauge,
     LoopbackNumericGauge,
+    LoopbackCumulativeCounter,
 }
 
 impl OtlpAdmission {
@@ -64,15 +67,24 @@ impl OtlpAdmission {
 
 const MAX_CUE_EXPORTS: usize = 64;
 const MAX_CUE_ATTRIBUTES: usize = 32;
-const MAX_CUE_NUMERIC_GAUGE_POINTS: usize = 32;
+const MAX_CUE_NUMBER_POINTS: usize = 32;
 const MAX_CUE_TEXT_BYTES: usize = 4096;
 
-fn check_cue_gauge_export(request: &OtlpRequest, numeric: bool) -> Result<(), Status> {
+#[derive(Clone, Copy)]
+enum NumberLane {
+    IntegerGauge,
+    NumericGauge,
+    CumulativeCounter,
+}
+
+fn check_cue_number_export(request: &OtlpRequest, lane: NumberLane) -> Result<(), Status> {
+    let counter = matches!(lane, NumberLane::CumulativeCounter);
+    let numeric = !matches!(lane, NumberLane::IntegerGauge);
     let shape = || {
-        Status::invalid_argument(if numeric {
-            "CUE OTLP numeric gauge exports require 1–32 context-free integer or finite double points"
-        } else {
-            "CUE OTLP gauge exports require exactly one context-free integer gauge point"
+        Status::invalid_argument(match lane {
+            NumberLane::IntegerGauge => "CUE OTLP gauge exports require exactly one context-free integer gauge point",
+            NumberLane::NumericGauge => "CUE OTLP numeric gauge exports require 1–32 context-free integer or finite double points",
+            NumberLane::CumulativeCounter => "CUE OTLP cumulative counter exports require 1–32 context-free nonnegative finite numeric points with start times in a monotonic cumulative Sum",
         })
     };
     let OtlpRequest::Metrics(metrics) = request else {
@@ -87,25 +99,31 @@ fn check_cue_gauge_export(request: &OtlpRequest, numeric: bool) -> Result<(), St
     let [metric] = scope.metrics.as_slice() else {
         return Err(shape());
     };
-    let Some(Data::Gauge(gauge)) = &metric.data else {
-        return Err(shape());
+    let points = match &metric.data {
+        Some(Data::Gauge(gauge)) if !counter => &gauge.data_points,
+        Some(Data::Sum(sum))
+            if counter
+                && sum.is_monotonic
+                && sum.aggregation_temporality == AggregationTemporality::Cumulative as i32 =>
+        {
+            &sum.data_points
+        }
+        _ => return Err(shape()),
     };
-    let max_points = if numeric {
-        MAX_CUE_NUMERIC_GAUGE_POINTS
-    } else {
-        1
-    };
+    let max_points = if numeric { MAX_CUE_NUMBER_POINTS } else { 1 };
     if resource.resource.is_some()
         || !resource.schema_url.is_empty()
         || scope.scope.is_some()
         || !scope.schema_url.is_empty()
         || !metric.description.is_empty()
         || !metric.metadata.is_empty()
-        || !(1..=max_points).contains(&gauge.data_points.len())
-        || gauge.data_points.iter().any(|point| {
+        || !(1..=max_points).contains(&points.len())
+        || points.iter().any(|point| {
             let supported_value = match point.value {
-                Some(PointValue::AsInt(_)) => true,
-                Some(PointValue::AsDouble(value)) => numeric && value.is_finite(),
+                Some(PointValue::AsInt(value)) => !counter || value >= 0,
+                Some(PointValue::AsDouble(value)) => {
+                    numeric && value.is_finite() && (!counter || value >= 0.0)
+                }
                 None => false,
             };
             !supported_value
@@ -114,6 +132,7 @@ fn check_cue_gauge_export(request: &OtlpRequest, numeric: bool) -> Result<(), St
                 || point.flags != 0
                 || point.time_unix_nano == 0
                 || point.time_unix_nano > i64::MAX as u64
+                || (counter && point.start_time_unix_nano == 0)
                 || point.start_time_unix_nano > point.time_unix_nano
         })
         || metric.name.is_empty()
@@ -294,8 +313,15 @@ impl OtlpReceiver {
             // consuming a slot, so cancelling a wait does not use this run's budget.
             match self.admission {
                 OtlpAdmission::LoopbackScalarSpans => check_cue_export(&request)?,
-                OtlpAdmission::LoopbackIntegerGauge => check_cue_gauge_export(&request, false)?,
-                OtlpAdmission::LoopbackNumericGauge => check_cue_gauge_export(&request, true)?,
+                OtlpAdmission::LoopbackIntegerGauge => {
+                    check_cue_number_export(&request, NumberLane::IntegerGauge)?
+                }
+                OtlpAdmission::LoopbackNumericGauge => {
+                    check_cue_number_export(&request, NumberLane::NumericGauge)?
+                }
+                OtlpAdmission::LoopbackCumulativeCounter => {
+                    check_cue_number_export(&request, NumberLane::CumulativeCounter)?
+                }
                 OtlpAdmission::All => unreachable!("only bounded lanes require admission"),
             }
             let gate = self.state.ordered_end.as_ref().ok_or_else(|| {

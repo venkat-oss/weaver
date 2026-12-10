@@ -20,14 +20,14 @@ their semantic-convention decisions to CUE where they actually consume them.
 | `weaver registry json-schema` | Rust schema output | Preserve diagnostic/config/registry schema output and verify it against the new authoritative CUE contract. |
 | `weaver registry diff` | Partial | Local v2 JSON and built-in Markdown, ANSI, and ANSI summary reports cover add/remove/deprecation with deterministic ordering. Local public group identities use the same subject projection. Versioned mappings can also check the inverse domain of a declared rollback cohort without attesting to external fences or authorizing deployment rollback. Bounded reversible metric rename batches preserve record identity, order, and decoded payload in both directions. Dependency-backed inputs, deeper group comparisons and custom formats remain. |
 | `weaver registry emit` | Partial; Rust transport | Opt-in CUE input reaches the existing SDK. Stock stdout parity covers event, histogram, and span examples. Local gRPC validates exact log attributes and no output on invalid input. Broader transport paths remain. |
-| `weaver registry live-check` | Partial; Rust effects | CUE-backed JSON replay covers spans and bounded standalone metric samples, with scoped advice. Namespace shape replay records actual binding lookup per bounded scalar span-event occurrence. Loopback OTLP admits one scalar span per request, optionally with bounded context and naming advice, or a bounded context-free gauge export with advice disabled. More OTLP shapes, real remote ingress, and custom formats remain. |
+| `weaver registry live-check` | Partial; Rust effects | CUE-backed JSON replay covers spans and bounded standalone metric samples, with scoped advice. Namespace shape replay records actual binding lookup per bounded scalar span-event occurrence. Loopback OTLP admits one scalar span per request, optionally with bounded context and naming advice, or a bounded context-free gauge or cumulative counter export with advice disabled. More OTLP shapes, real remote ingress, and custom formats remain. |
 | `weaver registry mcp` | Partial; Rust protocol | Local CUE package backs read-only stdio browse/search; registry switching and live checking stay out of this lane. |
 | `weaver registry infer` | Partial; Rust sample collection | Explicit CUE output validates the exact inferred proposal before writing, distinct from authoritative definitions. Default YAML is unchanged; wider telemetry shapes remain. |
 | `weaver registry package` | Partial | Pinned CUE v2 dependency, signal, override, provenance, and exact published event-parent fixtures. General graphs, other imports, rich attributes, and full policy gate remain. |
 | `weaver diagnostic` | Partial | Built-in lowercase JSON, GitHub workflow commands, and ANSI for object-valued policy context do not use templates. Non-object ANSI policy context, custom templates, and other formats remain. |
 | `weaver diagnostic init` | Rust host, optional legacy assets | Stock and default extract identical legacy assets. The Jinja-free profile omits them and refuses extraction without writing; built-in diagnostics stay available. |
 | `weaver completion` | Rust host | Regenerate and verify against the final command surface. |
-| `weaver serve` | Partial; Rust HTTP | Opt-in CUE dependency-free snapshot for read-only loopback browse/search and statistics. Fixed schema-URL and sorted event-summary views are computed from the same snapshot at startup. The jq route is disabled and removed from OpenAPI in this mode; custom and broader workflows remain. |
+| `weaver serve` | Partial; Rust HTTP | Opt-in CUE dependency-free snapshot for read-only loopback browse/search and statistics. Fixed schema-URL, sorted event-summary and metric-inventory views are computed from the same snapshot at startup. The jq route is disabled and removed from OpenAPI in this mode; custom and broader workflows remain. |
 
 ## Shared model foundation
 
@@ -49,10 +49,25 @@ when its full exported definitions agree with the observed use-site facts from
 both branches; direct manifest order remains distinct from the wire closure. General
 dependency discovery and graph shapes remain open. The mixed YAML importer
 normalizes supported local V1/V2 attributes, metrics, base spans, named events,
-and explicit-role V1 base entities through the same CUE type and resolution path
-as V2. The authentic CICD attribute registry and OpenShift entity slices preserve
-ordered enum values, authored presence, and explicit identifying roles. V1
-entity shapes that stock demotes to attribute groups are not yet supported.
+and V1 base entities with local attribute references through the same CUE
+type and resolution path as V2. Authentic CICD and OpenShift slices preserve
+ordered enum values, authored presence, and roleful entity bindings. A use-site
+role takes precedence over an inherited definition role. A V1 base entity with
+no effective identifying role becomes a public group with the raw V1 group ID,
+including the `entity.` prefix. Attribute names and requirement levels do not
+imply identity. `mixedImportDiagnostics` reports the demotion code, group ID,
+and input path; this ingest sidecar is not stock's rendered warning or a
+catalog provenance field. Use `--with-sources` to retain authored V1 roles
+and distinguish omission from explicit authorship. Associations to demoted
+groups and colliding normalized group IDs are rejected, not silently repaired.
+This slice does not admit inline entity definitions or V1 entity refinements;
+it does not weaken the V2 identity requirement.
+The original CICD and error registries plus CICD span definitions package
+with equal decoded stock contents in either source order. Removing the
+error registry refuses the unresolved bindings. The metric-only annotation
+schema preserves authored `code_generation.metric_value_type` of `int`
+or `double` as well as the exclusion bit. It does not erase unresolved
+entity associations to accept a larger input.
 Unsupported legacy constructs fail rather than being dropped. The V2 importer
 recognizes the obsolete entity identity `requirement_level` field, but follows
 stock's effective semantics: an identity is always required, and the public
@@ -233,6 +248,16 @@ in that same bare local gauge, with a signed integer or finite IEEE double
 per point. One invalid point rejects the entire request before queueing;
 the original integer option retains its single-point contract. Admission
 and an export response do not attest to durable storage.
+
+`--cue-otlp-cumulative-counter` selects a separate bare local counter
+projection with the same loopback and advice restrictions. A request has
+one monotonic cumulative OTLP Sum and 1–32 nonnegative integer or finite
+IEEE-double points, each with a known start timestamp no later than its end.
+Delta, unspecified, and nonmonotonic sums, mixed instrument requests, and
+any unsupported point or context reject before queueing. The built-in
+streaming JSON uses the stock point/report shape, so cumulative temporality
+is validated at admission, not reproduced in the report. No cross-point or
+cross-export monotonicity, reset detection, or rate calculation is inferred.
 
 ### Scoped native OTLP span reception
 

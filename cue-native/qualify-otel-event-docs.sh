@@ -106,7 +106,7 @@ package registry
 registry: events: "myapp.unsupported": {
     stability: "development"
     brief: "An event with an unqualified deprecation shape."
-    deprecated: {reason: "uncategorized", note: "Outside this renderer's scope."}
+    deprecated: {reason: "uncategorized", note: "A note with | remains outside this renderer's scope."}
 }
 CUE
 projection export stock "$tmp/unsupported.cue" -e otelEventSnippets >"$tmp/unsupported-snippets.json"

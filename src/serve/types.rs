@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use weaver_resolved_schema::v2::stats::Stats;
 use weaver_search::{SearchResult, SearchSort, SearchType};
-use weaver_semconv::v2::stability::Stability;
+use weaver_semconv::v2::{metric::InstrumentSpec, stability::Stability};
 
 /// Registry stats response.
 ///
@@ -88,6 +88,7 @@ pub struct FilterParams {
 pub(super) struct BrowseProjections {
     pub(super) schema_url: String,
     pub(super) event_summary: Vec<EventSummary>,
+    pub(super) metric_inventory: Vec<MetricInventoryRow>,
 }
 
 /// Public identity and stability for a resolved base event.
@@ -96,4 +97,15 @@ pub(super) struct BrowseProjections {
 pub(super) struct EventSummary {
     name: String,
     stability: Stability,
+}
+
+// Metadata and required bindings for a resolved base metric.
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MetricInventoryRow {
+    name: String,
+    instrument: InstrumentSpec,
+    unit: String,
+    stability: Stability,
+    required_attributes: Vec<String>,
 }

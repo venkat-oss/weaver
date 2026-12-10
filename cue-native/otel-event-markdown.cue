@@ -9,17 +9,17 @@ import (
 
 // Scoped stock documentation projection for active base events. Deprecation
 // filtering here is a publication rule, not a mutation of the registry model.
-// The exact snippet index can additionally render the qualified obsoleted case.
+// The exact snippet index can additionally render qualified deprecated cases.
 _otelDocumentedEvents: {
 	for id, event in resolvedRegistry.events
 	let deprecation = [for k, _ in event if k == "deprecated" {k}]
 	if len(deprecation) == 0 {(id): event}
 }
 
-#OtelObsoletedEvent: #ResolvedEvent & {
+#OtelDeprecatedEvent: #ResolvedEvent & {
 	provenance?: _|_
 	entity_associations?: []
-	deprecated: {reason: "obsoleted", note: #OtelDeprecationText}
+	deprecated: #V2Deprecation & {note: #OtelDeprecationText}
 	attributes: [string]: {
 		type: "string"
 		deprecated?: {reason: "renamed", note: #OtelDeprecationText}
@@ -30,7 +30,7 @@ _otelExactEvents: {
 	_otelDocumentedEvents
 	for id, event in resolvedRegistry.events
 	for field, _ in event if field == "deprecated"
-	if (event & #OtelObsoletedEvent) != _|_ {(id): event & #OtelObsoletedEvent}
+	if (event & #OtelDeprecatedEvent) != _|_ {(id): event & #OtelDeprecatedEvent}
 }
 
 #OtelEventBody: {
@@ -41,16 +41,17 @@ _otelExactEvents: {
 			text: error("unsupported OTel event Markdown field \(field) for \(current.name)")
 		}
 	}
-	let obsolete = [for field, item in current if field == "deprecated" {
-		item & {reason: "obsoleted", note: #OtelDeprecationText}
+	let retired = [for field, item in current if field == "deprecated" {
+		item & {note: #OtelDeprecationText}
 	}]
+	let labels = {obsoleted: "Obsoleted", renamed: "Renamed", uncategorized: "Uncategorized"}
 	let status = strings.Join([
-		if len(obsolete) > 0 {_otelDeprecatedBadge + " "},
+		if len(retired) > 0 {_otelDeprecatedBadge + " "},
 		_otelSpanBadges[current.stability],
-		for item in obsolete {"<br>**Obsoleted:** \(item.note)"},
+		for item in retired {"<br>**\(labels[item.reason]):** \(item.note)"},
 	], "")
 	let table = (#OtelSignalAttributeTable & {
-		allowRenamed: len(obsolete) > 0
+		allowRenamed: len(retired) > 0
 		input:        current.attributes
 		tableScope:   "event.\(current.name)"
 	}).text

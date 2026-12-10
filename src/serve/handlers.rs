@@ -369,7 +369,7 @@ pub async fn filter_registry(
 #[utoipa::path(
     get,
     path = "/api/v1/registry/projection/{name}",
-    params(("name" = String, Path, description = "Projection name (schema-url or event-summary)")),
+    params(("name" = String, Path, description = "Projection name (schema-url, event-summary, or metric-inventory)")),
     responses(
         (status = 200, description = "Named projection", body = serde_json::Value),
         (status = 404, description = "Unknown projection")
@@ -384,6 +384,7 @@ pub async fn project_registry(
         match name.as_str() {
             "schema-url" => return Json(&projections.schema_url).into_response(),
             "event-summary" => return Json(&projections.event_summary).into_response(),
+            "metric-inventory" => return Json(&projections.metric_inventory).into_response(),
             _ => {}
         }
     }

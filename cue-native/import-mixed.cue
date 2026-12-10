@@ -15,6 +15,7 @@ import (
 	stability: "stable" | "development"
 	brief:     string & !=""
 	note?:     string
+	role?:     #LegacyAttributeRole
 	examples?: (#TypedAttributeExamples & {kind: type}).value
 }
 #LegacyGroupBase: {
@@ -63,7 +64,8 @@ import (
 #LegacyPublicAttributeGroup: #LegacyPublicGroupDefinition | #LegacyPublicGroupExtension
 #LegacyMetricGroup: {
 	#LegacyGroupBase
-	type: "metric"
+	type:         "metric"
+	annotations?: #MetricPolicyAnnotations
 	entity_associations?: [...string & !=""]
 	note?:       string
 	metric_name: string & !=""
@@ -104,17 +106,12 @@ import (
 	attributes: *[] | [...#MixedAttributeReference]
 }
 
-// V1 roles, not requirements or attribute names, declare identity.
-// No identifying roles means stock conversion demotes the entity to a public
-// attribute group. This focused importer refuses that different shape.
-#LegacyEntityIdentityRef: {
+// V1 roles, not requirements or attribute names, declare identity. A role
+// on the bound use overrides the role on its (unique) V1 definition.
+#LegacyAttributeRole: "identifying" | "descriptive"
+#LegacyEntityRef: {
 	ref:                string & !=""
-	role:               "identifying"
-	requirement_level?: "required"
-}
-#LegacyEntityDescriptionRef: {
-	ref:                string & !=""
-	role?:              "descriptive"
+	role?:              #LegacyAttributeRole
 	requirement_level?: #Requirement
 	note?:              string
 	examples?:          #Examples
@@ -124,7 +121,43 @@ import (
 	type:  "entity"
 	name:  string & !=""
 	note?: string
-	attributes: [#LegacyEntityIdentityRef | #LegacyEntityDescriptionRef, ...(#LegacyEntityIdentityRef | #LegacyEntityDescriptionRef)]
+	attributes: [#LegacyEntityRef, ...#LegacyEntityRef]
+}
+#LegacyEntityBinding: {
+	authored: #LegacyEntityRef
+	definitionRoles: [string]: #LegacyAttributeRole
+	let key = authored.ref
+	let roles = [for k, role in authored if k == "role" {role}]
+	let inherited = [for k, role in definitionRoles if k == key {role}]
+	isIdentifying: list.Concat([roles, inherited, ["descriptive"]])[0] == "identifying"
+	// Preserve the earlier fail-closed rule for roleful binding metadata the
+	// scoped identity projection does not represent.
+	if isIdentifying {
+		identityRef: {
+			ref: key
+			for k, value in authored if k == "requirement_level" && value != "required" {
+				ref: error("unsupported V1 identifying attribute requirement for \(key)")
+			}
+			if len([for k, _ in authored if k == "note" || k == "examples" {k}]) > 0 {
+				ref: error("unsupported V1 identifying attribute overlay for \(key)")
+			}
+		}
+	}
+	projected: {for k, v in authored if k != "role" {(k): v}}
+}
+#LegacyEntityShape: {
+	entity: #LegacyEntityGroup
+	definitionRoles: [string]: #LegacyAttributeRole
+	// Only the exact base ID/name relationship is admitted.
+	baseType: entity.name & strings.TrimPrefix(entity.id, "entity.")
+	let roleIndex = definitionRoles
+	let bindings = [for use in entity.attributes {
+		#LegacyEntityBinding
+		authored:        use
+		definitionRoles: roleIndex
+	}]
+	identity: [for binding in bindings if binding.isIdentifying {binding.identityRef}]
+	description: [for binding in bindings if !binding.isIdentifying {binding.projected}]
 }
 #LegacyGroup: *#LegacyAttributeGroup | #LegacyPublicAttributeGroup | #LegacyMetricGroup | #LegacySpanGroup | #LegacyEventGroup | #LegacyEntityGroup
 #LegacySource: {
@@ -188,13 +221,13 @@ _mixedInputs: [
 		versions: [for k, v in document[0] if k == "file_format" {v}]
 	},
 ]
-_mixedRetainsLegacyDisplayName: *false | true
+_mixedRetainsAuthoredSources: *false | true
 _mixedLegacyDisplayNames: [
 	for input in _mixedInputs
 	for k, groups in input.definition if k == "groups"
 	for group in groups for key, _ in group if key == "display_name" {group.id},
 ]
-if len(_mixedLegacyDisplayNames) > 0 && !_mixedRetainsLegacyDisplayName {
+if len(_mixedLegacyDisplayNames) > 0 && !_mixedRetainsAuthoredSources {
 	_mixedDisplayNameLoss: error("V1 attribute group display_name is source-only; rerun with --with-sources")
 }
 _mixedPaths: [for input in _mixedInputs {input.path}] & list.UniqueItems()
@@ -203,6 +236,51 @@ _legacyIDs: [
 	for field, groups in input.definition if field == "groups"
 	for group in groups {group.id},
 ] & list.MinItems(1) & list.UniqueItems()
+// Record authored roles from the V1 definition, independently of V2
+// canonical attributes, which do not carry these authoring fields.
+_legacyDefinitionRoleRows: [
+	for input in _mixedInputs
+	for field, groups in input.definition if field == "groups"
+	for group in groups if group.type == "attribute_group"
+	for key, attrs in group if key == "attributes"
+	for attr in attrs for field, role in attr if field == "role" {
+		key:   attr.id
+		value: role
+	},
+]
+_legacyDefinitionRoles: {
+	for row in _legacyDefinitionRoleRows {(row.key): row.value}
+}
+_legacyAuthoredRolePath: [
+	for input in _mixedInputs
+	for field, groups in input.definition if field == "groups"
+	for group in groups if group.type == "attribute_group" || group.type == "entity"
+	for key, attrs in group if key == "attributes"
+	for attr in attrs for field, _ in attr if field == "role" {input.path},
+]
+if len(_legacyAuthoredRolePath) > 0 && !_mixedRetainsAuthoredSources {
+	_mixedRoleLoss: error("V1 attribute role is source-only; rerun with --with-sources")
+}
+_legacyEntityShapes: {
+	for input in _mixedInputs
+	for field, groups in input.definition if field == "groups"
+	for i, group in groups if group.type == "entity" {
+		(group.id): #LegacyEntityShape & {
+			entity:          input.validated.groups[i]
+			definitionRoles: _legacyDefinitionRoles
+		}
+	}
+}
+_legacyDemotions: [
+	for input in _mixedInputs
+	for field, groups in input.definition if field == "groups"
+	for group in groups if group.type == "entity"
+	if len(_legacyEntityShapes[group.id].identity) == 0 {
+		code:        "EntityConvertedToAttributeGroup"
+		group_id:    group.id
+		source_path: input.path
+	},
+]
 // V1 extends is resolved against the exact raw ID, not a normalized alias.
 _legacyPublicGroups: {
 	for input in _mixedInputs
@@ -238,10 +316,10 @@ _normalizedSources: [
 				for group in file.groups if group.type == "attribute_group"
 				for attribute in group.attributes for field, id in attribute if field == "id" {
 					key: id
-					for k, v in attribute if k != "id" && k != "requirement_level" {(k): v}
+					for k, v in attribute if k != "id" && k != "requirement_level" && k != "role" {(k): v}
 				},
 			]
-			attribute_groups: [
+			attribute_groups: list.Concat([[
 				for i, rawGroup in input.definition.groups for flag, visibility in rawGroup if flag == "visibility" && visibility == "public" {
 					let group = file.groups[i] & #LegacyPublicAttributeGroup
 					id:         strings.TrimPrefix(group.id, "attribute_group.")
@@ -260,25 +338,27 @@ _normalizedSources: [
 						}],
 					])
 				},
-			]
-			entities: [
-				for group in file.groups if group.type == "entity" {
-					let entity = group & #LegacyEntityGroup
-
-					// Only the unambiguous exact base ID/name relationship is
-					// admitted; other aliases need a separate stock oracle.
-					type: entity.name & strings.TrimPrefix(entity.id, "entity.")
+			], [
+				for entity in file.groups if entity.type == "entity"
+				let shape = _legacyEntityShapes[entity.id]
+				if len(shape.identity) == 0 && shape.baseType != "" {
+					// Stock preserves the raw ID, not the entity name.
+					// import-v2's list uniqueness rejects normalized
+					// public-group collisions before any output.
+					id:         entity.id
+					visibility: "public"
 					for k, v in entity if k == "brief" || k == "note" || k == "stability" {(k): v}
-					identity: [
-						for attr in entity.attributes if (attr & #LegacyEntityIdentityRef) != _|_ {
-							for key, _ in attr if key == "role" {ref: attr.ref}
-						},
-					]
-					description: [
-						for attr in entity.attributes if (attr & #LegacyEntityDescriptionRef) != _|_ {
-							for k, v in attr if k != "role" {(k): v}
-						},
-					]
+					attributes: shape.description
+				},
+			]])
+			entities: [
+				for entity in file.groups if entity.type == "entity"
+				let shape = _legacyEntityShapes[entity.id]
+				if len(shape.identity) > 0 {
+					type: shape.baseType
+					for k, v in entity if k == "brief" || k == "note" || k == "stability" {(k): v}
+					identity:    shape.identity
+					description: shape.description
 				},
 			]
 			metrics: [
@@ -319,7 +399,10 @@ source: {
 // The snapshot is an opt-in sidecar for retaining authored distinctions that
 // cannot be recovered from a package (such as source files and V1 group IDs).
 let canonicalInput = registry
-mixedImport: registry: canonicalInput
+mixedImport: {
+	registry: canonicalInput
+	if len(_legacyDemotions) > 0 {mixedImportDiagnostics: _legacyDemotions}
+}
 mixedImportWithSources: mixedImport & {
 	mixedInputSources: [for source in _mixedInputs {
 		path:       source.path

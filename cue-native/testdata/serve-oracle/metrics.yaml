@@ -1,0 +1,34 @@
+file_format: definition/2
+attributes:
+  - key: app.region
+    type: string
+    stability: stable
+    brief: Deployment region.
+    examples: eu
+metrics:
+  - name: app.throughput
+    instrument: gauge
+    stability: development
+    unit: "1/s"
+    brief: Request throughput.
+  - name: app.requests
+    instrument: counter
+    stability: stable
+    unit: "{request}"
+    brief: Completed requests.
+    attributes:
+      - ref: app.status
+        requirement_level: required
+      - ref: app.region
+        requirement_level: required
+  - name: app.duration
+    instrument: histogram
+    stability: stable
+    unit: s
+    brief: Request duration.
+    attributes:
+      - ref: app.status
+        requirement_level:
+          conditionally_required: If the request completed.
+      - ref: app.region
+        requirement_level: recommended
