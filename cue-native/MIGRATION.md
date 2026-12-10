@@ -18,13 +18,13 @@ their semantic-convention decisions to CUE where they actually consume them.
 | `weaver registry stats` | Partial | CUE v2 metric, span, and event fixtures across output formats. Re-audit on a complete real registry. |
 | `weaver registry update-markdown` | Partial | Exact metric markers and opt-in span attribute references share generated CUE blocks. Other markers, legacy arguments, jq queries, and broad downstream parity remain. |
 | `weaver registry json-schema` | Rust schema output | Preserve diagnostic/config/registry schema output and verify it against the new authoritative CUE contract. |
-| `weaver registry diff` | Partial | Local v2 JSON and built-in Markdown reports cover add/remove/deprecation with deterministic ordering. Local public group identities use the same subject projection. Dependency-backed inputs, deeper group comparisons, ANSI, and custom formats remain. |
-| `weaver registry emit` | Partial; Rust transport | Opt-in CUE input reaches the existing SDK. Stock stdout parity covers event and histogram examples and refusal before emission. Span and OTLP endpoint parity still need qualification. |
-| `weaver registry live-check` | Rust effects, legacy input | Keep receiver/transport; verify checks consume CUE declarations and preserve findings. |
+| `weaver registry diff` | Partial | Local v2 JSON and built-in Markdown, ANSI, and ANSI summary reports cover add/remove/deprecation with deterministic ordering. Local public group identities use the same subject projection. Dependency-backed inputs, deeper group comparisons and custom formats remain. |
+| `weaver registry emit` | Partial; Rust transport | Opt-in CUE input reaches the existing SDK. Stock stdout parity covers event, histogram, and span examples. Local gRPC validates exact log attributes and no output on invalid input. Broader transport paths remain. |
+| `weaver registry live-check` | Partial; Rust effects | CUE-backed local JSON replay matches stock span findings and scoped filtering. Live network mode, broader signals, advice, and custom formats remain. |
 | `weaver registry mcp` | Rust effects, legacy input | Keep MCP protocol; compare query and generation results using the same CUE registry. |
 | `weaver registry infer` | Rust effects, legacy output | Compare inferred conventions and errors, and validate their CUE representation. |
 | `weaver registry package` | Partial | Pinned CUE v2 dependency, signal, override, provenance, and exact published event-parent fixtures. General graphs, other imports, rich attributes, and full policy gate remain. |
-| `weaver diagnostic` | Partial | Bundled lowercase JSON diagnostics use typed host serialization. Custom JSON and other formats retain the template path; audit before retirement. |
+| `weaver diagnostic` | Partial | Bundled lowercase JSON and common ANSI diagnostics use typed host serialization. Custom templates, complex ANSI policy context, and other formats remain. |
 | `weaver diagnostic init` | Rust host, legacy assets | Verify bundled diagnostic assets match the final formatter. |
 | `weaver completion` | Rust host | Regenerate and verify against the final command surface. |
 | `weaver serve` | Experimental Rust service, legacy input | Verify the CUE data path for registry browse/query/generation or document any intentional scope change. |
@@ -35,6 +35,13 @@ their semantic-convention decisions to CUE where they actually consume them.
 Extend it for rich attributes, groups, broader dependency graphs, and
 refinements before using those features in downstream commands. Keep telemetry
 observations and public schema formats as separate boundary types.
+
+The isolated CUE dependency selection kernel distinguishes manifest edges
+from selected wire closure and matches nested stock fixtures. It does not
+yet drive the canonical resolver. The mixed YAML importer normalizes a
+bounded local V1/V2 attributes-and-metrics subset through the same CUE
+type and resolution path as V2. Unsupported legacy constructs fail rather
+than being dropped.
 
 ## Release gates
 

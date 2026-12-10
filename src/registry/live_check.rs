@@ -4,22 +4,29 @@
 //! - Comparing it to a semantic convention registry.
 //! - Running built-in and custom policies to provide advice on how to improve the telemetry.
 
+use std::collections::BTreeMap;
+use std::fs;
 use std::net::{IpAddr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::http::Uri;
 
 use clap::Args;
 use include_dir::{include_dir, Dir};
+use serde::Deserialize;
 use serde_json::Value;
 
 use log::info;
 use weaver_common::diagnostic::{DiagnosticMessage, DiagnosticMessages};
 use weaver_common::vdir::{VirtualDirectoryLoader, VirtualDirectoryPath};
 use weaver_common::{log_info, log_success, log_warn};
-use weaver_config::{FailOnLevel, WeaverConfig};
+use weaver_config::live_check::{LiveCheckConfig, LiveCheckOtlpConfig, MatcherSampleType};
+use weaver_config::{CommandConfig, FailOnLevel, WeaverConfig};
 use weaver_emit::DEFAULT_OTLP_ENDPOINT;
+use weaver_forge::v2::attribute::Attribute;
+use weaver_forge::v2::registry::{ForgeResolvedRegistry, Refinements, Registry};
+use weaver_forge::v2::span::{Span, SpanAttribute, SpanRefinement};
 use weaver_forge::{OutputProcessor, OutputTarget};
 use weaver_live_check::advice::{
     Advisor, DeprecatedAdvisor, EnumAdvisor, RegoAdvisor, StabilityAdvisor, TypeAdvisor,
@@ -35,7 +42,11 @@ use weaver_live_check::{
     LiveCheckStatistics, Sample, VersionedRegistry,
 };
 use weaver_macros::weaver_command;
+use weaver_semconv::schema_url::SchemaUrl;
+use weaver_semconv::v2::attribute::RequirementLevel;
+use weaver_semconv::v2::signal_id::SignalId;
 
+use crate::registry::cue::{cue_error, guard_cue_registry, CueRegistry};
 use crate::registry::generate::{generate_params_shared, parse_key_val};
 use crate::registry::{load_config, resolve_advice_policies, PolicyArgs, RegistryArgs};
 use crate::weaver::WeaverEngine;
@@ -96,6 +107,14 @@ pub struct RegistryLiveCheckArgs {
     #[command(flatten)]
     #[shared(registry)]
     registry: RegistryArgs,
+
+    /// Standalone CUE source for local JSON span replay (repeat for multiple files).
+    #[arg(long, conflicts_with = "registry")]
+    cue_file: Option<Vec<PathBuf>>,
+
+    /// Acknowledge that CUE replay omits bundled and custom Rego live advice.
+    #[arg(long, requires = "cue_file")]
+    cue_skip_live_advice: bool,
 
     /// Policy parameters
     #[command(flatten)]
@@ -324,6 +343,186 @@ fn unseen_summary(unseen: &[&str]) -> String {
     }
 }
 
+// The Forge span-attribute serde shape flattens strict nested structs and
+// is not self-deserializable. Use an explicit transport shape for bindings.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CueReplayRegistry {
+    schema_url: SchemaUrl,
+    attributes: Vec<Attribute>,
+    spans: Vec<CueReplaySpan>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CueReplaySpan {
+    id: SignalId,
+    span: Span,
+    attributes: Vec<CueReplayBinding>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CueReplayBinding {
+    base: Attribute,
+    requirement_level: RequirementLevel,
+    sampling_relevant: Option<bool>,
+}
+
+impl From<CueReplayRegistry> for ForgeResolvedRegistry {
+    fn from(input: CueReplayRegistry) -> Self {
+        let (spans, aliases) = input
+            .spans
+            .into_iter()
+            .map(|item| {
+                let mut span = item.span;
+                span.attributes = item
+                    .attributes
+                    .into_iter()
+                    .map(|attr| SpanAttribute {
+                        base: attr.base,
+                        requirement_level: attr.requirement_level,
+                        sampling_relevant: attr.sampling_relevant,
+                    })
+                    .collect();
+                let alias = SpanRefinement {
+                    id: item.id,
+                    span: span.clone(),
+                };
+                (span, alias)
+            })
+            .unzip();
+        ForgeResolvedRegistry {
+            schema_url: input.schema_url.clone(),
+            registry: Registry {
+                attributes: input.attributes,
+                attribute_groups: Vec::new(),
+                metrics: Vec::new(),
+                spans,
+                events: Vec::new(),
+                entities: Vec::new(),
+            },
+            refinements: Refinements {
+                metrics: Vec::new(),
+                spans: aliases,
+                events: Vec::new(),
+                entities: Vec::new(),
+            },
+            dependencies: BTreeMap::new(),
+            dependency_graph: BTreeMap::from([(input.schema_url, Vec::new())]),
+        }
+    }
+}
+
+fn cue_replay_registry(
+    args: &RegistryLiveCheckArgs,
+    cmd: &CommandConfig<LiveCheckConfig>,
+    cfg: Option<&WeaverConfig>,
+    input_source: &InputSource,
+    input_format: &InputFormat,
+) -> Result<Option<ForgeResolvedRegistry>, DiagnosticMessages> {
+    let Some(files) = &args.cue_file else {
+        return Ok(None);
+    };
+    if !args.cue_skip_live_advice {
+        return Err(cue_error("CUE replay requires --cue-skip-live-advice"));
+    }
+    guard_cue_registry(
+        files,
+        None,
+        cmd.registry.v2,
+        &cmd.policy,
+        &args.registry,
+        &args.policy,
+        cfg,
+    )?;
+    if args.policy.policies.is_some()
+        || args.policy.policy_timeout.is_some()
+        || cmd.policy.display_policy_coverage
+        || cfg.is_some_and(|c| {
+            c.policy.paths.is_some()
+                || c.policy.timeout.is_some()
+                || c.policy.finding_filters.is_some()
+        })
+    {
+        return Err(cue_error(
+            "CUE replay does not accept legacy registry policies",
+        ));
+    }
+    let config = &cmd.config;
+    if config.advice_policies.is_some()
+        || config.advice_data.is_some()
+        || config.advice_preprocessor.is_some()
+    {
+        return Err(cue_error(
+            "CUE replay does not accept legacy live advice options",
+        ));
+    }
+    if cmd.registry.include_unreferenced
+        || cmd.registry.follow_symlinks
+        || !cmd.resolve.schema_url_overrides.is_empty()
+    {
+        return Err(cue_error(
+            "CUE replay does not accept legacy resolution options",
+        ));
+    }
+    if config.emit.otlp_logs
+        || config.emit.otlp_logs_stdout
+        || config.emit.otlp_logs_endpoint.is_some()
+    {
+        return Err(cue_error("CUE replay does not emit OTLP logs"));
+    }
+    if config.otlp != LiveCheckOtlpConfig::default()
+        || args.otlp_grpc_address.is_some()
+        || args.otlp_grpc_port.is_some()
+        || args.otlp_http_port.is_some()
+        || args.admin_port.is_some()
+        || args.inactivity_timeout.is_some()
+    {
+        return Err(cue_error(
+            "CUE replay does not accept OTLP listener options",
+        ));
+    }
+    if !config.format.eq_ignore_ascii_case("json")
+        || config.output.is_some()
+        || args.templates.is_some()
+        || config.templates != Path::new("live_check_templates")
+        || args.params.is_some()
+        || args.param.is_some()
+    {
+        return Err(cue_error(
+            "CUE replay requires built-in JSON on stdout without templates",
+        ));
+    }
+    if config
+        .matchers
+        .iter()
+        .any(|rule| rule.sample_type != MatcherSampleType::Span)
+    {
+        return Err(cue_error("CUE replay supports only span matchers"));
+    }
+    let (InputSource::File(path), InputFormat::Json) = (input_source, input_format) else {
+        return Err(cue_error("CUE replay requires a local JSON sample file"));
+    };
+    if !fs::metadata(path)
+        .map_err(|e| cue_error(format!("could not read sample file {path:?}: {e}")))?
+        .is_file()
+    {
+        return Err(cue_error("CUE replay requires a regular JSON sample file"));
+    }
+    let registry = CueRegistry::snapshot(
+        files,
+        None,
+        &[(
+            "live_check.cue",
+            include_str!("../../cue-native/live-check.cue"),
+        )],
+    )?;
+    let _ = registry.validate()?;
+    let input: CueReplayRegistry = registry.export("liveCheckRegistry")?;
+    Ok(Some(input.into()))
+}
+
 /// Perform a live check on sample data by comparing it to a semantic convention registry.
 pub(crate) fn command(
     args: &RegistryLiveCheckArgs,
@@ -333,7 +532,11 @@ pub(crate) fn command(
     let mut exit_code = 0;
 
     let cmd_config = load_config(args, cfg)?;
-    let config = cmd_config.config;
+    let config = &cmd_config.config;
+    let input_source = InputSource::from(config.input_source.clone());
+    let input_format = InputFormat::from(config.input_format.clone());
+    let cue_registry = cue_replay_registry(args, &cmd_config, cfg, &input_source, &input_format)?;
+    let cue_replay = cue_registry.is_some();
     let registry_args = cmd_config.registry;
     let policy_args = cmd_config.policy;
 
@@ -342,9 +545,6 @@ pub(crate) fn command(
             error: "--fail-on-coverage-below needs statistics; remove --no-stats.".to_owned(),
         }));
     }
-
-    let input_source = InputSource::from(config.input_source.clone());
-    let input_format = InputFormat::from(config.input_format.clone());
 
     // Detect --output http mode
     let is_http_output = config
@@ -367,33 +567,34 @@ pub(crate) fn command(
     let mut output = OutputProcessor::new(
         &config.format,
         "live_check",
-        Some(&DEFAULT_LIVE_CHECK_TEMPLATES),
-        Some(config.templates.clone()),
+        (!cue_replay).then_some(&DEFAULT_LIVE_CHECK_TEMPLATES),
+        (!cue_replay).then(|| config.templates.clone()),
         target,
         generate_params_shared(&args.param, &args.params)?,
     )?;
 
     info!("Weaver Registry Live Check");
 
-    // Prepare the registry
-    info!("Resolving registry `{}`", registry_args.registry);
-
     let mut diag_msgs = DiagnosticMessages::empty();
-    let weaver = WeaverEngine::new(
-        &registry_args,
-        &policy_args,
-        &cmd_config.resolve,
-        vdir_loader,
-    );
-    let resolved_registry = weaver.load_and_resolve_main(&mut diag_msgs)?;
-    let registry = match resolved_registry {
-        crate::weaver::Resolved::V2(resolved_v2) => {
-            resolved_v2.check_after_resolution_policy(&mut diag_msgs)?;
-            VersionedRegistry::V2(Box::new(resolved_v2.into_template_schema()))
-        }
-        crate::weaver::Resolved::V1(resolved_v1) => {
-            resolved_v1.check_after_resolution_policy(&mut diag_msgs)?;
-            VersionedRegistry::V1(Box::new(resolved_v1.into_template_schema()))
+    let registry = if let Some(registry) = cue_registry {
+        VersionedRegistry::V2(Box::new(registry))
+    } else {
+        info!("Resolving registry `{}`", registry_args.registry);
+        let weaver = WeaverEngine::new(
+            &registry_args,
+            &policy_args,
+            &cmd_config.resolve,
+            vdir_loader,
+        );
+        match weaver.load_and_resolve_main(&mut diag_msgs)? {
+            crate::weaver::Resolved::V2(resolved_v2) => {
+                resolved_v2.check_after_resolution_policy(&mut diag_msgs)?;
+                VersionedRegistry::V2(Box::new(resolved_v2.into_template_schema()))
+            }
+            crate::weaver::Resolved::V1(resolved_v1) => {
+                resolved_v1.check_after_resolution_policy(&mut diag_msgs)?;
+                VersionedRegistry::V1(Box::new(resolved_v1.into_template_schema()))
+            }
         }
     };
     // Create the live checker with advisors
@@ -410,29 +611,31 @@ pub(crate) fn command(
 
     live_checker.set_coverage(&config.coverage)?;
 
-    let (advice_policies, _advice_policies_dirs) = resolve_advice_policies(
-        config.advice_policies.as_deref().unwrap_or_default(),
-        vdir_loader,
-    )?;
+    if !cue_replay {
+        let (advice_policies, _advice_policies_dirs) = resolve_advice_policies(
+            config.advice_policies.as_deref().unwrap_or_default(),
+            vdir_loader,
+        )?;
 
-    let advice_data_dir = vdir_loader
-        .open_opt(config.advice_data.as_ref())
-        .map_err(DiagnosticMessages::from_error)?;
+        let advice_data_dir = vdir_loader
+            .open_opt(config.advice_data.as_ref())
+            .map_err(DiagnosticMessages::from_error)?;
 
-    let data_pattern = advice_data_dir
-        .as_ref()
-        .map(|v| v.path_str().map(ToOwned::to_owned))
-        .transpose()
-        .map_err(DiagnosticMessages::from_error)?;
+        let data_pattern = advice_data_dir
+            .as_ref()
+            .map(|v| v.path_str().map(ToOwned::to_owned))
+            .transpose()
+            .map_err(DiagnosticMessages::from_error)?;
 
-    let rego_advisor = RegoAdvisor::new(
-        &live_checker,
-        &advice_policies,
-        &config.advice_preprocessor,
-        &data_pattern,
-    )?
-    .with_policy_timeout(policy_args.timeout.as_duration());
-    live_checker.add_advisor(Box::new(rego_advisor));
+        let rego_advisor = RegoAdvisor::new(
+            &live_checker,
+            &advice_policies,
+            &config.advice_preprocessor,
+            &data_pattern,
+        )?
+        .with_policy_timeout(policy_args.timeout.as_duration());
+        live_checker.add_advisor(Box::new(rego_advisor));
+    }
 
     // Prepare the ingester
     let mut listener: Option<ListenerHandle> = None;
@@ -471,6 +674,22 @@ pub(crate) fn command(
             listener = Some(handle);
             iter
         }
+    };
+
+    let ingester: Box<dyn Iterator<Item = Sample>> = if cue_replay {
+        let mut samples = Vec::new();
+        for sample in ingester {
+            if !matches!(&sample, Sample::Span(span) if span.span_events.is_empty() && span.span_links.is_empty())
+            {
+                return Err(cue_error(
+                    "CUE replay supports only spans without events or links",
+                ));
+            }
+            samples.push(sample);
+        }
+        Box::new(samples.into_iter())
+    } else {
+        ingester
     };
 
     // Create Tokio runtime if OTLP log emission is enabled

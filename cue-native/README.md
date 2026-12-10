@@ -110,6 +110,16 @@ the normalized finding against Weaver 0.29.0 running its existing Rego rule.
 ./cue-native/test-policy.sh
 ```
 
+## Import a bounded mixed V1/V2 registry
+
+`./cue-native/import-mixed.sh legacy.yaml definition.yaml > registry.cue`
+normalizes supported local attributes and metric declarations to the same
+CUE model. Pass that file with a publication CUE file to the normal native
+check/package CLI. At least one V1 file is required. Unsupported fields
+and duplicate identities fail closed. For local inspection, `--with-sources`
+retains decoded declarations and source paths alongside the normalized
+registry; this is not a byte-preserving YAML rewrite.
+
 ## Emit sample telemetry from a CUE registry
 
 ```sh
@@ -120,8 +130,25 @@ weaver registry emit --v2 --cue-file registry.cue --cue-file publication.cue \
 Use `--cue-policy-file policy.cue` instead of `--skip-policies` to evaluate
 an explicit CUE policy before emitting. Validation and policy failures
 produce no telemetry. The Rust SDK still owns the output and transport;
-stdout fixtures compare event and histogram samples to stock Weaver.
-External OTLP transport and the span path are not yet parity-qualified.
+stdout fixtures compare event, histogram, and span samples to stock Weaver.
+A loopback gRPC test verifies received log content and zero samples for
+invalid input. TLS, other transport variants, and live fleet paths are not
+qualified.
+
+## Replay telemetry against a CUE registry
+
+```sh
+weaver registry live-check --v2 --skip-policies --cue-skip-live-advice \
+    --cue-file registry.cue --cue-file publication.cue \
+    --input-source samples.json --input-format json --format json
+```
+
+This path supports local JSON replay against dependency-free base spans
+with scalar attributes. It uses the Rust replay and built-in checks with
+the CUE registry; matching, scoped findings, and thresholds match the stock
+fixture. It does not load legacy registry policy, live advice, or output
+templates. Unsupported inputs, custom outputs, and network modes are
+refused, not silently redirected to the legacy resolver.
 
 ## Enforce a CUE policy at packaging time
 
@@ -298,7 +325,7 @@ or generated-name uniqueness.
 Enum examples are scalar values or lists of scalars, not a closed choice
 among declared members.
 
-### Generate a v2 JSON or Markdown diff from two CUE registries
+### Generate a v2 diff from two CUE registries
 
 Provide a versioned `publication.schema_url` in each snapshot:
 
@@ -314,11 +341,12 @@ replacement is added. Deleting the signal instead reports removal; it does not
 infer a rename. Same-name changes to fields such as units do not emit generic
 updates, matching stock Weaver 0.29.0. Use `registry check` for compatibility
 policy. Select `--format markdown` for the built-in report, rendered from the
-same CUE changes. CUE gives renamed entries a deterministic identifier order even though they
-do not have a `name` field in the stock report model. With `-o DIRECTORY`,
-the native path writes `diff.json` or `diff.md` without overwriting an existing
-report. Dependency-backed input, attribute groups, ANSI reports, and custom
-templates are outside this slice.
+same CUE changes. Built-in `ansi` (default) and `ansi-stats` use that
+change set too, omitting group rows as stock does. CUE gives renamed entries a
+deterministic identifier order even where stock output order can vary.
+With `-o DIRECTORY`, the native path writes `diff.json`, `diff.md`, or
+`diff.txt` without overwriting an existing report. Dependency-backed input
+and custom templates are outside this slice.
 
 ## Author, import, check, and package local events
 
