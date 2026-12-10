@@ -32,6 +32,14 @@ _otelSpanRequirements: {
 	opt_in: {position: 4, label: "`Opt-In`"}
 }
 
+#OtelTableCell: {
+	input: string
+	let description = strings.Join([
+		for line in strings.Split(input, "\n") let tidy = strings.TrimSpace(line) if tidy != "" {tidy},
+	], "<br>")
+	text: strings.Replace(strings.Replace(strings.Replace(description, "\\|", "\u0000", -1), "|", "\\|", -1), "\u0000", "\\|", -1)
+}
+
 #OtelSpanAttribute: {
 	attribute: {
 		key:               #OtelSpanDocKey
@@ -48,17 +56,21 @@ _otelSpanRequirements: {
 	let a = attribute
 	for field, item in a {
 		if field == "note" && item != "" {
-			row: error("unsupported OTel Markdown attribute note for \(a.key): \(item)")
+			row:          error("unsupported OTel Markdown attribute note for \(a.key): \(item)")
+			namespaceRow: error("unsupported OTel Markdown attribute note for \(a.key): \(item)")
 		}
 		if field == "deprecated" || (field == "sampling_relevant" && item == true) {
-			row: error("unsupported OTel Markdown attribute field \(field) for \(a.key)")
+			row:          error("unsupported OTel Markdown attribute field \(field) for \(a.key)")
+			namespaceRow: error("unsupported OTel Markdown attribute field \(field) for \(a.key)")
 		}
 	}
 	if (a.type & "string") == _|_ {
-		row: error("unsupported OTel Markdown attribute type for \(a.key): expected string")
+		row:          error("unsupported OTel Markdown attribute type for \(a.key): expected string")
+		namespaceRow: error("unsupported OTel Markdown attribute type for \(a.key): expected string")
 	}
 	if (a.requirement_level & string) == _|_ {
-		row: error("unsupported OTel Markdown conditional attribute requirement for \(a.key)")
+		row:          error("unsupported OTel Markdown conditional attribute requirement for \(a.key)")
+		namespaceRow: error("unsupported OTel Markdown conditional attribute requirement for \(a.key)")
 	}
 	let anchor = (#AttributeAnchor & {key: a.key})
 	let display = "`\(a.key)`"
@@ -72,10 +84,7 @@ _otelSpanRequirements: {
 		if upstream == "" {link: display}
 		if upstream != "" {link: "[\(display)](\(upstream))"}
 	}
-	let description = strings.Join([
-		for line in strings.Split(a.brief, "\n") let tidy = strings.TrimSpace(line) if tidy != "" {tidy},
-	], "<br>")
-	let cell = strings.Replace(strings.Replace(strings.Replace(description, "\\|", "\u0000", -1), "|", "\\|", -1), "\u0000", "\\|", -1)
+	let cell = (#OtelTableCell & {input: a.brief}).text
 	let requirement = _otelSpanRequirements[a.requirement_level]
 	let badge = _otelSpanBadges[a.stability]
 	let exampleText = strings.Join([
@@ -87,8 +96,9 @@ _otelSpanRequirements: {
 			strings.Join([for item in examples {"`\(strings.TrimSpace(item & #OtelSpanExample))`"}], "; ") + " "
 		},
 	], "")
-	position: requirement.position
-	row:      "| \(link) | \(badge) | \(requirement.label) | \(a.type) | \(cell) | \(exampleText)|\n"
+	position:     requirement.position
+	row:          "| \(link) | \(badge) | \(requirement.label) | \(a.type) | \(cell) | \(exampleText)|\n"
+	namespaceRow: "| <a id=\"\(anchor.id)\">\(display)</a> | \(badge) | \(a.type) | \(cell) | \(exampleText)|\n"
 }
 
 #OtelSpanBody: {

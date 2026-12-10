@@ -298,6 +298,21 @@ pub fn parse_weaver_snippet_directive(line: &str) -> Result<WeaverGenerateMarkdo
     }
 }
 
+// The CUE package-compatible lane uses an index lookup, not a jq interpreter.
+// Mirror its CUE span-ID scope: ASCII lowercase dot-delimited words with digits.
+pub(crate) fn parse_exact_otel_span_query(query: &str) -> Option<&str> {
+    let id = query
+        .strip_prefix(".registry.spans[] | select(.type == \"")?
+        .strip_suffix("\")")?;
+    id.split('.')
+        .all(|part| {
+            let mut bytes = part.bytes();
+            bytes.next().is_some_and(|b| b.is_ascii_lowercase())
+                && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
+        .then_some(id)
+}
+
 /// Returns the V2 id lookup structure
 pub(crate) fn parse_id_lookup_v2(input: &str) -> Result<IdLookupV2, Error> {
     match parse_id_lookup(input) {

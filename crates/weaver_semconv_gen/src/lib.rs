@@ -214,6 +214,30 @@ pub fn replace_static_snippets(
     contents: &str,
     snippets: &BTreeMap<String, String>,
 ) -> Result<String, Error> {
+    replace_static_snippets_with_mode(contents, snippets, StaticMarkerMode::Semconv)
+}
+
+/// Fill stock package span markers using pre-rendered CUE bodies.
+///
+/// This accepts only a single exact span selection, not arbitrary jq or custom templates.
+pub fn replace_static_otel_span_snippets(
+    contents: &str,
+    snippets: &BTreeMap<String, String>,
+) -> Result<String, Error> {
+    replace_static_snippets_with_mode(contents, snippets, StaticMarkerMode::OtelSpan)
+}
+
+#[derive(Clone, Copy)]
+enum StaticMarkerMode {
+    Semconv,
+    OtelSpan,
+}
+
+fn replace_static_snippets_with_mode(
+    contents: &str,
+    snippets: &BTreeMap<String, String>,
+    mode: StaticMarkerMode,
+) -> Result<String, Error> {
     fn reserved_marker(line: &str) -> Option<&str> {
         let comment = line.trim_start().strip_prefix("<!--")?;
         let keyword = comment
@@ -228,58 +252,63 @@ pub fn replace_static_snippets(
     for line in contents.split_inclusive('\n') {
         let text = line.trim_end_matches(['\r', '\n']);
         let marker = reserved_marker(text);
+        let invalid = || Error::InvalidSnippetHeader {
+            header: text.to_owned(),
+        };
         if opening.is_some() {
-            match marker {
-                Some("endsemconv") if parser::is_semconv_trailer(text) => {
-                    result.push_str(line);
-                    opening = None;
-                }
-                Some(_) => {
-                    return Err(Error::InvalidSnippetHeader {
-                        header: text.to_owned(),
-                    })
-                }
-                None => {}
+            let closes = match (mode, marker) {
+                (StaticMarkerMode::Semconv, Some("endsemconv")) => parser::is_semconv_trailer(text),
+                (StaticMarkerMode::OtelSpan, Some("endweaver")) => parser::is_weaver_trailer(text),
+                _ => false,
+            };
+            if closes {
+                result.push_str(line);
+                opening = None;
+            } else if marker.is_some() {
+                return Err(invalid());
             }
             continue;
         }
         result.push_str(line);
-        match marker {
-            Some("semconv") => {
+        let id = match (mode, marker) {
+            (StaticMarkerMode::Semconv, Some("semconv")) => {
                 let args = parser::parse_markdown_snippet_directive(text)?;
                 if !args.args.is_empty() {
-                    return Err(Error::InvalidSnippetHeader {
-                        header: text.to_owned(),
-                    });
+                    return Err(invalid());
                 }
-                let snippet = snippets.get(&args.id).ok_or_else(|| Error::GroupNotFound {
-                    id: args.id.to_owned(),
-                })?;
-                if !snippet.ends_with('\n')
-                    || snippet.lines().any(|line| reserved_marker(line).is_some())
-                {
-                    return Err(Error::InvalidSnippetHeader {
-                        header: text.to_owned(),
-                    });
-                }
-                if line.ends_with("\r\n") {
-                    result.push_str(&snippet.replace('\n', "\r\n"));
-                } else {
-                    result.push_str(snippet);
-                }
-                opening = Some(text);
+                args.id
             }
-            Some(_) => {
-                return Err(Error::InvalidSnippetHeader {
-                    header: text.to_owned(),
-                })
+            (StaticMarkerMode::OtelSpan, Some("weaver")) => {
+                let args = parser::parse_weaver_snippet_directive(text)?;
+                if args.template.is_some() {
+                    return Err(invalid());
+                }
+                parser::parse_exact_otel_span_query(&args.query)
+                    .ok_or_else(invalid)?
+                    .to_owned()
             }
-            None => {}
+            (_, Some(_)) => return Err(invalid()),
+            (_, None) => continue,
+        };
+        let snippet = snippets.get(&id).ok_or(Error::GroupNotFound { id })?;
+        if !snippet.ends_with('\n') || snippet.lines().any(|line| reserved_marker(line).is_some()) {
+            return Err(invalid());
         }
+        if line.ends_with("\r\n") {
+            result.push_str(&snippet.replace('\n', "\r\n"));
+        } else {
+            result.push_str(snippet);
+        }
+        opening = Some(text);
     }
     if let Some(header) = opening {
-        return Err(Error::UnclosedSemconvSnippet {
-            header: header.to_owned(),
+        return Err(match mode {
+            StaticMarkerMode::Semconv => Error::UnclosedSemconvSnippet {
+                header: header.to_owned(),
+            },
+            StaticMarkerMode::OtelSpan => Error::InvalidSnippetHeader {
+                header: header.to_owned(),
+            },
         });
     }
     Ok(result)

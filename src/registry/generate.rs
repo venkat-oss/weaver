@@ -122,11 +122,104 @@ pub(crate) fn cue_markdown_projections(
     projections
 }
 
+pub(crate) const CUE_OTEL_SPAN_MARKDOWN: &str = "cue-otel-span-markdown";
+
+pub(crate) fn cue_otel_span_projections() -> Vec<(&'static str, &'static str)> {
+    let mut projections = cue_markdown_projections(true);
+    projections.push((
+        "otel_span_markdown.cue",
+        include_str!("../../cue-native/otel-span-markdown.cue"),
+    ));
+    projections
+}
+
 #[derive(Default, serde::Deserialize)]
 struct MarkdownPages {
     attributes: BTreeMap<String, String>,
     metrics: BTreeMap<String, String>,
     index: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct OtelSpanPages {
+    index: String,
+    namespaces: BTreeMap<String, OtelNamespacePages>,
+}
+
+#[derive(serde::Deserialize)]
+struct OtelNamespacePages {
+    readme: String,
+    spans: Option<String>,
+}
+
+struct MarkdownTree {
+    index: Option<(&'static str, String)>,
+    directories: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+fn safe_namespace(key: &str) -> bool {
+    key.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+}
+
+fn compact_markdown_tree(
+    pages: MarkdownPages,
+    include_index: bool,
+) -> Result<MarkdownTree, DiagnosticMessages> {
+    // Treat the projection's keys as data, not arbitrary output paths.
+    if (!include_index && pages.metrics.is_empty())
+        || !pages
+            .attributes
+            .keys()
+            .chain(pages.metrics.keys())
+            .all(|key| safe_namespace(key))
+    {
+        return Err(cue_error(
+            "expected non-empty Markdown with safe namespace names",
+        ));
+    }
+    let directories = [("attributes", pages.attributes), ("metrics", pages.metrics)]
+        .into_iter()
+        .filter(|(_, pages)| !pages.is_empty())
+        .map(|(dir, pages)| {
+            (
+                dir.to_owned(),
+                pages
+                    .into_iter()
+                    .map(|(key, body)| (format!("{key}.md"), body))
+                    .collect(),
+            )
+        })
+        .collect();
+    Ok(MarkdownTree {
+        index: pages.index.map(|body| ("registry.md", body)),
+        directories,
+    })
+}
+
+fn otel_span_markdown_tree(pages: OtelSpanPages) -> Result<MarkdownTree, DiagnosticMessages> {
+    if pages.namespaces.is_empty() || !pages.namespaces.keys().all(|key| safe_namespace(key)) {
+        return Err(cue_error(
+            "expected non-empty OTel span Markdown with safe namespace names",
+        ));
+    }
+    let directories = pages
+        .namespaces
+        .into_iter()
+        .map(|(namespace, page)| {
+            let mut files = BTreeMap::from([("README.md".to_owned(), page.readme)]);
+            if let Some(body) = page.spans {
+                let _ = files.insert("spans.md".to_owned(), body);
+            }
+            (namespace, files)
+        })
+        .collect();
+    Ok(MarkdownTree {
+        index: Some(("README.md", pages.index)),
+        directories,
+    })
 }
 
 #[expect(
@@ -137,36 +230,35 @@ fn generate_cue_markdown(
     files: &[PathBuf],
     policy: Option<&Path>,
     output: &Path,
-    include_index: bool,
+    target: &str,
 ) -> Result<ExitDirectives, DiagnosticMessages> {
-    let projections = cue_markdown_projections(include_index);
+    let include_index = target != "cue-metric-markdown";
+    let otel_span = target == CUE_OTEL_SPAN_MARKDOWN;
+    let projections = if otel_span {
+        let mut projections = cue_otel_span_projections();
+        projections.push((
+            "otel_span_pages.cue",
+            include_str!("../../cue-native/otel-span-pages.cue"),
+        ));
+        projections
+    } else {
+        cue_markdown_projections(include_index)
+    };
     let cue = CueRegistry::snapshot(files, policy, &projections)?;
     let warnings = cue.validate()?;
-    let pages: MarkdownPages = if include_index {
-        cue.export("registryMarkdown")?
+    let tree = if otel_span {
+        otel_span_markdown_tree(cue.export("otelSpanPages")?)?
     } else {
-        MarkdownPages {
-            metrics: cue.export("metricMarkdown")?,
-            ..Default::default()
-        }
+        let pages = if include_index {
+            cue.export("registryMarkdown")?
+        } else {
+            MarkdownPages {
+                metrics: cue.export("metricMarkdown")?,
+                ..Default::default()
+            }
+        };
+        compact_markdown_tree(pages, include_index)?
     };
-    // Treat the projection's keys as data, not arbitrary output paths.
-    if (!include_index && pages.metrics.is_empty())
-        || pages
-            .attributes
-            .keys()
-            .chain(pages.metrics.keys())
-            .any(|key| {
-                !key.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-                    || !key
-                        .bytes()
-                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-            })
-    {
-        return Err(cue_error(
-            "expected non-empty Markdown with safe namespace names",
-        ));
-    }
     let write_error = |path: &Path, error: std::io::Error| Error::OutputWrite {
         path: path.to_path_buf(),
         error: error.to_string(),
@@ -180,18 +272,15 @@ fn generate_cue_markdown(
             .and_then(|mut file| file.write_all(content.as_bytes()))
             .map_err(|e| write_error(path, e))
     };
-    for (subdir, group) in [("attributes", pages.attributes), ("metrics", pages.metrics)] {
-        if group.is_empty() {
-            continue;
-        }
+    for (subdir, pages) in tree.directories {
         let dir = output.join(subdir);
         fs::create_dir(&dir).map_err(|e| write_error(&dir, e))?;
-        for (namespace, content) in group {
-            write_page(&dir.join(format!("{namespace}.md")), &content)?;
+        for (name, body) in pages {
+            write_page(&dir.join(name), &body)?;
         }
     }
-    if let Some(index) = pages.index {
-        write_page(&output.join("registry.md"), &index)?;
+    if let Some((name, body)) = tree.index {
+        write_page(&output.join(name), &body)?;
     }
     log_success(format!("Markdown generated in `{}`", output.display()));
     Ok(ExitDirectives {
@@ -210,7 +299,7 @@ pub(crate) fn command(
     let config = &cmd_config.config;
     if matches!(
         config.target.as_str(),
-        "cue-metric-markdown" | "cue-registry-markdown"
+        "cue-metric-markdown" | "cue-registry-markdown" | CUE_OTEL_SPAN_MARKDOWN
     ) {
         let Some(files) = &config.cue_file else {
             return Err(cue_error(format!("{} requires --cue-file", config.target)));
@@ -236,16 +325,11 @@ pub(crate) fn command(
             &args.policy,
             cfg,
         )?;
-        return generate_cue_markdown(
-            files,
-            cue_policy,
-            &config.output,
-            config.target == "cue-registry-markdown",
-        );
+        return generate_cue_markdown(files, cue_policy, &config.output, &config.target);
     }
     if config.cue_file.is_some() || config.cue_policy_file.is_some() {
         return Err(cue_error(
-            "CUE inputs require cue-metric-markdown or cue-registry-markdown",
+            "CUE inputs require cue-metric-markdown, cue-registry-markdown, or cue-otel-span-markdown",
         ));
     }
     info!(

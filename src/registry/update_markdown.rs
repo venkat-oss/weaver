@@ -5,7 +5,8 @@
 
 use crate::registry::cue::{cue_error, guard_cue_inputs, CueRegistry};
 use crate::registry::generate::{
-    cue_markdown_projections, generate_params_shared, resolve_templates_root,
+    cue_markdown_projections, cue_otel_span_projections, generate_params_shared,
+    resolve_templates_root, CUE_OTEL_SPAN_MARKDOWN,
 };
 use crate::registry::{load_config, RegistryArgs};
 use crate::weaver::WeaverEngine;
@@ -28,7 +29,8 @@ use weaver_forge::file_loader::FileSystemFileLoader;
 use weaver_forge::{OutputProcessor, OutputTarget};
 use weaver_macros::weaver_command;
 use weaver_semconv_gen::{
-    replace_static_snippets, MarkdownSnippetGenerator, SnipperGeneratorV2, SnippetGenerator,
+    replace_static_otel_span_snippets, replace_static_snippets, MarkdownSnippetGenerator,
+    SnipperGeneratorV2, SnippetGenerator,
 };
 
 #[derive(thiserror::Error, Debug, serde::Serialize, Diagnostic)]
@@ -108,16 +110,27 @@ fn update_cue_markdown(
     files: &[PathBuf],
     root: &Path,
     dry_run: bool,
-    include_registry: bool,
+    target: &str,
 ) -> Result<ExitDirectives, DiagnosticMessages> {
-    let projections = cue_markdown_projections(include_registry);
+    let otel_span = target == CUE_OTEL_SPAN_MARKDOWN;
+    let projections = if otel_span {
+        let mut projections = cue_otel_span_projections();
+        projections.push((
+            "otel_span_snippets.cue",
+            include_str!("../../cue-native/otel-span-snippets.cue"),
+        ));
+        projections
+    } else {
+        cue_markdown_projections(target != "cue-metric-markdown")
+    };
     let cue = CueRegistry::snapshot(files, None, &projections)?;
     let warnings = cue.validate()?;
-    let snippets: BTreeMap<String, String> = cue.export(if include_registry {
-        "registrySnippets"
-    } else {
-        "metricSnippets"
-    })?;
+    let expression = match target {
+        CUE_OTEL_SPAN_MARKDOWN => "otelSpanSnippets",
+        "cue-registry-markdown" => "registrySnippets",
+        _ => "metricSnippets",
+    };
+    let snippets: BTreeMap<String, String> = cue.export(expression)?;
 
     let mut edits = Vec::new();
     let mut stale = false;
@@ -142,7 +155,12 @@ fn update_cue_markdown(
             continue;
         }
         let original = fs::read_to_string(path).map_err(|e| with_path(&e))?;
-        let updated = replace_static_snippets(&original, &snippets).map_err(|e| with_path(&e))?;
+        let updated = if otel_span {
+            replace_static_otel_span_snippets(&original, &snippets)
+        } else {
+            replace_static_snippets(&original, &snippets)
+        }
+        .map_err(|e| with_path(&e))?;
         if updated != original {
             if dry_run {
                 stale = true;
@@ -212,14 +230,14 @@ pub(crate) fn command(
         })
     })?;
     if let Some(files) = &config.cue_file {
-        if !matches!(
-            config.target.as_deref(),
-            Some("cue-metric-markdown" | "cue-registry-markdown")
-        ) {
+        let Some(
+            target @ ("cue-metric-markdown" | "cue-registry-markdown" | CUE_OTEL_SPAN_MARKDOWN),
+        ) = config.target.as_deref()
+        else {
             return Err(cue_error(
-                "--cue-file requires --target cue-metric-markdown or cue-registry-markdown",
+                "--cue-file requires --target cue-metric-markdown, cue-registry-markdown, or cue-otel-span-markdown",
             ));
-        }
+        };
         guard_cue_inputs(files, cmd_config.registry.v2, &args.registry, cfg)?;
         if config.templates != "templates"
             || args.templates.is_some()
@@ -236,15 +254,11 @@ pub(crate) fn command(
         if !fs::symlink_metadata(path).map_err(cue_error)?.is_dir() {
             return Err(cue_error("markdown_dir must be a directory, not a symlink"));
         }
-        return update_cue_markdown(
-            files,
-            path,
-            config.dry_run,
-            config.target.as_deref() == Some("cue-registry-markdown"),
-        );
+        return update_cue_markdown(files, path, config.dry_run, target);
     }
-    if let Some(target @ ("cue-metric-markdown" | "cue-registry-markdown")) =
-        config.target.as_deref()
+    if let Some(
+        target @ ("cue-metric-markdown" | "cue-registry-markdown" | CUE_OTEL_SPAN_MARKDOWN),
+    ) = config.target.as_deref()
     {
         return Err(cue_error(format!("{target} requires --cue-file")));
     }
