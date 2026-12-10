@@ -23,9 +23,10 @@ refinementResolved:       _
 	name:               string & !=""
 	brief:              string & !=""
 	note?:              string
-	stability:          "stable" | "development"
+	stability:          #EventStability
 	requirement_level?: #SignalRequirement
 	deprecated?:        #V2Deprecation
+	annotations?:       #EventAnnotations
 	attributes?: [#EventRefinementBindingWire, ...#EventRefinementBindingWire]
 	provenance?: #EventRefinementProvenanceWire
 }

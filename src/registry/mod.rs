@@ -445,6 +445,27 @@ pub(crate) fn apply_template_config(
     }
 }
 
+impl RegistrySubCommand {
+    /// The CLI must preflight the effective diagnostic renderer before dispatch.
+    pub(crate) fn diagnostic_args(&self) -> &crate::DiagnosticArgs {
+        match self {
+            Self::Check(args) => &args.diagnostic,
+            Self::Generate(args) => &args.diagnostic,
+            Self::Stats(args) => &args.diagnostic,
+            Self::Resolve(args) => &args.diagnostic,
+            Self::Search(args) => &args.diagnostic,
+            Self::UpdateMarkdown(args) => &args.diagnostic,
+            Self::JsonSchema(args) => &args.diagnostic,
+            Self::Diff(args) => &args.diagnostic,
+            Self::LiveCheck(args) => &args.diagnostic,
+            Self::Emit(args) => &args.diagnostic,
+            Self::Mcp(args) => &args.diagnostic,
+            Self::Infer(args) => &args.diagnostic,
+            Self::Package(args) => &args.diagnostic,
+        }
+    }
+}
+
 /// Manage a semantic convention registry and return the exit code.
 ///
 /// The dispatcher in `main.rs` loads `.weaver.toml` (via the global
@@ -455,60 +476,25 @@ pub fn semconv_registry(
     cfg: Option<&weaver_config::WeaverConfig>,
     vdir_loader: &VirtualDirectoryLoader,
 ) -> CmdResult {
-    match &command.command {
-        RegistrySubCommand::Check(args) => CmdResult::new(
-            check::command(args, cfg, vdir_loader),
-            args.diagnostic.to_effective(cfg),
-        ),
-        RegistrySubCommand::Generate(args) => CmdResult::new(
-            generate::command(args, cfg, vdir_loader),
-            args.diagnostic.to_effective(cfg),
-        ),
-        RegistrySubCommand::Stats(args) => CmdResult::new(
-            stats::command(args, cfg, vdir_loader),
-            args.diagnostic.to_effective(cfg),
-        ),
-        RegistrySubCommand::Resolve(args) => CmdResult::new(
-            resolve::command(args, cfg, vdir_loader),
-            args.diagnostic.to_effective(cfg),
-        ),
-        RegistrySubCommand::Search(args) => CmdResult::new(
-            search::command(args, cfg, vdir_loader),
-            args.diagnostic.to_effective(cfg),
-        ),
-        RegistrySubCommand::UpdateMarkdown(args) => CmdResult::new(
-            update_markdown::command(args, cfg, vdir_loader),
-            args.diagnostic.to_effective(cfg),
-        ),
-        RegistrySubCommand::JsonSchema(args) => CmdResult::new(
-            json_schema::command(args, cfg, vdir_loader),
-            args.diagnostic.to_effective(cfg),
-        ),
-        RegistrySubCommand::Diff(args) => CmdResult::new(
-            diff::command(args, cfg, vdir_loader),
-            args.diagnostic.to_effective(cfg),
-        ),
-        RegistrySubCommand::LiveCheck(args) => CmdResult::new(
-            live_check::command(args, cfg, vdir_loader),
-            args.diagnostic.to_effective(cfg),
-        ),
-        RegistrySubCommand::Emit(args) => CmdResult::new(
-            emit::command(args, cfg, vdir_loader),
-            args.diagnostic.to_effective(cfg),
-        ),
-        RegistrySubCommand::Mcp(args) => CmdResult::new(
-            mcp::command(args, cfg, vdir_loader),
-            args.diagnostic.to_effective(cfg),
-        ),
-        RegistrySubCommand::Infer(args) => CmdResult::new(
-            infer::command(args, cfg, vdir_loader),
-            args.diagnostic.to_effective(cfg),
-        ),
-        RegistrySubCommand::Package(args) => CmdResult::new(
-            package::command(args, cfg, vdir_loader),
-            args.diagnostic.to_effective(cfg),
-        ),
-    }
+    let diagnostic = command.command.diagnostic_args().to_effective(cfg);
+    let result = match &command.command {
+        RegistrySubCommand::Check(args) => check::command(args, cfg, vdir_loader),
+        RegistrySubCommand::Generate(args) => generate::command(args, cfg, vdir_loader),
+        RegistrySubCommand::Stats(args) => stats::command(args, cfg, vdir_loader),
+        RegistrySubCommand::Resolve(args) => resolve::command(args, cfg, vdir_loader),
+        RegistrySubCommand::Search(args) => search::command(args, cfg, vdir_loader),
+        RegistrySubCommand::UpdateMarkdown(args) => {
+            update_markdown::command(args, cfg, vdir_loader)
+        }
+        RegistrySubCommand::JsonSchema(args) => json_schema::command(args, cfg, vdir_loader),
+        RegistrySubCommand::Diff(args) => diff::command(args, cfg, vdir_loader),
+        RegistrySubCommand::LiveCheck(args) => live_check::command(args, cfg, vdir_loader),
+        RegistrySubCommand::Emit(args) => emit::command(args, cfg, vdir_loader),
+        RegistrySubCommand::Mcp(args) => mcp::command(args, cfg, vdir_loader),
+        RegistrySubCommand::Infer(args) => infer::command(args, cfg, vdir_loader),
+        RegistrySubCommand::Package(args) => package::command(args, cfg, vdir_loader),
+    };
+    CmdResult::new(result, diagnostic)
 }
 
 /// Resolves `--advice-policies` values to policy sources. The returned virtual

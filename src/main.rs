@@ -181,6 +181,17 @@ fn run_command(cli: &Cli) -> ExitDirectives {
         }
     };
     let cfg = weaver_config.as_ref();
+    if !weaver_forge::JINJA_AVAILABLE {
+        if let Err(error) = diagnostic::preflight::validate(cli, cfg) {
+            // Use stderr directly: the requested renderer is unavailable, and
+            // --quiet must still report why no command effects took place.
+            diagnostic::preflight::report(&error);
+            return ExitDirectives {
+                exit_code: 1,
+                warnings: None,
+            };
+        }
+    }
     let vdir_loader = resolve_vdir_loader(cli, cfg);
     let cmd_result = match &cli.command {
         Some(Commands::Registry(params)) => semconv_registry(params, cfg, &vdir_loader),
@@ -350,6 +361,12 @@ fn print_diagnostics(
         && print_bundled_ansi_diagnostics(diagnostics.diagnostic_stdout, diagnostic_messages)?
     {
         return Ok(());
+    }
+    if !weaver_forge::JINJA_AVAILABLE {
+        // No template renderer is reachable. ANSI's scoped renderer declines
+        // non-string policy contexts, so preserve complete data and exit
+        // semantics using the bundled JSON serializer instead.
+        return print_bundled_json_diagnostics(diagnostics.diagnostic_stdout, diagnostic_messages);
     }
     let target = if diagnostics.diagnostic_stdout {
         OutputTarget::Stdout

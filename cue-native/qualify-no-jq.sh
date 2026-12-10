@@ -10,7 +10,7 @@ no_jq=$WEAVER_NO_JQ_CLI
 legacy=$WEAVER_LEGACY_CLI
 cargo tree --locked --offline -p weaver -e normal,build --prefix none --format '{p}' >"$tmp/default-tree"
 cargo tree --locked --offline -p weaver -e normal,build --prefix none --format '{p}' \
-  --no-default-features --features crypto-ring >"$tmp/no-jq-tree"
+  --no-default-features --features crypto-ring,legacy-jinja >"$tmp/no-jq-tree"
 for crate in jaq-core jaq-std jaq-json; do
     grep -q "^$crate " "$tmp/default-tree"
     if grep -q "^$crate " "$tmp/no-jq-tree"; then

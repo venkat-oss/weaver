@@ -4,11 +4,9 @@
 
 use crate::error::Error;
 use core::fmt;
-use std::{
-    collections::BTreeMap,
-    fmt::Debug,
-    path::{Path, PathBuf},
-};
+#[cfg(feature = "jinja")]
+use std::path::{Path, PathBuf};
+use std::{collections::BTreeMap, fmt::Debug};
 
 /// A filter that can be applied to a JSON value.
 pub struct Filter {
@@ -36,6 +34,7 @@ impl Filter {
     }
 
     /// Apply the filter with additional JQ modules resolved from `module_base`.
+    #[cfg(feature = "jinja")]
     pub fn apply_with_modules(
         &self,
         ctx: &serde_json::Value,
@@ -57,7 +56,7 @@ impl Debug for Filter {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "jq"))]
 mod tests {
     use std::collections::BTreeMap;
 

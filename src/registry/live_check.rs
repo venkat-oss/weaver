@@ -46,6 +46,7 @@ use weaver_live_check::{
 };
 use weaver_macros::weaver_command;
 use weaver_semconv::schema_url::SchemaUrl;
+use weaver_semconv::v1::attribute::PrimitiveOrArrayTypeSpec;
 use weaver_semconv::v2::attribute::RequirementLevel;
 use weaver_semconv::v2::signal_id::SignalId;
 
@@ -119,7 +120,11 @@ pub struct RegistryLiveCheckArgs {
     #[arg(
         long,
         requires = "cue_file",
-        conflicts_with_all = ["cue_illegal_namespace_advice", "cue_invalid_attribute_format_advice"]
+        conflicts_with_all = [
+            "cue_illegal_namespace_advice",
+            "cue_invalid_attribute_format_advice",
+            "cue_namespace_shape_advice",
+        ]
     )]
     cue_skip_live_advice: bool,
 
@@ -130,6 +135,10 @@ pub struct RegistryLiveCheckArgs {
     /// Enable CUE invalid attribute name formatting advice for local scalar span replay.
     #[arg(long, requires = "cue_file")]
     cue_invalid_attribute_format_advice: bool,
+
+    /// Enable CUE missing and extended namespace advice for local scalar span replay.
+    #[arg(long, requires = "cue_file")]
+    cue_namespace_shape_advice: bool,
 
     /// Policy parameters
     #[command(flatten)]
@@ -429,6 +438,14 @@ impl From<CueReplayRegistry> for ForgeResolvedRegistry {
     }
 }
 
+impl RegistryLiveCheckArgs {
+    fn has_cue_live_advice(&self) -> bool {
+        self.cue_illegal_namespace_advice
+            || self.cue_invalid_attribute_format_advice
+            || self.cue_namespace_shape_advice
+    }
+}
+
 fn cue_replay_registry(
     args: &RegistryLiveCheckArgs,
     cmd: &CommandConfig<LiveCheckConfig>,
@@ -439,12 +456,9 @@ fn cue_replay_registry(
     let Some(files) = &args.cue_file else {
         return Ok(None);
     };
-    if !args.cue_skip_live_advice
-        && !args.cue_illegal_namespace_advice
-        && !args.cue_invalid_attribute_format_advice
-    {
+    if !args.cue_skip_live_advice && !args.has_cue_live_advice() {
         return Err(cue_error(
-            "CUE replay requires --cue-skip-live-advice or explicit CUE advice via --cue-illegal-namespace-advice or --cue-invalid-attribute-format-advice",
+            "CUE replay requires --cue-skip-live-advice or explicit CUE advice via --cue-illegal-namespace-advice, --cue-invalid-attribute-format-advice, or --cue-namespace-shape-advice",
         ));
     }
     guard_cue_registry(
@@ -534,7 +548,7 @@ fn cue_replay_registry(
         "live_check.cue",
         include_str!("../../cue-native/live-check.cue"),
     )];
-    if args.cue_illegal_namespace_advice || args.cue_invalid_attribute_format_advice {
+    if args.has_cue_live_advice() {
         projections.push((
             "live_advice.cue",
             include_str!("../../cue-native/live-advice.cue"),
@@ -546,6 +560,12 @@ fn cue_replay_registry(
             include_str!("../../cue-native/live-advice-format.cue"),
         ));
     }
+    if args.cue_namespace_shape_advice {
+        projections.push((
+            "live_advice_namespace_shape.cue",
+            include_str!("../../cue-native/live-advice-namespace-shape.cue"),
+        ));
+    }
     let registry = CueRegistry::snapshot(files, None, &projections)?;
     let _ = registry.validate()?;
     let input: CueReplayRegistry = registry.export("liveCheckRegistry")?;
@@ -554,27 +574,62 @@ fn cue_replay_registry(
 
 /// Attach batched CUE findings to individual occurrences before the normal
 /// finding filter, stats, and threshold paths. No policy decisions live here.
-struct CueReplayAdvisor(BTreeMap<String, Vec<PolicyFinding>>);
+enum CueReplayAdvisor {
+    ByKey(BTreeMap<String, Vec<PolicyFinding>>),
+    NamespaceShape(BTreeMap<String, CueNamespaceShapeAdvice>),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CueNamespaceShapeAdvice {
+    missing_namespace: Vec<PolicyFinding>,
+    bound_extensions: Vec<PolicyFinding>,
+    unbound_extensions: Vec<PolicyFinding>,
+}
+
+fn replay_key_coverage<T>(
+    findings: &BTreeMap<String, T>,
+    keys: &BTreeMap<&str, bool>,
+) -> Result<(), DiagnosticMessages> {
+    if !findings.keys().map(String::as_str).eq(keys.keys().copied()) {
+        return Err(cue_error(
+            "live advice did not cover the exact replay attribute keys",
+        ));
+    }
+    Ok(())
+}
 
 impl Advisor for CueReplayAdvisor {
     fn advise(
         &mut self,
         sample: SampleRef<'_>,
         signal: &Sample,
-        _registry_attribute: Option<Rc<VersionedAttribute>>,
+        registry_attribute: Option<Rc<VersionedAttribute>>,
         _registry_group: Option<Rc<VersionedSignal>>,
         _otlp_emitter: Option<Rc<OtlpEmitter>>,
     ) -> Result<Vec<PolicyFinding>, Error> {
         let SampleRef::Attribute(attribute) = sample else {
             return Ok(Vec::new());
         };
-        let mut findings = self
-            .0
-            .get(&attribute.name)
-            .ok_or_else(|| Error::AdviceError {
-                error: format!("Missing CUE advice evaluation for '{}'", attribute.name),
-            })?
-            .clone();
+        let missing = || Error::AdviceError {
+            error: format!("Missing CUE advice evaluation for '{}'", attribute.name),
+        };
+        let mut findings = match self {
+            Self::ByKey(by_key) => by_key.get(&attribute.name).ok_or_else(missing)?.clone(),
+            Self::NamespaceShape(by_key) => {
+                let row = by_key.get(&attribute.name).ok_or_else(missing)?;
+                let extensions = if registry_attribute.is_some() {
+                    &row.bound_extensions
+                } else {
+                    &row.unbound_extensions
+                };
+                row.missing_namespace
+                    .iter()
+                    .chain(extensions)
+                    .cloned()
+                    .collect()
+            }
+        };
         for finding in &mut findings {
             finding.signal_type = signal.signal_type();
             finding.signal_name = signal.signal_name();
@@ -641,7 +696,7 @@ pub(crate) fn command(
     let mut diag_msgs = DiagnosticMessages::empty();
     let mut cue_advice_snapshot = None;
     let registry = if let Some((registry, snapshot)) = cue_registry {
-        if args.cue_illegal_namespace_advice || args.cue_invalid_attribute_format_advice {
+        if args.has_cue_live_advice() {
             cue_advice_snapshot = Some(snapshot);
         }
         VersionedRegistry::V2(Box::new(registry))
@@ -752,6 +807,21 @@ pub(crate) fn command(
                     "CUE replay supports only spans without events or links",
                 ));
             }
+            if args.cue_namespace_shape_advice
+                && matches!(&sample, Sample::Span(span) if span.attributes.iter().any(|attr| {
+                    matches!(&attr.value, Some(Value::Array(_) | Value::Object(_)))
+                        || matches!(&attr.r#type, Some(kind) if !matches!(kind,
+                            PrimitiveOrArrayTypeSpec::Boolean
+                            | PrimitiveOrArrayTypeSpec::Int
+                            | PrimitiveOrArrayTypeSpec::Double
+                            | PrimitiveOrArrayTypeSpec::String
+                        ))
+                }))
+            {
+                return Err(cue_error(
+                    "CUE namespace shape advice requires scalar replay attributes",
+                ));
+            }
             samples.push(sample);
         }
         if let Some(snapshot) = cue_advice_snapshot.as_mut() {
@@ -775,12 +845,13 @@ pub(crate) fn command(
                     continue;
                 }
                 let findings: BTreeMap<String, Vec<PolicyFinding>> = snapshot.export(projection)?;
-                if !findings.keys().map(String::as_str).eq(keys.keys().copied()) {
-                    return Err(cue_error(
-                        "live advice did not cover the exact replay attribute keys",
-                    ));
-                }
-                live_checker.add_advisor(Box::new(CueReplayAdvisor(findings)));
+                replay_key_coverage(&findings, &keys)?;
+                live_checker.add_advisor(Box::new(CueReplayAdvisor::ByKey(findings)));
+            }
+            if args.cue_namespace_shape_advice {
+                let findings = snapshot.export("liveNamespaceShapeAdviceByAttribute")?;
+                replay_key_coverage(&findings, &keys)?;
+                live_checker.add_advisor(Box::new(CueReplayAdvisor::NamespaceShape(findings)));
             }
         }
         Box::new(samples.into_iter())

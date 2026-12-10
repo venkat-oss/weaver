@@ -14,10 +14,10 @@ eventCatalogResolved: _
 	name:               string & !=""
 	brief:              string & !=""
 	note?:              string
-	stability:          "stable" | "development"
+	stability:          #EventStability
 	requirement_level?: #SignalRequirement
 	deprecated?:        #V2Deprecation
-	annotations?:       #DependencyExclusion
+	annotations?:       #EventAnnotations
 	attributes?: [{base: int & >=0, requirement_level: #Requirement}, ...{base: int & >=0, requirement_level: #Requirement}]
 }
 

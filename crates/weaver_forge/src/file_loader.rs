@@ -5,7 +5,6 @@
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use minijinja::ErrorKind;
 use walkdir::WalkDir;
 
 use crate::error::Error;
@@ -169,7 +168,7 @@ impl FileSystemFileLoader {
         let dir = safe_join(&dir, target).map_err(|e| TargetNotSupported {
             root_path: dir.to_string_lossy().to_string(),
             target: target.to_owned(),
-            error: e.to_string(),
+            error: e,
         })?;
         Ok(Self { dir })
     }
@@ -226,34 +225,25 @@ impl FileLoader for FileSystemFileLoader {
 
 // Combine a root path and a template name, ensuring that the combined path is
 // a subdirectory of the base path.
-fn safe_join(root: &Path, template: &str) -> Result<PathBuf, minijinja::Error> {
+fn safe_join(root: &Path, template: &str) -> Result<PathBuf, String> {
     let mut path = root.to_path_buf();
     path.push(template);
 
     // Canonicalize the paths to resolve any `..` or `.` components
-    let canonical_root = root.canonicalize().map_err(|e| {
-        minijinja::Error::new(
-            ErrorKind::InvalidOperation,
-            format!("Failed to canonicalize root path: {e}"),
-        )
-    })?;
+    let canonical_root = root
+        .canonicalize()
+        .map_err(|e| format!("invalid operation: Failed to canonicalize root path: {e}"))?;
     let canonical_combined = path.canonicalize().map_err(|e| {
         let curr_dir = std::env::current_dir().expect("Failed to get current directory");
-        minijinja::Error::new(
-            ErrorKind::InvalidOperation,
-            format!("Failed to canonicalize the path '{}' (error: {}). The current working directory is '{}'", path.display(), e, curr_dir.display()),
-        )
+        format!("invalid operation: Failed to canonicalize the path '{}' (error: {}). The current working directory is '{}'", path.display(), e, curr_dir.display())
     })?;
 
     // Verify that the canonical combined path starts with the canonical root path
     if canonical_combined.starts_with(&canonical_root) {
         Ok(canonical_combined)
     } else {
-        Err(minijinja::Error::new(
-            ErrorKind::InvalidOperation,
-            format!(
-                "The combined path is not a subdirectory of the root path: {canonical_root:?} -> {canonical_combined:?}"
-            ),
+        Err(format!(
+                "invalid operation: The combined path is not a subdirectory of the root path: {canonical_root:?} -> {canonical_combined:?}"
         ))
     }
 }

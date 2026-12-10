@@ -90,7 +90,7 @@ pub struct SpanRefinement {
     pub span: Span,
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "jinja"))]
 mod tests {
     use super::*;
     use minijinja::Environment;

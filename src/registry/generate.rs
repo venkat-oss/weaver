@@ -339,6 +339,7 @@ pub(crate) fn command(
             return Err(cue_error(format!("{} requires --cue-file", config.target)));
         };
         if config.templates != "templates"
+            || args.templates.is_some()
             || args.template_config.is_some()
             || args.param.is_some()
             || args.params.is_some()

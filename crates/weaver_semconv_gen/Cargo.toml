@@ -34,5 +34,6 @@ workspace = true
 ignored = []
 
 [features]
-default = ["legacy-jq"]
+default = ["legacy-jinja", "legacy-jq"]
+legacy-jinja = ["weaver_forge/jinja"]
 legacy-jq = ["weaver_forge/jq"]

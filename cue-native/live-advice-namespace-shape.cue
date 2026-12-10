@@ -23,7 +23,7 @@ import "strings"
 
 // Stock indexes proper prefixes of known ordinary keys, including deprecated
 // ones. A declaration being present isn't evidence of a sample lookup hit.
-_namespacePolicyPrefixes: {
+let namespacePolicyPrefixes = {
 	for key, _ in resolvedRegistry.attributes.visible
 	let parts = strings.Split(key, ".")
 	for i, _ in parts if i > 0 {
@@ -52,7 +52,7 @@ liveNamespaceShapeAdviceByAttribute: close({
 				let matches = [
 					for i, _ in parts if i > 0
 					let prefix = strings.Join(parts[:i], ".")
-					if _namespacePolicyPrefixes[prefix] != _|_ {prefix},
+					if namespacePolicyPrefixes[prefix] != _|_ {prefix},
 				]
 				unboundExtensions: [
 					if len(matches) > 0 {

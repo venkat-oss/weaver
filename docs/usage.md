@@ -518,6 +518,7 @@ Includes: Flexible input ingestion, configurable assessment, and template-based 
 * `--cue-skip-live-advice` — Acknowledge that CUE replay omits bundled and custom Rego live advice
 * `--cue-illegal-namespace-advice` — Enable CUE illegal-namespace advice during replay; do not invoke Rego
 * `--cue-invalid-attribute-format-advice` — Enable CUE invalid attribute name formatting advice for local scalar span replay
+* `--cue-namespace-shape-advice` — Enable CUE missing and extended namespace advice for local scalar span replay
 * `-p`, `--policy <POLICIES>` — Optional list of policy files or directories to check against the files of the semantic convention registry.  If a directory is provided all `.rego` files in the directory will be loaded
 * `--skip-policies <SKIP_POLICIES>` — Skip the policy checks. A bare `--skip-policies` means `true`; use the `=` form (e.g. `--skip-policies=false`) to override a `.weaver.toml` value from the CLI. [default: false]
 

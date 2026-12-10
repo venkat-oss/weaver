@@ -1,14 +1,24 @@
+#[cfg(feature = "jinja")]
 use super::{WordWrapConfig, WordWrapContext};
+#[cfg(feature = "jinja")]
 use crate::config::{RenderFormat, WeaverConfig};
+#[cfg(feature = "jinja")]
 use crate::error::Error;
+#[cfg(feature = "jinja")]
 use crate::error::Error::InvalidCodeSnippet;
+#[cfg(feature = "jinja")]
 use crate::install_weaver_extensions;
+#[cfg(feature = "jinja")]
 use markdown::mdast::{Delete, Emphasis, Node, Strong};
+#[cfg(feature = "jinja")]
 use minijinja::Environment;
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "jinja")]
 use std::collections::HashMap;
 
+#[cfg(feature = "jinja")]
 const INLINE_CODE_SNIPPET_MODE: &str = "inline_code";
+#[cfg(feature = "jinja")]
 const BLOCK_CODE_SNIPPET_MODE: &str = "block_code";
 
 /// Options for rendering markdown to HTML.
@@ -51,16 +61,19 @@ impl Default for HtmlRenderOptions {
 }
 
 #[derive(Serialize)]
+#[cfg(feature = "jinja")]
 struct CodeContext {
     code: String,
 }
 
+#[cfg(feature = "jinja")]
 pub(crate) struct HtmlRenderer<'source> {
     options_by_format: HashMap<String, HtmlRenderOptions>,
     word_wrap_by_format: HashMap<String, WordWrapConfig>,
     env: Environment<'source>,
 }
 
+#[cfg(feature = "jinja")]
 struct RenderContext {
     // The rendered HTML.
     html: String,
@@ -79,6 +92,7 @@ struct RenderContext {
     word_wrap: WordWrapContext,
 }
 
+#[cfg(feature = "jinja")]
 impl RenderContext {
     fn new(cfg: &WordWrapConfig) -> Self {
         Self {
@@ -110,6 +124,7 @@ impl RenderContext {
     }
 }
 
+#[cfg(feature = "jinja")]
 impl<'source> HtmlRenderer<'source> {
     pub(crate) fn try_new(config: &WeaverConfig) -> Result<HtmlRenderer<'source>, Error> {
         let mut env = crate::new_bounded_jinja_env();
@@ -411,7 +426,7 @@ impl<'source> HtmlRenderer<'source> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "jinja"))]
 mod tests {
     use crate::config::{CommentFormat, IndentType, RenderFormat, WeaverConfig};
     use crate::error::Error;

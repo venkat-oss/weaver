@@ -2,7 +2,9 @@
 
 //! Error types and utilities.
 
-use std::{path::PathBuf, str::FromStr};
+use std::path::PathBuf;
+#[cfg(feature = "jinja")]
+use std::str::FromStr;
 
 use miette::Diagnostic;
 use serde::Serialize;
@@ -97,6 +99,10 @@ pub enum Error {
     /// This build does not include the arbitrary jq evaluator.
     #[error("jq evaluation is unavailable without legacy-jq support; use a supported CUE workflow or a jq-enabled build")]
     JqUnavailable,
+
+    /// This build can serialize builtin formats but has no template engine.
+    #[error("Jinja templates are unavailable in this build; use a native workflow, a built-in output format without template overrides, or a build with legacy Jinja support")]
+    JinjaUnavailable,
 
     /// Invalid config file.
     #[error("Invalid config file `{config_file}`: {error}")]
@@ -404,6 +410,7 @@ impl From<std::fmt::Error> for Error {
 }
 
 #[must_use]
+#[cfg(feature = "jinja")]
 pub(crate) fn jinja_err_convert(e: minijinja::Error) -> Error {
     Error::WriteGeneratedCodeFailed {
         template: PathBuf::from_str(e.template_source().unwrap_or(""))

@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::config::default_bool;
+#[cfg(feature = "jinja")]
 use crate::config::{RenderFormat, WeaverConfig};
+#[cfg(feature = "jinja")]
 use crate::error::Error;
+#[cfg(feature = "jinja")]
 use crate::install_weaver_extensions;
+#[cfg(feature = "jinja")]
 use markdown::mdast::{Delete, Emphasis, Node, Strong};
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "jinja")]
 use std::collections::HashMap;
 
+#[cfg(feature = "jinja")]
 use super::{WordWrapConfig, WordWrapContext};
 
 /// Options for rendering markdown.
@@ -38,16 +44,19 @@ pub struct MarkdownRenderOptions {
     pub(crate) use_go_style_list_indent: bool,
 }
 
+#[cfg(feature = "jinja")]
 pub(crate) struct ShortcutReferenceLink {
     pub(crate) label: String,
     pub(crate) url: String,
 }
 
+#[cfg(feature = "jinja")]
 pub(crate) struct MarkdownRenderer {
     options_by_format: HashMap<String, MarkdownRenderOptions>,
     word_wrap_by_format: HashMap<String, WordWrapConfig>,
 }
 
+#[cfg(feature = "jinja")]
 struct RenderContext {
     // The rendered markdown.
     markdown: String,
@@ -73,6 +82,7 @@ struct RenderContext {
     unbreakable_buffer: Option<String>,
 }
 
+#[cfg(feature = "jinja")]
 impl RenderContext {
     fn new(cfg: &WordWrapConfig) -> Self {
         Self {
@@ -209,6 +219,7 @@ impl RenderContext {
     }
 }
 
+#[cfg(feature = "jinja")]
 impl MarkdownRenderer {
     pub(crate) fn try_new(config: &WeaverConfig) -> Result<MarkdownRenderer, Error> {
         let mut env = crate::new_bounded_jinja_env();
@@ -531,7 +542,7 @@ impl MarkdownRenderer {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "jinja"))]
 mod tests {
     use weaver_diff::assert_string_eq;
 

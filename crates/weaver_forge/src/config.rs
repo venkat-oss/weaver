@@ -24,11 +24,15 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::{Display, Formatter};
 use std::path::{Path, PathBuf};
+#[cfg(feature = "jinja")]
 use std::sync::OnceLock;
 
+#[cfg(feature = "jinja")]
 use convert_case::{Boundary, Converter, Pattern};
 use dirs::home_dir;
-use globset::{Glob, GlobSet, GlobSetBuilder};
+use globset::Glob;
+#[cfg(feature = "jinja")]
+use globset::{GlobSet, GlobSetBuilder};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -161,6 +165,7 @@ pub(crate) enum AutoEscapeMode {
     Json,
 }
 
+#[cfg(feature = "jinja")]
 impl From<&AutoEscapeMode> for minijinja::AutoEscape {
     fn from(mode: &AutoEscapeMode) -> Self {
         match mode {
@@ -226,11 +231,13 @@ fn default_filter() -> String {
 }
 
 /// A template matcher.
+#[cfg(feature = "jinja")]
 pub struct TemplateMatcher<'a> {
     templates: &'a [TemplateConfig],
     glob_set: GlobSet,
 }
 
+#[cfg(feature = "jinja")]
 impl<'a> TemplateMatcher<'a> {
     pub(crate) fn matches<P: AsRef<Path>>(&self, path: P) -> Vec<&'a TemplateConfig> {
         self.glob_set
@@ -398,6 +405,7 @@ impl Default for CaseConvention {
     }
 }
 
+#[cfg(feature = "jinja")]
 impl CaseConvention {
     pub(crate) fn convert(&self, text: &str) -> String {
         // The converters are cached to avoid re-creating them for each conversion.
@@ -603,6 +611,7 @@ impl WeaverConfig {
     }
 
     /// Return a template matcher for the target configuration.
+    #[cfg(feature = "jinja")]
     pub fn template_matcher(&self) -> Result<TemplateMatcher<'_>, Error> {
         if let Some(templates) = &self.templates {
             let mut builder = GlobSetBuilder::new();

@@ -47,6 +47,19 @@ def normalize_finding(row):
     return json.dumps(row, sort_keys=True)
 
 
+def normalize_policy_origin(row, expected_origin):
+    """Compare findings while proving each lane reports its own policy origin."""
+    row = json.loads(json.dumps(row))
+    require(row["error"]["provenance"] == expected_origin,
+            f"unexpected policy provenance: {row['error']['provenance']}")
+    suffix = ", provenance: " + expected_origin
+    message = row["diagnostic"]["message"]
+    require(message.endswith(suffix), "policy diagnostic has inconsistent provenance")
+    row["error"]["provenance"] = "<verified-policy-origin>"
+    row["diagnostic"]["message"] = message.removesuffix(suffix) + ", provenance: <verified-policy-origin>"
+    return normalize_finding(row)
+
+
 def qualify(row, binary, corpus, fixture, evidence):
     case_id = row["id"]
     package = fixture.parent.parent
@@ -108,12 +121,88 @@ def qualify(row, binary, corpus, fixture, evidence):
     }
 
 
+
+NATIVE_EVENT_CASES = {
+    "backwards-compatibility/events",
+    "backwards-compatibility/event_refinement_exceptions",
+}
+NATIVE_EVENT_POLICY = """package registry
+packagePolicy: {
+    event_binding_removals: true
+    event_removals: true
+    event_stability_changes: true
+}
+"""
+
+
+def qualify_native_event(row, binary, cue, source, corpus, fixture, evidence):
+    """Apply only the event compatibility rules to an unmodified V2 input pair."""
+    case_id = row["id"]
+    target = evidence / case_id
+    target.mkdir(parents=True)
+    expected = json.loads((fixture / "expected-diagnostic-output.json").read_bytes())
+    commands = []
+    # Weaver spawns "cue" from PATH, even when this runner is given a custom CUE path.
+    tools = target / "bin"
+    tools.mkdir()
+    (tools / "cue").symlink_to(cue)
+    env = {**os.environ, "NO_COLOR": "1",
+           "PATH": str(tools) + os.pathsep + os.environ.get("PATH", os.defpath)}
+    env.pop("UPDATE_EXPECTED", None)
+
+    def run(args, label, status=0):
+        argv = list(map(str, args))
+        result = subprocess.run(argv, cwd=target, env=env, capture_output=True, timeout=60)
+        commands.append({"argv": argv, "status": result.returncode})
+        (target / (label + ".stdout")).write_bytes(result.stdout)
+        (target / (label + ".stderr")).write_bytes(result.stderr)
+        (target / "process.json").write_text(json.dumps(commands, indent=2) + "\n")
+        require(result.returncode == status,
+                f"{case_id}: {label} exit {result.returncode}, expected {status}")
+        require(not result.stderr, f"{case_id}: {label} unexpected stderr")
+        return result.stdout
+
+    for side in ("base", "current"):
+        models = sorted((fixture / side).iterdir())
+        require([f.name for f in models] == ["model.yaml"],
+                f"{case_id}: {side} mapping requires exactly one authored model")
+        encoded = run([cue, "export", source / "registry.cue", source / "import-v2.cue",
+                       models[0], "-l", "source:", "-e", "registry"], side + "-import")
+        imported = target / (side + ".json")
+        imported.write_bytes(encoded)
+        run([cue, "import", "-p", "registry", "-l", "registry:", imported,
+             "-o", side + ".cue"], side + "-format")
+    (target / "policy.cue").write_text(NATIVE_EVENT_POLICY)
+    (target / "weaver.toml").write_text("# Deliberately empty; no host configuration.\n")
+    check_args = [
+        binary, "--quiet", "--config", "weaver.toml", "registry", "check", "--v2",
+        "--cue-file", "current.cue", "--cue-baseline-file", "base.cue",
+        "--cue-policy-file", "policy.cue", "--diagnostic-format", "json", "--diagnostic-stdout",
+        "--diagnostic-template", corpus / "diagnostic_templates",
+    ]
+    actual = json.loads(run(check_args, "check", row["status"]))
+    require(isinstance(actual, list) and len(actual) == row["findings"],
+            f"{case_id}: native diagnostics do not match the policy finding count")
+    require(sorted(normalize_policy_origin(row, "policy.cue") for row in actual)
+            == sorted(normalize_policy_origin(row, "current") for row in expected),
+            f"{case_id}: native event finding payload drift")
+    return {
+        "id": case_id, "mapping": row["native_mapping"], "status": "pass",
+        "exit": row["status"], "findings": len(actual),
+        "stdout_sha256": digest(target / "check.stdout"),
+        "stderr_sha256": digest(target / "check.stderr"),
+    }
+
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("packages", type=Path, help="local weaver-packages Git checkout")
     parser.add_argument("evidence", type=Path, help="fresh result directory (raw streams kept separately)")
     parser.add_argument("--stock", default=os.environ.get("WEAVER", "weaver"))
     parser.add_argument("--current-legacy", help="optional same-candidate legacy binary through the same cases")
+    parser.add_argument("--native", help="optional candidate CLI built with the same embedded CUE source")
+    parser.add_argument("--cue", default=os.environ.get("CUE", "cue"))
     parser.add_argument("--require-native", action="store_true",
                         help="fail until every pinned case has an executed native mapping")
     options = parser.parse_args()
@@ -126,13 +215,23 @@ def main():
     require(Counter(row["stage"] for row in cases) == {"policy": 36, "model-rejection": 2}
             and Counter(row["status"] for row in cases) == {0: 5, 1: 33}
             and sum(row["findings"] for row in cases) == 98, "official policy outcomes changed")
-    # No mechanism here can turn a historical, scoped, or unported row green.
-    require(all(row["native_mapping"] in {"unported", "scoped_only"} for row in cases),
-            "native coverage requires an actual native runner, not a ledger status override")
+    require(all(row["native_mapping"] in {"unported", "scoped_only", "native_event_policy"}
+                for row in cases), "unknown native fixture mapping")
+    require({r["id"] for r in cases if r["native_mapping"] == "native_event_policy"}
+            == NATIVE_EVENT_CASES, "native event mappings must be complete and exact")
 
     stock = executable(options.stock)
     version = subprocess.check_output([stock, "--version"], text=True).strip()
     require(version == ledger["stock_version"], f"unexpected stock version: {version}")
+    native_binary = executable(options.native) if options.native else None
+    native_cue = executable(options.cue) if native_binary else None
+    native_hash = digest(native_binary) if native_binary else None
+    cue_hash = digest(native_cue) if native_cue else None
+    source = Path(__file__).resolve().parent
+    proof_source_hashes = {
+        name: digest(source / name)
+        for name in ("registry.cue", "import-v2.cue", "package-policy.cue", "policy-baseline.cue")
+    }
     evidence = options.evidence.resolve()
     evidence.mkdir(parents=True)
     with tempfile.TemporaryDirectory(prefix="weaver-official-policy-") as tmp:
@@ -168,16 +267,32 @@ def main():
         if "current_legacy" in matches:
             require(matches["stock"]["cases"] == matches["current_legacy"]["cases"],
                     "same-candidate legacy differs from stock; explicit reviewed normalization needed")
+        native = [
+            qualify_native_event(row, native_binary, native_cue, source, corpus,
+                                 discovered[row["id"]], evidence / "native")
+            if native_binary and row["id"] in NATIVE_EVENT_CASES
+            else {"id": row["id"], "mapping": row["native_mapping"], "status": "not_run"}
+            for row in cases
+        ]
+        if native_binary:
+            require(digest(native_binary) == native_hash and digest(native_cue) == cue_hash,
+                    "native binary or CUE executable changed during qualification")
+            require(all(digest(source / name) == checksum for name, checksum in proof_source_hashes.items()),
+                    "native CUE proof source changed during qualification")
         require(tree(corpus) == initial, "locked archive files changed or unexpected artifacts were written")
-    native = [{"id": row["id"], "mapping": row["native_mapping"], "status": "not_run"} for row in cases]
+    passed = sum(row["status"] == "pass" for row in native)
     result = {
         "schema_version": 1, "corpus_commit": ledger["corpus_commit"], "archive_sha256": archive_hash,
         "case_count": len(case_ids), "lanes": matches, "native": native,
+        "native_evidence": {
+            "binary_sha256": native_hash, "cue_sha256": cue_hash,
+            "source_sha256": proof_source_hashes,
+        } if native_binary else None,
         "native_release_gate": "blocked",
     }
     (evidence / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     print("Stock policy oracle: 38 cases, 36 policy outcomes, 2 model rejections, 98 findings.")
-    print("Native gate BLOCKED: 0 of 38 cases executed natively; scoped slices are not full parity.")
+    print(f"Native gate BLOCKED: {passed} of 38 cases passed natively; scoped slices are not full parity.")
     return 3 if options.require_native else 0
 
 

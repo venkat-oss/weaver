@@ -46,7 +46,7 @@
       "status": 1,
       "findings": 6,
       "diagnostic_rows": 9,
-      "native_mapping": "unported"
+      "native_mapping": "native_event_policy"
     },
     {
       "id": "backwards-compatibility/events",
@@ -54,7 +54,7 @@
       "status": 1,
       "findings": 3,
       "diagnostic_rows": 6,
-      "native_mapping": "unported"
+      "native_mapping": "native_event_policy"
     },
     {
       "id": "backwards-compatibility/metric_refinement_exceptions",

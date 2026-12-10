@@ -2,10 +2,12 @@
 
 //! Output formats supported by the `comment` filter.
 
+#[cfg(feature = "jinja")]
 use std::fmt::Write;
 
 use crate::config::default_bool;
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "jinja")]
 use textwrap::{core::Word, WordSeparator};
 
 pub mod html;
@@ -25,6 +27,7 @@ pub struct WordWrapConfig {
     pub(crate) ignore_newlines: bool,
 }
 
+#[cfg(feature = "jinja")]
 impl WordWrapConfig {
     // Applies an override to the config.
     fn with_line_length_override(&self, line_length_override: Option<usize>) -> Self {
@@ -38,10 +41,12 @@ impl WordWrapConfig {
     }
 }
 
+#[cfg(feature = "jinja")]
 fn is_ascii_space_or_newline(ch: char) -> bool {
     ch == ' ' || ch == '\r' || ch == '\n'
 }
 
+#[cfg(feature = "jinja")]
 fn find_words_ascii_space_and_newline<'a>(
     line: &'a str,
 ) -> Box<dyn Iterator<Item = Word<'a>> + 'a> {
@@ -71,6 +76,7 @@ fn find_words_ascii_space_and_newline<'a>(
     }))
 }
 
+#[cfg(feature = "jinja")]
 struct WordWrapContext {
     // Mechanism we use to split words.
     word_separator: WordSeparator,
@@ -88,6 +94,7 @@ struct WordWrapContext {
     ignore_newlines: bool,
 }
 
+#[cfg(feature = "jinja")]
 fn default_word_separator(ignore_newlines: bool) -> WordSeparator {
     if ignore_newlines {
         WordSeparator::Custom(find_words_ascii_space_and_newline)
@@ -96,6 +103,7 @@ fn default_word_separator(ignore_newlines: bool) -> WordSeparator {
     }
 }
 
+#[cfg(feature = "jinja")]
 impl WordWrapContext {
     fn new(cfg: &WordWrapConfig) -> Self {
         Self {
@@ -197,7 +205,7 @@ impl WordWrapContext {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "jinja"))]
 mod tests {
     use super::find_words_ascii_space_and_newline;
     use itertools::Itertools;

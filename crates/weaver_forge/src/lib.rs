@@ -2,42 +2,62 @@
 
 #![doc = include_str!("../README.md")]
 
+#[cfg(feature = "jinja")]
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+#[cfg(feature = "jinja")]
 use std::ffi::OsString;
+#[cfg(feature = "jinja")]
 use std::fmt::{Debug, Display, Formatter};
+#[cfg(feature = "jinja")]
 use std::path::{Path, PathBuf};
+#[cfg(feature = "jinja")]
 use std::sync::{Arc, Mutex};
+#[cfg(feature = "jinja")]
 use std::{fmt, fs};
 
+#[cfg(feature = "jinja")]
 use minijinja::syntax::SyntaxConfig;
+#[cfg(feature = "jinja")]
 use minijinja::value::{from_args, Enumerator, Object};
+#[cfg(feature = "jinja")]
 use minijinja::{Environment, ErrorKind, State, Value};
+#[cfg(feature = "jinja")]
 use rayon::iter::IntoParallelIterator;
+#[cfg(feature = "jinja")]
 use rayon::iter::ParallelIterator;
 use serde::Serialize;
 
 use error::Error;
-use error::Error::{
-    ContextSerializationFailed, InvalidTemplateFile, TemplateEvaluationFailed,
-    WriteGeneratedCodeFailed,
-};
+use error::Error::ContextSerializationFailed;
+#[cfg(feature = "jinja")]
+use error::Error::{InvalidTemplateFile, TemplateEvaluationFailed, WriteGeneratedCodeFailed};
+#[cfg(feature = "jinja")]
 use weaver_common::error::handle_errors;
+#[cfg(feature = "jinja")]
 use weaver_common::log_success;
 
+#[cfg(feature = "jinja")]
 use crate::config::{ApplicationMode, AutoEscapeMode, Params, TemplateConfig, WeaverConfig};
+#[cfg(feature = "jinja")]
 use crate::debug::error_summary;
+#[cfg(feature = "jinja")]
 use crate::error::Error::{InvalidConfigFile, InvalidFilePath};
+#[cfg(feature = "jinja")]
 use crate::extensions::{ansi, case, code, otel, util};
+#[cfg(feature = "jinja")]
 use crate::file_loader::FileLoader;
 use crate::filter::Filter;
+#[cfg(feature = "jinja")]
 use crate::jq::{execute_jq_input, JqInput};
 use crate::v1::registry::{ResolvedGroup, ResolvedRegistry};
+#[cfg(feature = "jinja")]
 use crate::v2::registry::ForgeResolvedRegistry;
 
 pub mod config;
 pub mod debug;
 pub mod error;
+#[cfg(feature = "jinja")]
 pub mod extensions;
 pub mod file_loader;
 mod filter;
@@ -50,6 +70,8 @@ pub mod jq;
 
 /// Whether this build can run arbitrary jq, rather than only identity templates.
 pub const JQ_AVAILABLE: bool = cfg!(feature = "jq");
+/// Whether this build supports legacy template rendering.
+pub const JINJA_AVAILABLE: bool = cfg!(feature = "jinja");
 
 /// Report the absence of the evaluator without ignoring a caller's jq input.
 pub fn require_jq() -> Result<(), Error> {
@@ -93,6 +115,7 @@ pub const COMMEND_END: &str = "#}";
 
 /// Enumeration defining where the output of program execution should be directed.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg(feature = "jinja")]
 pub(crate) enum OutputDirective {
     /// Write the generated content to the standard output.
     Stdout,
@@ -104,10 +127,12 @@ pub(crate) enum OutputDirective {
 
 /// A template object accessible from the template.
 #[derive(Debug, Clone)]
+#[cfg(feature = "jinja")]
 struct TemplateObject {
     file_name: Arc<Mutex<String>>,
 }
 
+#[cfg(feature = "jinja")]
 impl TemplateObject {
     /// Get the file name of the template.
     fn file_name(&self) -> PathBuf {
@@ -115,6 +140,7 @@ impl TemplateObject {
     }
 }
 
+#[cfg(feature = "jinja")]
 impl Object for TemplateObject {
     fn call_method(
         self: &Arc<Self>,
@@ -137,10 +163,12 @@ impl Object for TemplateObject {
 
 /// A params object accessible from the template.
 #[derive(Debug, Clone)]
+#[cfg(feature = "jinja")]
 struct ParamsObject {
     params: BTreeMap<String, Value>,
 }
 
+#[cfg(feature = "jinja")]
 impl ParamsObject {
     /// Creates a new params object.
     pub(crate) fn new(params: BTreeMap<String, serde_json::Value>) -> Self {
@@ -152,12 +180,14 @@ impl ParamsObject {
     }
 }
 
+#[cfg(feature = "jinja")]
 impl Display for ParamsObject {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.write_str(&format!("{:#?}", self.params))
     }
 }
 
+#[cfg(feature = "jinja")]
 impl Object for ParamsObject {
     /// Given a key, looks up the associated value.
     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
@@ -189,6 +219,7 @@ pub fn run_filter_raw<T: Serialize>(context: &T, filter: &str) -> Result<serde_j
 
 /// Template engine for generating artifacts from a semantic convention
 /// registry and telemetry schema.
+#[cfg(feature = "jinja")]
 pub(crate) struct TemplateEngine {
     /// File loader used by the engine.
     file_loader: Arc<dyn FileLoader + Send + Sync + 'static>,
@@ -233,6 +264,7 @@ impl TryInto<serde_json::Value> for NewContext<'_> {
     }
 }
 
+#[cfg(feature = "jinja")]
 impl TemplateEngine {
     /// Create a new template engine for the given Weaver config.
     pub(crate) fn try_new(
@@ -925,12 +957,15 @@ impl TemplateEngine {
 }
 
 /// Maximum VM fuel per Jinja template render to prevent unbounded loops or macro expansion.
+#[cfg(feature = "jinja")]
 pub(crate) const DEFAULT_MINIJINJA_FUEL: u64 = 10_000_000;
 
 /// Maximum call-stack depth for Jinja template recursion (macros, includes, blocks).
+#[cfg(feature = "jinja")]
 pub(crate) const DEFAULT_MINIJINJA_RECURSION_LIMIT: usize = 256;
 
 /// Creates a [`minijinja::Environment`] with fuel and recursion limits configured.
+#[cfg(feature = "jinja")]
 pub(crate) fn new_bounded_jinja_env<'source>() -> Environment<'source> {
     let mut env = Environment::new();
     env.set_fuel(Some(DEFAULT_MINIJINJA_FUEL));
@@ -940,6 +975,7 @@ pub(crate) fn new_bounded_jinja_env<'source>() -> Environment<'source> {
 
 /// Install all the Weaver extensions into the Jinja environment.
 /// This includes the filters, functions, and tests.
+#[cfg(feature = "jinja")]
 pub(crate) fn install_weaver_extensions(
     env: &mut Environment<'_>,
     config: &WeaverConfig,
@@ -956,7 +992,7 @@ pub(crate) fn install_weaver_extensions(
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "jinja", feature = "jq"))]
 mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};

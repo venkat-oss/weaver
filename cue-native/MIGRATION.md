@@ -11,16 +11,16 @@ their semantic-convention decisions to CUE where they actually consume them.
 | --- | --- | --- |
 | `weaver` | Rust host | Keep CLI parsing and configuration plumbing; audit defaults and diagnostics after cutover. |
 | `weaver registry` | Rust host | Keep dispatch; remove alternate execution paths only once their workflows have replacements. |
-| `weaver registry check` | Partial | CUE v2 check and scoped policy, including span removals and previously stable metric unit/instrument, non-opt-in binding additions, and stable local attribute type changes against a separate CUE baseline. Broader comparisons and policy coverage remain. |
+| `weaver registry check` | Partial | CUE v2 check and scoped policy, including span removals and previously stable metric unit/instrument, non-opt-in binding additions, stable local attribute type changes, and event binding/disappearance/stability checks against a separate CUE baseline. Broader comparisons and policy coverage remain. |
 | `weaver registry generate` | Partial | CUE registry index, metric/attribute namespace pages, and bounded stock-compatible span and active-event pages match pinned fixtures. Richer namespace pages, examples, external generators, and template compatibility remain. |
 | `weaver registry resolve` | Deprecated; scoped CUE compatibility | Materialized v2 browse/export view for a dependency-free CUE registry, using built-in YAML, JSON, JSONL, or mute. Reports policy failures before writing. Prefer `registry package` for distribution. |
 | `weaver registry search` | Legacy deprecated | Decide its retirement or route it to the CUE-resolved model; do not silently drop it. |
 | `weaver registry stats` | Partial | CUE v2 metric, span, and event fixtures across output formats. Re-audit on a complete real registry. |
-| `weaver registry update-markdown` | Partial | Exact metric markers, span attribute references, and guarded stock span and active-event selectors share CUE-rendered blocks. Other markers, legacy arguments, jq queries, and broad downstream parity remain. |
+| `weaver registry update-markdown` | Partial | Exact metric markers, span attribute references, and guarded stock span and event selectors (including the tested obsolete example) share CUE-rendered blocks. Other markers, legacy arguments, jq queries, and broad downstream parity remain. |
 | `weaver registry json-schema` | Rust schema output | Preserve diagnostic/config/registry schema output and verify it against the new authoritative CUE contract. |
 | `weaver registry diff` | Partial | Local v2 JSON and built-in Markdown, ANSI, and ANSI summary reports cover add/remove/deprecation with deterministic ordering. Local public group identities use the same subject projection. Dependency-backed inputs, deeper group comparisons and custom formats remain. |
 | `weaver registry emit` | Partial; Rust transport | Opt-in CUE input reaches the existing SDK. Stock stdout parity covers event, histogram, and span examples. Local gRPC validates exact log attributes and no output on invalid input. Broader transport paths remain. |
-| `weaver registry live-check` | Partial; Rust effects | CUE-backed local JSON replay matches stock span findings and scoped filtering. Namespace collision and scalar attribute-name format advice are opt-in CUE; other advice, live network mode, broader signals, and custom formats remain. |
+| `weaver registry live-check` | Partial; Rust effects | CUE-backed local JSON replay matches stock span findings and scoped filtering. Namespace collision, namespace shape, and scalar attribute-name format advice are opt-in CUE; other advice, live network mode, broader signals, and custom formats remain. |
 | `weaver registry mcp` | Partial; Rust protocol | Local CUE package backs read-only stdio browse/search; registry switching and live checking stay out of this lane. |
 | `weaver registry infer` | Partial; Rust sample collection | Explicit CUE output validates the exact inferred proposal before writing, distinct from authoritative definitions. Default YAML is unchanged; wider telemetry shapes remain. |
 | `weaver registry package` | Partial | Pinned CUE v2 dependency, signal, override, provenance, and exact published event-parent fixtures. General graphs, other imports, rich attributes, and full policy gate remain. |
@@ -38,7 +38,7 @@ observations and public schema formats as separate boundary types.
 
 The CUE dependency selection kernel distinguishes observed manifest edges
 from the selected wire closure and drives pinned, no-upgrade metric-only
-resolution. Other dependency paths remain scoped. The mixed YAML importer
+resolution. The staged [mixed relay selector](MIXED-RELAY.md) covers two disjoint event/metric branches; general dependency discovery and graph shapes remain open. The mixed YAML importer
 normalizes supported local V1/V2 attributes, metrics, base spans, and
 named events through the same CUE type and resolution path as V2.
 Unsupported legacy constructs fail rather than being dropped.
@@ -100,7 +100,7 @@ native parity for those workflows.
 ### Optional build without the legacy jq evaluator
 
 The default binary still preserves arbitrary jq behavior. Use
-`cargo build --locked -p weaver --bin weaver --no-default-features --features crypto-ring`
+`cargo build --locked -p weaver --bin weaver --no-default-features --features crypto-ring,legacy-jinja`
 for a narrower CUE-first binary without the jaq dependency graph. It keeps
 built-in structured output and identity templates with no jq modules, but
 refuses executable template filters, `when`, configured jq modules, legacy
@@ -113,3 +113,23 @@ a claim of parity for arbitrary legacy template packages.
 Validate both dependency graphs and runtime entry points with
 `WEAVER_NO_JQ_CLI=/absolute/no-jq WEAVER_LEGACY_CLI=/absolute/default cue-native/qualify-no-jq.sh`.
 Set `WEAVER` to pinned stock Weaver 0.29.0 for the HTTP parity control.
+
+### Optional build without legacy Jinja or jq
+
+Use `cargo build --locked -p weaver --bin weaver --no-default-features --features crypto-ring`
+to remove both MiniJinja crates as well as the jaq evaluator from the CLI's
+build graph. Supported CUE projections and direct JSON, YAML, JSONL, or mute
+output don't need the template engine. Choosing a legacy template, including
+an override of a built-in format, returns an error instead of silently
+falling back to serialization. This is a deliberately narrower profile, not
+legacy rendering parity, default retirement, or removal of Rego. A default
+build retains legacy templates and jq.
+
+Run `WEAVER_NO_JINJA_CLI=/absolute/no-jinja WEAVER_LEGACY_CLI=/absolute/default cue-native/qualify-no-jinja.sh`
+to check the dependency graphs and representative CLI cases.
+In this profile, diagnostic formats other than bundled ANSI and JSON,
+as well as template overrides for either, fail before a command writes
+anything. If an ANSI policy context contains structured values, the
+profile uses JSON on the requested stream to preserve the finding.
+Run `cue-native/qualify-diagnostic-no-jinja.sh` with the same profile to
+check these boundaries.

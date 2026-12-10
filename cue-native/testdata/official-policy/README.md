@@ -22,9 +22,17 @@ from result.json, which records digests and the native mapping state. Source
 artifact-to-commit attestation is outside this runner; its binary digest is not
 a source or feature-profile assertion.
 
-The native outcome is deliberately blocked: no complete native execution is
-wired into these fixture IDs yet, even where a scoped native projection exists.
-Use --require-native to return exit 3 for that known incomplete gate. Stock-only
-success is not full parity and does not qualify Rego retirement. The two entity
-association fixtures have no expected findings; add a nonempty violation
-control before claiming that rule family is qualified.
+Pass `--native /path/to/built-weaver --cue /path/to/cue` to additionally run the
+two mapped event compatibility cases. This lane imports each untouched V2
+input through the CUE importer, invokes the native check entry point, and
+compares all policy finding payloads. Stock advisory warnings are not part of
+the native findings contract; stock and legacy diagnostic envelopes are still
+qualified separately. The native comparison checks each lane's exact origin
+(`current` or `policy.cue`) before normalizing that one field. Evidence
+includes the distinct native binary, CUE
+executable, and local proof-source digests.
+
+Use `--require-native` to return exit 3 while the release gate is incomplete.
+Two mapped cases are not general stock parity or Rego retirement. The two
+entity association fixtures have no expected findings; add a nonempty
+violation control before claiming that rule family is qualified.

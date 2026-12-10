@@ -54,7 +54,9 @@ by digest rather than claiming it tied to a Git source SHA.
 
 `qualify-official-policy.py` now locks the exact fixture IDs and records raw
 streams and outcomes per lane. See `testdata/official-policy/README.md`.
-`--require-native` deliberately fails while those cases lack executed native
-mappings. Scoped comparisons (such as same-name event binding removals) are
-separate evidence, not a substitute for an original corpus row. Do not let
+`--require-native` deliberately fails until the complete corpus is mapped.
+The native lane checks both untouched event compatibility cases, with exact
+finding fields and verified policy-origin normalization, independently of
+stock/legacy diagnostic envelopes. Other scoped comparisons are separate
+evidence, not a substitute for an original corpus row. Do not let
 unported external-language checkers or custom templates silently become green.

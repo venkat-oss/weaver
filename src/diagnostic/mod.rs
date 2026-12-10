@@ -3,6 +3,7 @@
 //! Command to manage diagnostic messages
 
 mod init;
+pub(crate) mod preflight;
 
 use crate::CmdResult;
 use clap::{Args, Subcommand};

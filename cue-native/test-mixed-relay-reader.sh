@@ -6,6 +6,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 printf "[resolve.schema_url_overrides]\n" >"$tmp/config.toml"
 stock=${WEAVER:-weaver}
+cli=${WEAVER_CLI:-"$module/../target/debug/weaver"}
 cue=${CUE:-cue}
 manifest() {
  printf '"%s" = "%s"\n' "https://graphs.example/$1/1.0.0" "$tmp/$1-pkg" >>"$tmp/config.toml"
@@ -164,6 +165,11 @@ fi
 test ! -s "$tmp/refused.json"
 grep -F 'noOppositeBaseRows' "$tmp/refused.log" >/dev/null
 
+native=${1:-}
+case "$native" in
+    ''|--projection-only) ;;
+    *) echo "usage: $0 [--projection-only]" >&2; exit 2 ;;
+esac
 python3 - "$tmp" <<'PYINPUT'
 import json
 from pathlib import Path
@@ -178,11 +184,58 @@ for order, providers in [("forward", list(catalogs)), ("reverse", list(reversed(
     input = {"root": f"https://graphs.example/root-{order}/1.0.0",
              "providers": providers, "catalogs": catalogs}
     (root / f"input-{order}.json").write_text(json.dumps(input))
+    source = {
+        "publication": {"schema_url": input["root"], "stability": "stable"},
+        "registry": {"mixed_relay_selectors": {
+            "providers": providers,
+            "metrics": ["lab.sh*", "lab.shared", "lab.absent*", "lab.absent*"],
+            "events": ["lab.shared", "lab.excluded", "lab.absent*", "lab.absent*"],
+        }},
+        "dependencyInputs": {"mixedRelayCatalogs": catalogs},
+    }
+    for flaw in ["", "missing", "forged-owner", "relabel", "missing-owner", "implicit-override", "extra"]:
+        altered = json.loads(json.dumps(source))
+        items = altered["dependencyInputs"]["mixedRelayCatalogs"]
+        metric_relay = next(v for v in items.values() if v["kind"] == "metrics")
+        if flaw == "missing":
+            items.pop(providers[0])
+        elif flaw == "forged-owner":
+            metric_relay["rows"]["lab.shared"]["payload"]["attributes"]["lab.code"]["provenance"]["source"] = providers[0]
+        elif flaw == "missing-owner":
+            del metric_relay["rows"]["lab.shared"]["payload"]["attributes"]["lab.code"]["provenance"]
+        elif flaw == "relabel":
+            metric_relay["kind"] = "events"
+        elif flaw == "implicit-override":
+            metric_relay["rows"]["lab.shared"]["payload"]["requirement_level"] = "opt_in"
+        elif flaw == "extra":
+            items["https://graphs.example/extra/1.0.0"] = metric_relay
+        artifact = root / f"authored-{order}{('-' + flaw) if flaw else ''}.json"
+        artifact.write_text(json.dumps(altered))
 PYINPUT
 for order in forward reverse; do
     "$cue" import -p registry -l mixedRelayInput: "$tmp/input-$order.json" -o "$tmp/input-$order.cue"
     "$cue" export "$module/registry.cue" "$module/mixed-relay-selection.cue" \
         "$tmp/input-$order.cue" -e mixedRelaySelectorProjection >"$tmp/native-$order.json"
+    if [ "$native" != "--projection-only" ]; then
+        "$cue" import -p registry "$tmp/authored-$order.json" -o "$tmp/authored-$order.cue"
+        "$cli" --quiet registry package --v2 --cue-file "$tmp/authored-$order.cue" --skip-policies \
+            --diagnostic-format json --diagnostic-stdout --resolved-registry-uri resolved.yaml \
+            -o "$tmp/native-pkg-$order" >"$tmp/native-$order-errors.json" || {
+                cat "$tmp/native-$order-errors.json"
+                exit 1
+            }
+        "$cue" export "$tmp/native-pkg-$order/resolved.yaml" >"$tmp/native-$order-resolved.json"
+        "$cue" export "$tmp/native-pkg-$order/manifest.yaml" >"$tmp/native-$order-manifest.json"
+        for flaw in missing forged-owner relabel missing-owner implicit-override extra; do
+            "$cue" import -p registry "$tmp/authored-$order-$flaw.json" -o "$tmp/authored-$order-$flaw.cue"
+            if "$cli" --quiet registry package --v2 --cue-file "$tmp/authored-$order-$flaw.cue" --skip-policies --resolved-registry-uri resolved.yaml \
+                -o "$tmp/native-bad-$order-$flaw" >"$tmp/refused.log" 2>&1; then
+                echo "Native CLI accepted inconsistent relay '$flaw'" >&2
+                exit 1
+            fi
+            test ! -e "$tmp/native-bad-$order-$flaw"
+        done
+    fi
 done
 python3 - "$tmp" <<'PY'
 import json
@@ -248,6 +301,24 @@ for direction, order in [("forward", ["relay-m", "relay-e"]), ("reverse", ["rela
         ("metrics", "lab.absent*"), ("metrics", "lab.absent*"),
         ("events", "lab.excluded"), ("events", "lab.absent*"), ("events", "lab.absent*"),
     ]]
+    native_wire = root / f"native-{direction}-resolved.json"
+    if native_wire.exists():
+        assert get(f"native-{direction}-manifest") == get(f"{stem}-manifest")
+        def normalize_indices(artifact):
+            catalog = artifact.pop("attribute_catalog")
+            for area in ("registry", "refinements"):
+                for kind in ("metrics", "events"):
+                    for entry in artifact[area][kind]:
+                        for binding in entry.get("attributes", []):
+                            binding["base"] = catalog[binding["base"]]
+            return artifact, sorted(json.dumps(row, sort_keys=True) for row in catalog)
+        from copy import deepcopy
+        actual = get(f"native-{direction}-resolved")
+        assert actual.pop("schema_url") == url(stem)
+        assert normalize_indices(actual) == normalize_indices(deepcopy(wire)), (actual, wire)
+        warnings = [d["error"]["UnmatchedImport"] for d in get(f"native-{direction}-errors")
+                    if "UnmatchedImport" in d["error"]]
+        assert warnings == observed
     packages.append(wire)
 assert packages[0] == packages[1]
 

@@ -155,9 +155,12 @@ Replace `--cue-skip-live-advice` with `--cue-illegal-namespace-advice`
 to evaluate the single built-in namespace collision rule in CUE. This
 does not enable other built-in or custom advice. Use
 `--cue-invalid-attribute-format-advice` to enable the scalar formatting rule,
-alone or alongside namespace advice. CUE evaluates the
-observed keys once in the same validated registry snapshot; Rust
-retains replay, finding filters, and exit thresholds.
+alone or alongside namespace advice. Use `--cue-namespace-shape-advice` for
+the missing namespace and existing namespace extension rules. CUE computes
+the candidate findings once per observed key from the same validated snapshot,
+then the replay uses each occurrence's actual registry match to select the
+bound or unbound extension findings. Rust retains replay, finding filters,
+and exit thresholds.
 
 ## Draft a registry from telemetry in CUE
 

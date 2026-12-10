@@ -5,6 +5,7 @@
 use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
+#[cfg(feature = "jinja")]
 use std::sync::Arc;
 
 use include_dir::Dir;
@@ -12,9 +13,12 @@ use serde::Serialize;
 
 use crate::config::{Params, WeaverConfig};
 use crate::error::Error;
-use crate::file_loader::{EmbeddedFileLoader, FileLoader};
+#[cfg(feature = "jinja")]
+use crate::file_loader::EmbeddedFileLoader;
+use crate::file_loader::FileLoader;
 use crate::jq::JqInput;
 use crate::v2::registry::ForgeResolvedRegistry;
+#[cfg(feature = "jinja")]
 use crate::{OutputDirective, TemplateEngine};
 
 /// Specifies where output should be written.
@@ -114,6 +118,7 @@ impl BuiltinFormat {
 }
 
 /// Template output configuration
+#[cfg(feature = "jinja")]
 struct TemplateOutput {
     engine: TemplateEngine,
     target: OutputTarget,
@@ -129,6 +134,7 @@ enum OutputKind {
         file: Option<File>,
     },
     /// Template-based format
+    #[cfg(feature = "jinja")]
     Template(Box<TemplateOutput>),
     /// No output
     Mute,
@@ -213,7 +219,19 @@ impl OutputProcessor {
         false
     }
 
+    #[cfg(not(feature = "jinja"))]
+    fn load_template_kind(
+        _format: &str,
+        _embedded_templates: Option<&'static Dir<'static>>,
+        _templates_path: Option<PathBuf>,
+        _output: OutputTarget,
+        _params: Params,
+    ) -> Result<OutputKind, Error> {
+        Err(Error::JinjaUnavailable)
+    }
+
     /// Load a template-based OutputKind for the given format name.
+    #[cfg(feature = "jinja")]
     fn load_template_kind(
         format: &str,
         embedded_templates: Option<&'static Dir<'static>>,
@@ -255,13 +273,21 @@ impl OutputProcessor {
                 kind: OutputKind::Mute,
             });
         }
-        let engine = TemplateEngine::try_new(config, loader, params)?;
-        Ok(Self {
-            kind: OutputKind::Template(Box::new(TemplateOutput {
-                engine,
-                target: output,
-            })),
-        })
+        #[cfg(not(feature = "jinja"))]
+        {
+            let _ = (config, loader, params);
+            Err(Error::JinjaUnavailable)
+        }
+        #[cfg(feature = "jinja")]
+        {
+            let engine = TemplateEngine::try_new(config, loader, params)?;
+            Ok(Self {
+                kind: OutputKind::Template(Box::new(TemplateOutput {
+                    engine,
+                    target: output,
+                })),
+            })
+        }
     }
 
     /// Generate a template snippet from serializable context and a snippet identifier.
@@ -273,7 +299,10 @@ impl OutputProcessor {
         filter: &str,
         snippet_id: String,
     ) -> Result<String, Error> {
+        #[cfg(not(feature = "jinja"))]
+        let _ = (context, filter, snippet_id);
         match &self.kind {
+            #[cfg(feature = "jinja")]
             OutputKind::Template(t) => t.engine.generate_snippet(context, filter, snippet_id),
             OutputKind::Builtin { .. } | OutputKind::Mute => Err(Error::InvalidTemplateDir {
                 template_dir: PathBuf::from("(not a template)"),
@@ -290,11 +319,16 @@ impl OutputProcessor {
     /// Only a v2 registry holds those definitions, so this is the only entry
     /// point that offers the lookup.
     pub fn generate_v2_registry(&mut self, registry: ForgeResolvedRegistry) -> Result<(), Error> {
-        let registry = Arc::new(registry);
-        if let OutputKind::Template(t) = &mut self.kind {
-            t.engine.set_v2_registry(Arc::clone(&registry));
+        #[cfg(feature = "jinja")]
+        {
+            let registry = Arc::new(registry);
+            if let OutputKind::Template(t) = &mut self.kind {
+                t.engine.set_v2_registry(Arc::clone(&registry));
+            }
+            self.generate(registry.as_ref())
         }
-        self.generate(registry.as_ref())
+        #[cfg(not(feature = "jinja"))]
+        self.generate(&registry)
     }
 
     /// Generate output for serializable data.
@@ -320,6 +354,7 @@ impl OutputProcessor {
                 let content = format.serialize(data)?;
                 write_content(&content, file, format.is_line_oriented(), use_stderr)
             }
+            #[cfg(feature = "jinja")]
             OutputKind::Template(t) => {
                 let (path, directive) = match &t.target {
                     OutputTarget::Stdout => (PathBuf::from("output"), OutputDirective::Stdout),
@@ -343,6 +378,7 @@ impl OutputProcessor {
     pub fn generate_to_string<T: Serialize>(&self, data: &T) -> Result<String, Error> {
         match &self.kind {
             OutputKind::Builtin { format, .. } => format.serialize(data),
+            #[cfg(feature = "jinja")]
             OutputKind::Template(t) => t.engine.generate_to_string(data),
             OutputKind::Mute => Ok(String::new()),
         }
@@ -357,6 +393,7 @@ impl OutputProcessor {
                 BuiltinFormat::Yaml => "application/yaml",
                 BuiltinFormat::Jsonl => "application/jsonl",
             },
+            #[cfg(feature = "jinja")]
             OutputKind::Template(_) => "text/plain",
             OutputKind::Mute => "text/plain",
         }
@@ -369,6 +406,7 @@ impl OutputProcessor {
             OutputKind::Builtin { target, .. } => {
                 matches!(target, OutputTarget::File(_) | OutputTarget::Directory(_))
             }
+            #[cfg(feature = "jinja")]
             OutputKind::Template(t) => {
                 matches!(t.target, OutputTarget::File(_) | OutputTarget::Directory(_))
             }
@@ -741,6 +779,47 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "jinja"))]
+    fn unavailable_engine_refuses_template_selection_without_effects() {
+        let temp_dir = TempDir::new().expect("temporary output directory");
+        let templates = temp_dir.path().join("templates");
+        fs::create_dir_all(templates.join("json")).expect("create a template override");
+        let destination = temp_dir.path().join("existing").join("report.json");
+        fs::create_dir_all(destination.parent().expect("destination has a parent"))
+            .expect("create output directory");
+        fs::write(&destination, "unchanged").expect("write sentinel output");
+        for (format, local) in [
+            ("simple", None),
+            ("json", Some(templates)),
+            ("unknown", None),
+        ] {
+            let result = OutputProcessor::new(
+                format,
+                "test",
+                Some(&EMBEDDED_TEMPLATES),
+                local,
+                OutputTarget::File(destination.clone()),
+                Params::default(),
+            );
+            assert!(matches!(result, Err(Error::JinjaUnavailable)), "{format}");
+        }
+        let loader =
+            crate::file_loader::FileSystemFileLoader::try_new(temp_dir.path().to_path_buf(), ".")
+                .expect("create file loader");
+        let result = OutputProcessor::from_template_config(
+            WeaverConfig::default(),
+            loader,
+            Params::default(),
+            OutputTarget::File(destination.clone()),
+        );
+        assert!(matches!(result, Err(Error::JinjaUnavailable)));
+        assert_eq!(
+            fs::read_to_string(destination).expect("read sentinel output"),
+            "unchanged"
+        );
+    }
+
+    #[test]
     fn test_template_format_requires_embedded_templates() {
         let result = OutputProcessor::new(
             "ansi",
@@ -754,6 +833,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "jinja")]
     fn test_template_format_stdout() {
         let mut output = OutputProcessor::new(
             "simple",
@@ -772,6 +852,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "jinja")]
     fn test_template_format_to_directory() {
         let temp_dir = TempDir::new().expect("should create temp dir");
         let path = temp_dir.path().to_path_buf();
@@ -916,6 +997,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "jinja")]
     fn test_generate_to_string_template() {
         let output = OutputProcessor::new(
             "simple",
@@ -934,6 +1016,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(all(feature = "jinja", feature = "jq"))]
     fn test_generate_to_string_template_each_array() {
         #[derive(Serialize)]
         struct Items {
@@ -984,6 +1067,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(all(feature = "jinja", feature = "jq"))]
     fn test_generate_to_string_template_each_non_array() {
         // When the filter returns a non-array, each mode renders it as a single item
         #[derive(Serialize)]
@@ -1051,6 +1135,7 @@ mod tests {
         .expect("jsonl format should succeed");
         assert_eq!(jsonl.content_type(), "application/jsonl");
 
+        #[cfg(feature = "jinja")]
         let template = OutputProcessor::new(
             "simple",
             "test",
@@ -1060,6 +1145,7 @@ mod tests {
             Params::default(),
         )
         .expect("template format should succeed");
+        #[cfg(feature = "jinja")]
         assert_eq!(template.content_type(), "text/plain");
 
         let mute = OutputProcessor::new(
@@ -1129,6 +1215,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "jinja")]
     fn test_template_format_stderr() {
         let mut output = OutputProcessor::new(
             "simple",

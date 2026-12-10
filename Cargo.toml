@@ -100,7 +100,8 @@ lru = "0.18.0"
 
 # Features definition =========================================================
 [features]
-default = ["crypto-ring", "legacy-jq"]
+default = ["crypto-ring", "legacy-jinja", "legacy-jq"]
+legacy-jinja = ["weaver_forge/jinja"]
 legacy-jq = ["weaver_forge/jq"]
 experimental = []
 # Rustls crypto providers. The Weaver CLI installs the selected provider at

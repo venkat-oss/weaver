@@ -27,6 +27,8 @@ packagePolicy: close({
 	metric_shape_changes:     *false | bool
 	metric_binding_additions: *false | bool
 	event_binding_removals:   *false | bool
+	event_removals:           *false | bool
+	event_stability_changes:  *false | bool
 	attribute_type_changes:   *false | bool
 	exclude: *[] | [...#MetricFindingException]
 })
@@ -67,6 +69,8 @@ requiredPolicyBaselineRules: [
 	if packagePolicy.metric_binding_additions {"metric_binding_additions"},
 	if packagePolicy.attribute_type_changes {"attribute_type_changes"},
 	if packagePolicy.event_binding_removals {"event_binding_removals"},
+	if packagePolicy.event_removals {"event_removals"},
+	if packagePolicy.event_stability_changes {"event_stability_changes"},
 ]
 policyPreflight: {
 	glob_input:              policyNameGlobInput
@@ -193,6 +197,47 @@ _attributeTypeFindings: [
 	},
 ]
 
+// The published stock refinement index includes the base event rows too.
+_eventRemovalExceptions: list.Concat([[
+	for name, event in resolvedRegistry.events
+	if event.annotations.compatibility.policy_exceptions != _|_
+	if list.Contains(event.annotations.compatibility.policy_exceptions, "event_missing") {name},
+], [
+	for id, refinement in resolvedRegistry.refinements.events
+	if refinement.resolved.annotations.compatibility.policy_exceptions != _|_
+	if list.Contains(refinement.resolved.annotations.compatibility.policy_exceptions, "event_missing") {id},
+]])
+_eventRemovalFindings: [
+	if packagePolicy.event_removals
+	for name in list.SortStrings([for key, _ in _policyBaselineFacts.events {key}])
+	if !list.Contains([for key, _ in resolvedRegistry.events {key}], name)
+	if !list.Contains(_eventRemovalExceptions, name)
+	if !list.Contains(_eventRemovalExceptions, "event."+name) {
+		id: "compatibility_event_missing"
+		context: {}
+		message:     "Event '\(name)' no longer exists in semantic conventions"
+		level:       "violation"
+		signal_type: "event"
+		signal_name: name
+	},
+]
+
+_eventStabilityFindings: [
+	if packagePolicy.event_stability_changes
+	for name in list.SortStrings([for key, _ in _policyBaselineFacts.events {key}])
+	if _policyBaselineFacts.events[name].stability == "stable"
+	for key, event in resolvedRegistry.events
+	if key == name
+	if event.stability != "stable" {
+		id: "compatibility_event_changed_stability"
+		context: {}
+		message:     "Event '\(name)' cannot change from stable"
+		level:       "violation"
+		signal_type: "event"
+		signal_name: name
+	},
+]
+
 _eventBindingRemovalFindings: [
 	if packagePolicy.event_binding_removals
 	let current = (#ProjectPolicyEventFacts & {input: resolvedRegistry.events}).value
@@ -234,6 +279,6 @@ packageFindings: {
 				]
 				if len(matches) != 0 {true}
 			]) == 0 {f},
-		], _spanRemovalFindings, _metricShapeFindings, _metricBindingAdditionFindings, _attributeTypeFindings, _eventBindingRemovalFindings])
+		], _spanRemovalFindings, _metricShapeFindings, _metricBindingAdditionFindings, _attributeTypeFindings, _eventBindingRemovalFindings, _eventRemovalFindings, _eventStabilityFindings])
 	}
 }

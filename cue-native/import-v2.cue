@@ -51,10 +51,11 @@ import "list"
 }
 
 #SourceEvent: {
-	deprecated?: #V2Deprecation
+	deprecated?:  #V2Deprecation
+	annotations?: #EventAnnotations
 	#HasAssociations
 	name:               string & !=""
-	stability:          "stable" | "development"
+	stability:          #EventStability
 	brief:              string & !=""
 	note?:              string
 	requirement_level?: #SignalRequirement

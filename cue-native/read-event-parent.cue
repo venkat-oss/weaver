@@ -35,9 +35,10 @@ _eventPackage: eventResolved & {
 	name:               string & !=""
 	brief:              string & !=""
 	note?:              string
-	stability:          "stable" | "development"
+	stability:          #EventStability
 	requirement_level?: #SignalRequirement
 	deprecated?:        #V2Deprecation
+	annotations?:       #EventAnnotations
 	entity_associations?: []
 	attributes: [{base: int & >=0, requirement_level: #Requirement}, ...{base: int & >=0, requirement_level: #Requirement}]
 }

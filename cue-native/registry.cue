@@ -361,9 +361,10 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 }
 
 #Event: {
-	deprecated?: #V2Deprecation
+	deprecated?:  #V2Deprecation
+	annotations?: #EventAnnotations
 	#HasAssociations
-	stability:          "stable" | "development"
+	stability:          #EventStability
 	brief:              string & !=""
 	note?:              string
 	requirement_level?: #SignalRequirement
@@ -396,16 +397,24 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	deprecated?: #V2Deprecation
 }
 
+#EventStability: "stable" | "development" | "alpha" | "beta" | "release_candidate"
+#EventAnnotations: {
+	#DependencyExclusion
+	compatibility?: {policy_exceptions?: [...string]}
+	stability?: {policy_exceptions?: [...string]}
+}
+
 #EventRefinement: {
+	annotations?:         #EventAnnotations
 	attributes?:          #MetricRefinementEntries
 	ref:                  string & !=""
 	brief?:               string & !=""
 	note?:                string
-	stability?:           "stable" | "development"
+	stability?:           #EventStability
 	deprecated?:          #V2Deprecation
 	entity_associations?: #Associations
 }
-#EventRefinementMetadata: "brief" | "note" | "stability" | "deprecated"
+#EventRefinementMetadata: "brief" | "note" | "stability" | "deprecated" | "annotations"
 
 #MetricImport: {
 	schema_url:      #SchemaURL
@@ -684,6 +693,124 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	}
 }
 
+#MixedRelayCatalog: {
+	schema_url: #DependencyGraphURL
+	direct: [#DependencyGraphURL & !=schema_url]
+	wire_closure: direct
+	rows: [ID=string]: {
+		id:    ID
+		owner: direct[0]
+		explicit_requirement: {requirement_level?: #SignalRequirement}
+		payload: {
+			name: ID
+			attributes: [string]: provenance!: source!: owner
+			requirement_level: *"recommended" | #SignalRequirement
+			explicit_requirement
+		}
+	}
+} & ({
+	kind: "metrics"
+	rows: [string]: payload: #ResolvedMetric & {provenance?: _|_, entity_associations?: _|_}
+} | {
+	kind: "events"
+	rows: [string]: payload: #ResolvedEvent & {provenance?: _|_, entity_associations?: _|_}
+})
+
+#MixedRelayInput: {
+	root: #DependencyGraphURL
+	providers: [#DependencyGraphURL, #DependencyGraphURL] & list.UniqueItems()
+	catalogs: [string]: #MixedRelayCatalog
+}
+
+#MixedRelaySelection: {
+	input: #MixedRelayInput
+	let urls = input.providers
+	let branches = [for url in urls {input.catalogs[url]}]
+	let evidence = {
+		direct:          urls
+		root_schema_url: input.root
+		packages: {
+			for branch in branches {
+				(branch.schema_url): {direct: branch.direct, wire_closure: branch.wire_closure}
+				(branch.direct[0]): {direct: [], wire_closure: []}
+			}
+		}
+	}
+	let selectedGraph = (#SelectDependencyGraph & {input: evidence}).output
+	let checks = {
+		pins: [for i, url in urls {url & branches[i].schema_url}]
+		exactCatalogs: list.SortStrings(urls) & list.SortStrings([for url, _ in input.catalogs {url}])
+		disjoint: [for url in urls {url}, for branch in branches {branch.direct[0]}] & list.UniqueItems()
+		noSupersession: list.SortStrings(disjoint) & selectedGraph.closure
+		bothKinds: ["events", "metrics"] & list.SortStrings([for branch in branches {branch.kind}])
+		requirementPresence: [
+			for branch in branches for _, row in branch.rows {
+				let explicit = [for k, requirement in row.explicit_requirement if k == "requirement_level" {requirement}]
+				if len(explicit) == 0 {"recommended" & row.payload.requirement_level}
+				for requirement in explicit {requirement & row.payload.requirement_level}
+			},
+		]
+	}
+
+	output: {
+		dependency_graph: selectedGraph
+		candidates: {
+			metrics: {}
+			events: {}
+			for branch in branches {
+				(branch.kind): {
+					for id, entry in branch.rows
+					if !(#IsExcluded & {input: entry.payload}).value {
+						(id): {
+							row: entry
+							let signalKind = {
+								if branch.kind == "events" {"event"}
+								if branch.kind == "metrics" {"metric"}
+							}
+							binding: (#BindDependencySymbol & {
+								graph: selectedGraph
+								key: {kind: signalKind, namespace: "base", id: entry.id}
+								input: [{via: branch.schema_url, original_owner: entry.owner}]
+							}).binding
+						}
+					}
+				}
+			}
+		}
+		if checks == _|_ {error("mixed relay graph does not match the pinned two-branch topology")}
+	}
+}
+
+// The mixed lane deliberately rejects combinations with other dependency
+// shapes. It shares the native selector host and the canonical output.
+_mixedRelayPins: [for k, pin in registry if k == "mixed_relay_selectors" {pin}]
+_usesMixedRelaySelectors: len(_mixedRelayPins) > 0
+_mixedRelayMetricPatterns: list.Concat([for pin in _mixedRelayPins {pin.metrics}])
+_mixedRelayEventPatterns: list.Concat([for pin in _mixedRelayPins {pin.events}])
+_mixedRelay: {
+	for pin in _mixedRelayPins {
+		(#MixedRelaySelection & {
+			input: {
+				root:      publication.schema_url
+				providers: pin.providers
+				catalogs:  dependencyInputs.mixedRelayCatalogs
+			}
+		}).output
+	}
+}
+_mixedRelayMetricNames: list.Concat([for _ in _mixedRelayPins {[for n, _ in _mixedRelay.candidates.metrics {n}]}])
+_mixedRelayEventNames: list.Concat([for _ in _mixedRelayPins {[for n, _ in _mixedRelay.candidates.events {n}]}])
+_mixedRelayMetrics: {
+	if _usesMixedRelaySelectors {
+		for name, _ in _selectedMetricNames {(name): _mixedRelay.candidates.metrics[name]}
+	}
+}
+_mixedRelayEvents: {
+	if _usesMixedRelaySelectors {
+		for name, _ in _eventNamesSelected {(name): _mixedRelay.candidates.events[name]}
+	}
+}
+
 registry: close({
 	attributes: [string]:              #LocalAttribute
 	attribute_groups: [string & !=""]: #AttributeGroup
@@ -706,6 +833,11 @@ registry: close({
 		provider_schema_url: #DependencyGraphURL
 		patterns: [string & !="", ...string & !=""]
 	}
+	mixed_relay_selectors?: {
+		providers: [#DependencyGraphURL, #DependencyGraphURL] & list.UniqueItems()
+		metrics: [string & !="", ...string & !=""]
+		events: [string & !="", ...string & !=""]
+	}
 	metric_selectors?: {
 		providers: [#SchemaURL, ...#SchemaURL] & list.UniqueItems()
 		patterns: [string & !="", ...string & !=""]
@@ -723,6 +855,7 @@ dependencyInputs: close({
 	metricProvider?: #MetricProvider
 	metricPeer?:     #MetricProvider
 	metricCatalogs: {[string & !=""]: #MetricBranch}
+	mixedRelayCatalogs: [#DependencyGraphURL]: #MixedRelayCatalog
 	attributeUpgrade?:        #AttributeUpgrade
 	groupAttributeUpgrade?:   #AttributeUpgrade
 	eventImportCatalog?:      #EventImportCatalog
@@ -757,7 +890,7 @@ _importPinMatches: true &
 	(list.SortStrings(_expectedProviderURLs) == list.SortStrings(_observedProviderURLs)) &
 	(len([for pin in _expectedMetricProviders if list.Contains(_observedMetricImports, pin) {1}]) == len(_expectedMetricProviders))
 let selections = [for k, request in registry if k == "metric_selectors" {request}]
-_metricSelectorPatterns: list.Concat([for request in selections {request.patterns}])
+_metricSelectorPatterns: list.Concat([_mixedRelayMetricPatterns, for request in selections {request.patterns}])
 let catalogURLs = list.SortStrings([for url, _ in dependencyInputs.metricCatalogs {url}])
 let selectedURLs = list.SortStrings(list.Concat([for request in selections {request.providers}]))
 _catalogPinsMatch: true & (catalogURLs == selectedURLs)
@@ -783,6 +916,7 @@ metricSelectorInput: {
 	patterns: _metricSelectorPatterns
 	names: list.SortStrings([for name, _ in {
 		for _, branch in dependencyInputs.metricCatalogs for name, _ in branch.candidates {(name): true}
+		for name in _mixedRelayMetricNames {(name): true}
 	} {name}])
 }
 _metricGlobMatches: [...[...string]]
@@ -1098,6 +1232,7 @@ _effectiveImportedMetrics: [
 ]
 
 _metricSourceRequirements: {
+	for name, entry in _mixedRelayMetrics {(name): entry.row.explicit_requirement}
 	for name, metric in registry.metrics {
 		(name): {for k, v in metric if k == "requirement_level" {(k): v}}
 	}
@@ -1404,6 +1539,12 @@ _semanticAttributeGroups: {
 }
 
 _semanticMetrics: {
+	for name, entry in _mixedRelayMetrics {
+		(name): {
+			json.Unmarshal(json.Marshal(entry.row.payload))
+			provenance: source: entry.binding.selected_owner
+		}
+	}
 	for provider in _effectiveImportedMetrics {
 		(provider.name): {
 			name: provider.name
@@ -1732,8 +1873,9 @@ _eventSelectorPins: [for field, pin in registry if field == "event_selectors" {p
 _eventImportCatalogs: [for field, catalog in dependencyInputs if field == "eventImportCatalog" {catalog}]
 _usesEventSelectors: len(_eventSelectorPins)+len(_eventImportCatalogs) > 0
 _eventSelectorURLs: [for pin in _eventSelectorPins {pin.provider_schema_url}]
-_eventSelectorPatterns: list.Concat([for pin in _eventSelectorPins {pin.patterns}])
+_eventSelectorPatterns: list.Concat([_mixedRelayEventPatterns, for pin in _eventSelectorPins {pin.patterns}])
 _eventSelectorNames: list.SortStrings([
+	for name in _mixedRelayEventNames {name},
 	for catalog in _eventImportCatalogs for name, row in catalog.events
 	if !(#IsExcluded & {input: row.resolved}).value {name},
 ])
@@ -1825,6 +1967,12 @@ unmatchedDependencySelectors: {
 }
 
 _semanticEvents: {
+	for name, entry in _mixedRelayEvents {
+		(name): {
+			json.Unmarshal(json.Marshal(entry.row.payload))
+			provenance: source: entry.binding.selected_owner
+		}
+	}
 	if _usesEventSelectors && len(json.Marshal(_eventImportChecks)) > 0 {
 		let catalog = _eventImportCatalogs[0]
 		for eventName, binding in _eventImportBindings {
@@ -1948,8 +2096,30 @@ _semanticEntityRefinements: {
 	value: {
 		// The authored child is locally defined even when inherited
 		// attribute slots still belong to the provider.
-		for k, v in base if k != "provenance" && !list.Contains(fields, k) {(k): v}
+		for k, v in base if k != "provenance" && k != "annotations" && !list.Contains(fields, k) {(k): v}
 		for k, v in input if list.Contains(["brief", "note", "stability"], k) {(k): v}
+
+		// Only the named, typed annotation namespaces are supported. All
+		// modeled leaves are lists or booleans, so child leaves replace parent
+		// leaves, and an explicit empty namespace preserves parent leaves.
+		let parentAnnotations = [for k, v in base if k == "annotations" {v}]
+		let childAnnotations = [for k, v in input if k == "annotations" {v}]
+		let namespaces = list.Concat([
+			for entry in list.Concat([parentAnnotations, childAnnotations]) {[for ns, _ in entry {ns}]},
+		])
+		if len(namespaces) > 0 {
+			annotations: {
+				for annotation, _ in {for ns in namespaces {(ns): true}} {
+					(annotation): {
+						let childNamespace = [for x in childAnnotations for k, v in x if k == annotation {v}]
+						let childKeys = list.Concat([for x in childNamespace {[for k, _ in x {k}]}])
+						for x in parentAnnotations for ns, body in x if ns == annotation
+						for key, leaf in body if !list.Contains(childKeys, key) {(key): leaf}
+						for body in childNamespace {body}
+					}
+				}
+			}
+		}
 		for k, v in input if k == "deprecated" {
 			deprecated: (#AuthoredEventDeprecation & {
 				id: refinementID
@@ -2194,7 +2364,7 @@ _semanticSpanRefinements: {
 
 // Stock protects every binding key of a baseline-stable event.
 #PolicyEventFacts: [string]: {
-	stability: "stable" | "development"
+	stability: #EventStability
 	binding_keys: [...string] & list.UniqueItems()
 }
 #ProjectPolicyEventFacts: {
@@ -2242,7 +2412,11 @@ _semanticSpanRefinements: {
 }
 
 #ResolvedSignal: {
-	stability:         "stable" | "development"
+	#ResolvedSignalMetadata
+	stability: "stable" | "development"
+}
+
+#ResolvedSignalMetadata: {
 	brief:             string & !=""
 	requirement_level: #SignalRequirement
 	deprecated?:       #V2Deprecation
@@ -2283,12 +2457,13 @@ _semanticSpanRefinements: {
 }
 
 #ResolvedEvent: {
-	#ResolvedSignal
-	name:  string & !=""
-	note?: string
+	#ResolvedSignalMetadata
+	stability: #EventStability
+	name:      string & !=""
+	note?:     string
 	entity_associations?: [...#ResolvedAssociation]
 	attributes: [string]: #ResolvedAttributeUse
-	annotations?: #DependencyExclusion
+	annotations?: #EventAnnotations
 	provenance?: {source: #SchemaURL}
 }
 
@@ -2467,7 +2642,32 @@ resolvedRegistry: #ResolvedRegistry & {
 			observed: _eventImportGraph.observed
 		}
 	}
-	if !_pinnedMetricUsesDependencyKernel && !_usesEventSelectors {
+	if _usesMixedRelaySelectors {
+		// Do not allow an unqualified legacy dependency lane to contribute
+		// signals to this graph or overlap the selectors' namespace.
+		if len(_directDependencyURLs) > 0 || len(upgrades) > 0 || len(groupUpgrades) > 0 {
+			error("mixed relay selectors cannot combine with other dependency lanes")
+		}
+		for name, _ in _mixedRelayMetrics {
+			if list.Contains([for n, _ in registry.metrics {n}], name) {error("duplicate local metric: \(name)")}
+		}
+		for name, _ in _mixedRelayEvents {
+			if list.Contains(_localEventNames, name) {error("duplicate local event: \(name)")}
+		}
+		dependencies: {
+			direct:   _mixedRelay.dependency_graph.direct
+			closure:  _mixedRelay.dependency_graph.closure
+			observed: _mixedRelay.dependency_graph.observed
+		}
+		dependency_symbols: {
+			metrics: {for name, entry in _mixedRelayMetrics {(name): entry.binding}}
+			events: {for name, entry in _mixedRelayEvents {(name): entry.binding}}
+		}
+	}
+	if !_usesMixedRelaySelectors && len([for k, _ in dependencyInputs.mixedRelayCatalogs {k}]) > 0 {
+		error("mixed relay catalogs require matching mixed relay selectors")
+	}
+	if !_pinnedMetricUsesDependencyKernel && !_usesEventSelectors && !_usesMixedRelaySelectors {
 		dependencies: {
 			direct:  _directDependencyURLs
 			closure: _dependencyURLs
@@ -2547,6 +2747,7 @@ resolvedRegistry: #ResolvedRegistry & {
 		metrics: _metricSourceRequirements
 		spans: {for id, item in registry.spans {(id): {for k, v in item if k == "requirement_level" {(k): v}}}}
 		events: {
+			for name, entry in _mixedRelayEvents {(name): entry.row.explicit_requirement}
 			if _usesEventSelectors && len(json.Marshal(_eventImportChecks)) > 0 {
 				for name, _ in _eventImportBindings {(name): _eventImportCatalogs[0].events[name].explicit_requirement}
 			}
