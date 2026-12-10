@@ -5,7 +5,7 @@
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 use weaver_semconv::v1::{attribute::AttributeType, group::GroupType};
@@ -23,7 +23,8 @@ use crate::{
 use weaver_config::live_check::{LiveCheckCoverageConfig, MatcherConfig};
 use weaver_forge::v2::attribute::Attribute as V2Attribute;
 use weaver_forge::v2::attribute_group::AttributeGroup;
-use weaver_forge::v2::entity::{Entity as V2Entity, EntityRef};
+use weaver_forge::v2::entity::{Entity as V2Entity, EntityRef, EntityRefinement};
+use weaver_forge::v2::registry::{Refinements, Registry};
 
 use crate::CumulativeStatistics;
 
@@ -92,6 +93,45 @@ fn index_attributes<'a>(
                 Rc::new(VersionedAttribute::V2(attribute.clone())),
             )
         })
+        .collect()
+}
+
+/// Data available to Rego policies using the default preprocessor.
+/// Use maps of true rather than arrays to preserve the existing policy contract.
+#[derive(Serialize)]
+pub(crate) struct DefaultAdviceData<'a> {
+    attributes_set: BTreeMap<&'a str, bool>,
+    deprecated_attributes_set: BTreeMap<&'a str, bool>,
+    templates_set: BTreeMap<&'a str, bool>,
+    schema_url: Option<&'a str>,
+    entities: BTreeMap<&'a str, BTreeMap<&'a str, AdviceEntity<'a>>>,
+    namespaces_to_check_set: BTreeMap<&'a str, bool>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum AdviceEntity<'a> {
+    Base(&'a V2Entity),
+    Refinement(&'a EntityRefinement),
+}
+
+fn advice_entities<'a>(
+    definitions: &'a Registry,
+    refinements: &'a Refinements,
+) -> BTreeMap<&'a str, AdviceEntity<'a>> {
+    // A stock materialized registry can contain a synthetic base refinement
+    // under the same key as its definition. The refinement row wins and
+    // retains its ID; the embedded entity type can differ from that key.
+    definitions
+        .entities
+        .iter()
+        .map(|entity| (&*entity.r#type, AdviceEntity::Base(entity)))
+        .chain(
+            refinements
+                .entities
+                .iter()
+                .map(|entry| (&*entry.id, AdviceEntity::Refinement(entry))),
+        )
         .collect()
 }
 
@@ -531,6 +571,53 @@ impl LiveChecker {
                     .map(|(key, attribute)| (key.as_str(), attribute.as_ref())),
             )
             .collect()
+    }
+
+    /// Projects the exact known-attribute and entity data used by default advice.
+    pub(crate) fn default_advice_data(&self) -> DefaultAdviceData<'_> {
+        // Use the same selection as custom preprocessor input. In particular,
+        // search_all_attributes can add dependency definitions.
+        let attributes = self.known_attributes(&self.semconv_attributes, false);
+        let templates = self.known_attributes(&self.semconv_templates, true);
+        let mut data = DefaultAdviceData {
+            attributes_set: attributes.keys().map(|&key| (key, true)).collect(),
+            deprecated_attributes_set: attributes
+                .iter()
+                .filter(|(_, attr)| attr.deprecated().is_some())
+                .map(|(&key, _)| (key, true))
+                .collect(),
+            templates_set: templates.keys().map(|&key| (key, true)).collect(),
+            schema_url: None,
+            entities: BTreeMap::new(),
+            // For a.b.c the previous split/join path produced a and a.b.
+            // Preserve even empty segments and slice on UTF-8 boundaries.
+            namespaces_to_check_set: attributes
+                .keys()
+                .flat_map(|&key| {
+                    key.match_indices(NAMESPACE_SEPARATOR)
+                        .map(move |(end, _)| (&key[..end], true))
+                })
+                .collect(),
+        };
+        if let VersionedRegistry::V2(registry) = self.registry.as_ref() {
+            let url = registry.schema_url.as_str();
+            data.schema_url = Some(url);
+            data.entities = registry
+                .dependencies
+                .iter()
+                .map(|(url, dependency)| {
+                    (
+                        url.as_str(),
+                        advice_entities(&dependency.registry, &dependency.refinements),
+                    )
+                })
+                .chain(std::iter::once((
+                    url,
+                    advice_entities(&registry.registry, &registry.refinements),
+                )))
+                .collect();
+        }
+        data
     }
 
     /// Find the longest base template attribute that `key` extends, in this
@@ -3941,14 +4028,77 @@ mod tests {
         );
     }
 
-    /// The data document the default jq preprocessor hands to a Rego policy.
+    /// Compare the entire typed document against the bundled jq oracle.
     fn rego_data(live_checker: &LiveChecker) -> serde_json::Value {
-        weaver_forge::jq::execute_jq(
+        let old = weaver_forge::jq::execute_jq(
             &serde_json::to_value(live_checker).expect("the live checker serializes"),
             crate::DEFAULT_LIVE_CHECK_JQ,
             &BTreeMap::new(),
         )
-        .expect("the default jq filter runs")
+        .expect("the default jq filter runs");
+        let new = serde_json::to_value(live_checker.default_advice_data())
+            .expect("the default advice data serializes");
+        assert_eq!(new, old);
+        new
+    }
+
+    #[test]
+    fn test_rego_data_v1_and_v2_attribute_sets() {
+        for use_v2 in [false, true] {
+            let live_checker = LiveChecker::new(Arc::new(make_registry(use_v2)), vec![]);
+            let data = rego_data(&live_checker);
+            assert_eq!(data["attributes_set"]["test.string"], true);
+            assert_eq!(data["deprecated_attributes_set"]["test.deprecated"], true);
+            assert_eq!(data["templates_set"], json!({"test.template": true}));
+            assert_eq!(data["namespaces_to_check_set"], json!({"test": true}));
+            if use_v2 {
+                assert_eq!(data["schema_url"], "https://example.com/schemas/1.2.3");
+                assert_eq!(
+                    data["entities"][data["schema_url"].as_str().unwrap()],
+                    json!({})
+                );
+            } else {
+                assert!(data["schema_url"].is_null());
+                assert_eq!(data["entities"], json!({}));
+            }
+        }
+    }
+
+    #[test]
+    fn test_rego_data_search_all_attributes_respects_local_precedence() {
+        const DEP_URL: &str = "https://example.com/base/1.0.0";
+        let VersionedRegistry::V2(mut registry) = make_registry(true) else {
+            unreachable!("the requested fixture is v2");
+        };
+        let mut dependency = v2_dependency(vec![], vec![]);
+        let mut attribute = registry.registry.attributes[2].clone();
+        attribute.key = "test.string".to_owned();
+        // The deprecated peer must not replace the local definition.
+        dependency.registry.attributes.push(attribute.clone());
+        attribute.key = "other.é..key".to_owned();
+        dependency.registry.attributes.push(attribute);
+        let mut template = registry.registry.attributes[3].clone();
+        template.key = "only.template".to_owned();
+        dependency.registry.attributes.push(template);
+        let base_url = DEP_URL.try_into().expect("valid schema url");
+        assert!(registry.dependencies.insert(base_url, dependency).is_none());
+        let mut live_checker = LiveChecker::new(Arc::new(VersionedRegistry::V2(registry)), vec![]);
+        let before = rego_data(&live_checker);
+        assert!(before["attributes_set"].get("other.é..key").is_none());
+        assert!(before["templates_set"].get("only.template").is_none());
+
+        live_checker.search_all_attributes().expect("a v2 registry");
+        let after = rego_data(&live_checker);
+        assert_eq!(after["attributes_set"]["other.é..key"], true);
+        assert_eq!(after["deprecated_attributes_set"]["other.é..key"], true);
+        assert!(after["deprecated_attributes_set"]
+            .get("test.string")
+            .is_none());
+        assert_eq!(after["templates_set"]["only.template"], true);
+        assert_eq!(
+            after["namespaces_to_check_set"],
+            json!({"test": true, "other": true, "other.é": true, "other.é.": true}),
+        );
     }
 
     /// The entity definitions of one registry, from that data document.
@@ -3977,10 +4127,16 @@ mod tests {
                 v2_entity("service", "service.name"),
                 v2_entity("host", "host.name"),
             ],
-            vec![EntityRefinement {
-                id: SignalId::from("host.windows".to_owned()),
-                entity: v2_entity("host", "host.uuid"),
-            }],
+            vec![
+                EntityRefinement {
+                    id: SignalId::from("host"),
+                    entity: v2_entity("host", "host.name"),
+                },
+                EntityRefinement {
+                    id: SignalId::from("host.windows"),
+                    entity: v2_entity("host", "host.uuid"),
+                },
+            ],
             vec![(DEP_URL, dependency)],
         ));
 
@@ -4010,6 +4166,9 @@ mod tests {
             "the rival definition of `host` is not lost to the local one"
         );
         assert_eq!(local["host"]["identity"][0]["key"], "host.name");
+        assert_eq!(local["host"]["id"], "host");
+        assert_eq!(local["host.windows"]["type"], "host");
+        assert!(of_dependency["host"].get("id").is_none());
     }
 
     #[test]

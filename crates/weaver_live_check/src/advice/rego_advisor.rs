@@ -17,8 +17,8 @@ use super::{emit_findings, Advisor};
 use crate::{
     live_checker::LiveChecker, otlp_logger::OtlpEmitter,
     sample_instrumentation_scope::SampleInstrumentationScope, sample_resource::SampleResource,
-    Error, Sample, SampleRef, VersionedAttribute, VersionedSignal, DEFAULT_LIVE_CHECK_JQ,
-    DEFAULT_LIVE_CHECK_REGO, DEFAULT_LIVE_CHECK_REGO_HELPERS, DEFAULT_LIVE_CHECK_REGO_HELPERS_PATH,
+    Error, Sample, SampleRef, VersionedAttribute, VersionedSignal, DEFAULT_LIVE_CHECK_REGO,
+    DEFAULT_LIVE_CHECK_REGO_HELPERS, DEFAULT_LIVE_CHECK_REGO_HELPERS_PATH,
     DEFAULT_LIVE_CHECK_REGO_POLICY_PATH,
 };
 
@@ -115,32 +115,29 @@ impl RegoAdvisor {
                 })?;
         }
 
-        // If there is a jq preprocessor then pass the live_checker data through it before adding it to the engine
-        // Otherwise use the default jq preprocessor
-        let jq_filter = if let Some(path) = jq_preprocessor {
-            std::fs::read_to_string(path).map_err(|e| Error::AdviceError {
+        if let Some(path) = jq_preprocessor {
+            // Explicit scripts retain the entire original input and replace,
+            // rather than merge with, the default advice data.
+            let jq_filter = std::fs::read_to_string(path).map_err(|e| Error::AdviceError {
                 error: e.to_string(),
-            })?
-        } else {
-            DEFAULT_LIVE_CHECK_JQ.to_owned()
-        };
-
-        let jq_result = jq::execute_jq(
-            &to_value(live_checker).map_err(|e| Error::AdviceError {
-                error: e.to_string(),
-            })?,
-            &jq_filter,
-            &BTreeMap::new(),
-        )
-        .map_err(|e| Error::AdviceError {
-            error: e.to_string(),
-        })?;
-
-        engine
-            .add_data(&jq_result)
+            })?;
+            let jq_result = jq::execute_jq(
+                &to_value(live_checker).map_err(|e| Error::AdviceError {
+                    error: e.to_string(),
+                })?,
+                &jq_filter,
+                &BTreeMap::new(),
+            )
             .map_err(|e| Error::AdviceError {
                 error: e.to_string(),
             })?;
+            engine.add_data(&jq_result)
+        } else {
+            engine.add_data(&live_checker.default_advice_data())
+        }
+        .map_err(|e| Error::AdviceError {
+            error: e.to_string(),
+        })?;
 
         Ok(RegoAdvisor {
             engine,
