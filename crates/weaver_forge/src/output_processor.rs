@@ -148,6 +148,25 @@ pub struct OutputProcessor {
 }
 
 impl OutputProcessor {
+    /// Select structured serialization without discovering or loading templates.
+    ///
+    /// Supported formats are JSON, JSONL, YAML and mute, case-insensitively.
+    /// Unrecognized formats are rejected instead of falling back to a template.
+    pub fn new_builtin(format: &str, prefix: &str, target: OutputTarget) -> Result<Self, Error> {
+        let lower = format.to_lowercase();
+        let kind = if matches!(target, OutputTarget::Mute) || lower == "mute" {
+            OutputKind::Mute
+        } else {
+            OutputKind::Builtin {
+                format: BuiltinFormat::from_name(&lower).ok_or(Error::JinjaUnavailable)?,
+                prefix: prefix.to_owned(),
+                target,
+                file: None,
+            }
+        };
+        Ok(Self { kind })
+    }
+
     /// Create an OutputProcessor from format string and configuration.
     ///
     /// * `format` - Format name: "json", "yaml", "jsonl", "mute", or a template name

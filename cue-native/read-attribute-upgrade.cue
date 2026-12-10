@@ -33,7 +33,6 @@ import "list"
 		#Attribute
 		type: #ConcreteAttributeType
 		key:  string & !=""
-		annotations?: {dependency_resolution: {exclude: bool}}
 	}
 	let Rows = [for i in resolved.registry.attributes {resolved.attribute_catalog[i] & #ExportedRow}]
 	snapshot: #UpgradePackage & {
@@ -44,10 +43,12 @@ import "list"
 				let row = Rows[i]
 				(k): {
 					visible: *true | bool
-					for field, ann in row if field == "annotations" {
-						visible: !ann.dependency_resolution.exclude
+					visible: !(#IsExcluded & {input: row}).value
+					definition: {
+						for field, value in row if !list.Contains(["key", "annotations"], field) {(field): value}
+						for field, annotations in row if field == "annotations"
+						for namespace, annotation in annotations if namespace == "value" {annotations: value: annotation}
 					}
-					definition: {for field, value in row if !list.Contains(["key", "annotations"], field) {(field): value}}
 				}
 			}
 		}

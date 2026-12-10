@@ -22,23 +22,21 @@ from result.json, which records digests and the native mapping state. Source
 artifact-to-commit attestation is outside this runner; its binary digest is not
 a source or feature-profile assertion.
 
-Pass `--native /path/to/built-weaver --cue /path/to/cue` to additionally run the
-nine mapped cases: seven compatibility cases (two each for events, metrics,
-and spans, and one for attributes) and two no-baseline metric naming cases
-(brief punctuation and namespace collisions). This lane imports each untouched V2
-input through the CUE importer, invokes the native check entry point, and
-compares all policy finding payloads. Stock advisory warnings are not part of
-the native findings contract; stock and legacy diagnostic envelopes are still
-qualified separately. The native comparison checks each lane's exact origin
-(`current` or `policy.cue`) before normalizing that one field. Evidence includes
-the distinct native binary, CUE executable, and local proof-source digests.
+Pass `--native /path/to/built-weaver --cue /path/to/cue` to execute the
+native mappings in the ledger. Policy mappings import the untouched V2 input,
+invoke the CUE-backed check entry point, and compare the complete finding
+payload. The comparison verifies each lane's policy origin before normalizing
+it. Stock advisory warnings are preserved separately and are not counted as
+policy findings. Two association mappings test the typed resolver and include
+a nested negative control. Missing rename targets are also model rejections:
+the native lane checks the locked message, with policies skipped, and verifies
+that packaging neither creates nor changes the destination.
 
-Use `--projection-only` to compare direct CUE findings for the same cases without
-representing them as native CLI evidence. Use `--require-native` to return exit 3
-while the release gate is incomplete. Nine mapped cases are not general stock
-parity or Rego retirement. The two
-entity association fixtures have no expected findings; add a nonempty
-violation control before claiming that rule family is qualified.
+Use `--projection-only` to examine the direct CUE result without adding
+native CLI passes. Use `--require-native` to return exit 3 while the release
+gate is incomplete. The evidence includes native binary, CUE executable, and
+proof-source digests. Mapped cases are not a claim of general stock parity
+or dependency retirement.
 
 The scoped attribute compatibility rule uses typed local registry facts.
 The companion `test-attribute-compatibility-scope.sh` locks unstable attribute

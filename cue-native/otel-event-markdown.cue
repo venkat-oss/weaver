@@ -36,10 +36,7 @@ _otelExactEvents: {
 #OtelEventBody: {
 	event: #ResolvedEvent & {name: #OtelSpanDocKey}
 	let current = event
-	for field, value in current {
-		if field == "entity_associations" if len(value) > 0 {
-			text: error("unsupported OTel event entity associations for \(current.name)")
-		}
+	for field, _ in current {
 		if field == "provenance" {
 			text: error("unsupported OTel event Markdown field \(field) for \(current.name)")
 		}
@@ -60,10 +57,13 @@ _otelExactEvents: {
 	let bodyNote = strings.Join([
 		for key, value in current if key == "note" && value != "" {"\n\n\(strings.TrimSpace(value))"},
 	], "")
+	let associations = (#OtelAssociations & {
+		input: [for key, items in current if key == "entity_associations" for item in items {item}]
+	}).section
 	let header = "**Status:** \(status)\n\n" +
 	"**Event name:** MUST be `\(current.name)`.\n\n" +
 	strings.TrimSpace(current.brief) + bodyNote + "\n\n" +
-	"**Requirement Level:** \(_otelSpanRequirements[current.requirement_level].label)"
+	"**Requirement Level:** \(_otelSpanRequirements[current.requirement_level].label)" + associations
 	text: {
 		if table == "" {header + "\n"}
 		if table != "" {header + "\n\n" + table}

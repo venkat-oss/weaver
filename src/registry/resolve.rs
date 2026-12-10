@@ -9,6 +9,7 @@ use clap::Args;
 use log::info;
 use miette::Diagnostic;
 use weaver_common::diagnostic::{is_future_mode_enabled, DiagnosticMessages};
+#[cfg(feature = "legacy-jinja")]
 use weaver_forge::config::Params;
 use weaver_forge::{OutputProcessor, OutputTarget};
 
@@ -123,14 +124,7 @@ fn resolve_cue(
     let (wire, warnings) = load_dependency_free_package(files, cue_policy, "resolve")?;
     let registry = forge_dependency_free_package(wire)?;
     let target = OutputTarget::from_optional_file(args.output.as_ref());
-    let mut output = OutputProcessor::new(
-        &format,
-        "resolved_registry",
-        None,
-        None,
-        target,
-        Params::default(),
-    )?;
+    let mut output = OutputProcessor::new_builtin(&format, "resolved_registry", target)?;
     output.generate(&registry)?;
     Ok(ExitDirectives {
         exit_code: 0,
@@ -177,12 +171,20 @@ pub(crate) fn command(
         return Err(cue_error("--cue-policy-file requires CUE registry files"));
     }
 
+    let target = OutputTarget::from_optional_file(args.output.as_ref());
+    // In the restricted build, fail before discovering or reading the registry
+    // if the requested format cannot be produced without a template engine.
+    // Constructing a built-in writer has no filesystem effects.
+    #[cfg(not(feature = "legacy-jinja"))]
+    let mut output = OutputProcessor::new_builtin(&args.format, "resolved_registry", target)?;
+
     info!("Resolving registry `{}`", registry.registry);
     let mut diag_msgs = DiagnosticMessages::empty();
     let weaver = WeaverEngine::new(&registry, &policy, &resolve, vdir_loader);
     let resolved = weaver.load_and_resolve_main(&mut diag_msgs)?;
 
-    let target = OutputTarget::from_optional_file(args.output.as_ref());
+    // Keep source-first diagnostics for legacy builds.
+    #[cfg(feature = "legacy-jinja")]
     let mut output = OutputProcessor::new(
         &args.format,
         "resolved_registry",

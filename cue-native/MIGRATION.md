@@ -12,8 +12,8 @@ their semantic-convention decisions to CUE where they actually consume them.
 | `weaver` | Rust host | Keep CLI parsing and configuration plumbing; audit defaults and diagnostics after cutover. |
 | `weaver registry` | Rust host | Keep dispatch; remove alternate execution paths only once their workflows have replacements. |
 | `weaver registry check` | Partial | CUE v2 check and scoped policy, including span removals and retained stable span compatibility, scoped metric naming, and previously stable metric unit/instrument, non-opt-in binding additions, stable local attribute type changes, and event binding/disappearance/stability checks against a separate CUE baseline. Broader comparisons and policy coverage remain. |
-| `weaver registry generate` | Partial | CUE registry index, metric/attribute namespace pages, and bounded stock-compatible attribute, span, active-event, and entity pages match pinned fixtures, including the complete mixed `signals`, `footnotes`, and `titles` trees under `cue-otel-signals-markdown`. Richer namespace pages, examples, external generators, and template compatibility remain. |
-| `weaver registry resolve` | Deprecated; scoped CUE compatibility | Materialized v2 browse/export view for a dependency-free CUE registry, using built-in YAML, JSON, JSONL, or mute. Reports policy failures before writing. Prefer `registry package` for distribution. |
+| `weaver registry generate` | Partial | CUE registry index, metric/attribute namespace pages, and bounded stock-compatible attribute, span, active-event, and entity pages match pinned fixtures, including the complete `signals`, `footnotes`, `titles`, and six-file `entity-associations` trees under `cue-otel-signals-markdown`. Associations accept local entities and one verified direct provider with owner-qualified leaves; arbitrary dependency graphs, richer namespace pages, examples, external generators, and template compatibility remain. |
+| `weaver registry resolve` | Deprecated; scoped CUE compatibility | Materialized v2 browse/export view for a dependency-free CUE registry, using built-in YAML, JSON, JSONL, or mute. Reports policy failures before writing. The engine-free profile keeps stock structured V1/V2 stdout and files and rejects other formats before registry discovery; it does not discover or invoke templates. Prefer `registry package` for distribution. |
 | `weaver registry search` | Deprecated; scoped CUE compatibility | Literal case-sensitive search of sorted unique local attribute keys from the canonical CUE registry. The v1 interactive path remains; dependency catalog and full signal search are out of scope. |
 | `weaver registry stats` | Partial | CUE v2 metric, span, and event fixtures across output formats. Engine-free legacy V1/V2 still supports built-in JSON, YAML, JSONL and mute; legacy text and custom overrides refuse before resolution or writes. Re-audit on a complete real registry. |
 | `weaver registry update-markdown` | Partial | Exact metric markers, span attribute references, and guarded stock span, event, and entity selectors (including the tested obsolete example) share CUE-rendered blocks. Other markers, legacy arguments, jq queries, and broad downstream parity remain. |
@@ -45,7 +45,12 @@ leaf for a single metric, optionally with up to two leaf-owned scalar bindings. 
 dependency discovery and graph shapes remain open. The mixed YAML importer
 normalizes supported local V1/V2 attributes, metrics, base spans, and
 named events through the same CUE type and resolution path as V2.
-Unsupported legacy constructs fail rather than being dropped.
+Unsupported legacy constructs fail rather than being dropped. The V2 importer
+recognizes the obsolete entity identity `requirement_level` field, but follows
+stock's effective semantics: an identity is always required, and the public
+wire format does not encode that inert authored field. This is not a lexical
+authoring round trip. Typed boolean `annotations.value.unbounded_size` does
+retain true, false, or omission in publication and owner-qualified readback.
 
 ## Release gates
 

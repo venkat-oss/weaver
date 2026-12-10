@@ -129,6 +129,11 @@ def qualify(row, binary, corpus, fixture, evidence):
 
 
 NATIVE_POLICIES = {
+    "native_typed_rename_resolution": {
+        "cases": {"stability/attribute_renamed_to_invalid", "stability/metric_renamed_to_invalid"},
+        "rules": [],
+        "baseline": False,
+    },
     "native_typed_association_resolution": {
         "cases": {"entity_associations/nested_entity_association",
                   "entity_associations/valid_entity_association"},
@@ -190,6 +195,26 @@ NATIVE_POLICIES = {
         "rules": ["enum_member_collisions"],
         "baseline": False,
     },
+    "native_all_naming_policy": {
+        "cases": {"naming_conventions/all_valid"},
+        # Execute the whole supported naming suite, not a vacuous empty-policy
+        # pass. Duplicate member IDs are also gated by the typed importer.
+        "rules": ["name_format", "metric_brief_period", "metric_namespace_collisions",
+                  "attribute_namespace_collisions", "signal_constant_collisions",
+                  "attribute_constant_collisions", "enum_member_collisions",
+                  "complex_attribute_usage", "unbounded_attributes", "reference_attributes"],
+        "baseline": False,
+    },
+    "native_reference_attribute_policy": {
+        "cases": {"naming_conventions/reference_attribute_violations"},
+        "rules": ["reference_attributes"],
+        "baseline": False,
+    },
+    "native_unbounded_attribute_policy": {
+        "cases": {"naming_conventions/unbounded_attribute_required"},
+        "rules": ["unbounded_attributes"],
+        "baseline": False,
+    },
     "native_name_format_policy": {
         "cases": {"naming_conventions/names_violations"},
         "rules": ["name_format", "metric_brief_period"],
@@ -242,7 +267,7 @@ def qualify_native(row, binary, cue, source, corpus, fixture, evidence):
            "PATH": str(tools) + os.pathsep + os.environ.get("PATH", os.defpath)}
     env.pop("UPDATE_EXPECTED", None)
 
-    def run(args, label, status=0):
+    def run(args, label, status=0, stderr=False):
         argv = list(map(str, args))
         result = subprocess.run(argv, cwd=target, env=env, capture_output=True, timeout=60)
         commands.append({"argv": argv, "status": result.returncode})
@@ -251,6 +276,9 @@ def qualify_native(row, binary, cue, source, corpus, fixture, evidence):
         (target / "process.json").write_text(json.dumps(commands, indent=2) + "\n")
         require(result.returncode == status,
                 f"{case_id}: {label} exit {result.returncode}, expected {status}")
+        if stderr:
+            require(not result.stdout and result.stderr, f"{case_id}: {label} expected stderr only")
+            return result.stderr
         require(not result.stderr, f"{case_id}: {label} unexpected stderr")
         return result.stdout
 
@@ -267,7 +295,60 @@ def qualify_native(row, binary, cue, source, corpus, fixture, evidence):
         imported.write_bytes(encoded)
         run([cue, "import", "-p", "registry", "-l", "registry:", imported,
              "-o", side + ".cue"], side + "-format")
-        run([cue, "vet", "-c", source / "registry.cue", side + ".cue"], side + "-validate")
+        if row["stage"] != "model-rejection":
+            run([cue, "vet", "-c", source / "registry.cue", side + ".cue"], side + "-validate")
+
+    if row["native_mapping"] == "native_typed_rename_resolution":
+        require(row["stage"] == "model-rejection" and row["status"] == 1 and row["findings"] == 0,
+                f"{case_id}: locked model-rejection outcome changed")
+        expected_message = " ".join((fixture / "expected_model_error").read_text().split())
+        require(expected_message.endswith(".") and expected_message.count("`") == 6,
+                f"{case_id}: locked semantic rejection wording changed")
+        # Stock uses Markdown code spans and a full stop. CUE prints the
+        # resolver field and appends a colon before its source location.
+        cue_message = "resolvedRegistry: " + expected_message.replace("`", "").removesuffix(".") + ":"
+        output = run([cue, "vet", "-c", source / "registry.cue", "current.cue"],
+                     "typed-resolver", 1, stderr=True)
+        require(cue_message in output.decode().splitlines(),
+                f"{case_id}: CUE did not reject the locked missing target")
+        if binary:
+            (target / "weaver.toml").write_text("# Deliberately empty; no host configuration.\n")
+            (target / "publication.cue").write_text(
+                'package registry\npublication: {schema_url: "https://example.test/schemas/1.0.0", stability: "stable"}\n'
+            )
+            cli = [binary, "--quiet", "--config", "weaver.toml", "registry"]
+            args = ["--v2", "--skip-policies", "--cue-file", "current.cue",
+                    "--diagnostic-format", "json", "--diagnostic-stdout"]
+
+            def refusal(output):
+                records = json.loads(output)
+                require(isinstance(records, list) and len(records) == 1,
+                        f"{case_id}: expected one model diagnostic")
+                error = records[0]["error"]
+                first_line = error.get("Config", {}).get("error", "").partition("\n")[0]
+                require(first_line == "CUE registry: cue vet failed (exit status: 1): " + cue_message
+                        and not error.get("violation"),
+                        f"{case_id}: expected CUE model refusal, not a policy finding")
+
+            refusal(run([*cli, "check", *args], "check", 1))
+            dest = target / "refused-package"
+            package = [*cli, "package", *args, "--cue-file", "publication.cue",
+                       "--resolved-registry-uri", "resolved.yaml", "-o", dest]
+            refusal(run(package, "package", 1))
+            require(not dest.exists(), f"{case_id}: package created artifacts despite model rejection")
+            dest.mkdir()
+            sentinels = {"manifest.yaml": b"keep manifest\n", "resolved.yaml": b"keep publication\n"}
+            for name, data in sentinels.items():
+                (dest / name).write_bytes(data)
+            refusal(run(package, "package-no-clobber", 1))
+            require({p.name: p.read_bytes() for p in dest.iterdir()} == sentinels,
+                    f"{case_id}: rejection modified a pre-existing package")
+
+        return {"id": case_id, "mapping": row["native_mapping"], "exit": 1, "findings": 0,
+                "enforcement": "typed_resolution", "status": "pass" if binary else "projection_only",
+                "resolver_stderr_sha256": digest(target / "typed-resolver.stderr"),
+                "check_stdout_sha256": digest(target / "check.stdout") if binary else None}
+
     rules = mapping["rules"]
     (target / "policy.cue").write_text("package registry\npackagePolicy: {\n" +
                                      "".join(f"    {rule}: true\n" for rule in rules) + "}\n")

@@ -107,7 +107,13 @@ import (
 	}
 }
 
+#AttributeAnnotations: {
+	#DependencyExclusion
+	value?: {unbounded_size?: bool}
+}
+
 #Attribute: {
+	annotations?: #AttributeAnnotations
 	type:      #AttributeType
 	stability: #V2SignalStability
 	brief:     string & !=""
@@ -144,8 +150,8 @@ import (
 #SignalRequirement: "recommended" | "opt_in"
 #SchemaURL:         string & =~"^https?://[^/?#[:space:]]+/([^/?#[:space:]]+/)*[0-9]+\\.[0-9]+\\.[0-9]+$"
 
-// Local association expressions preserve branch order and never bind through
-// dependency fallbacks. Resolved leaves have a type rather than a bare name.
+// Association expressions preserve branch order. Local names bind first;
+// only an explicitly pinned direct provider may supply a missing name.
 #Association: (string & !="") | {one_of: [#Association, ...#Association]} | {all_of: [#Association, ...#Association]}
 #Associations: [...#Association]
 
@@ -160,7 +166,11 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 		if (input & string) != _|_ {
 			type: input & string
 			if !list.Contains(_localEntityAssociationIDs, type) {
-				_exists: error("unresolved entity association \(type)")
+				let matches = [for provider in _associationProviders for id, _ in provider.entities if id == type {provider.schema_url}]
+				if len(matches) != 1 {
+					_exists: error("unresolved entity association \(type)")
+				}
+				if len(matches) == 1 {provenance: source: matches[0]}
 			}
 		}
 		if (input & {...}) != _|_ {
@@ -270,6 +280,11 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 }
 
 #SpanRefinement: {
+	brief?:       string
+	note?:        string
+	stability?:   #V2SignalStability
+	// Renamed-to refinement targets require their own kind-aware resolver.
+	deprecated?:  #V2Deprecation & {reason: "obsoleted" | "uncategorized"}
 	ref:          string & !=""
 	name?:        #SpanName
 	attributes?:  #SpanRefinementEntries
@@ -1088,6 +1103,7 @@ _mixedRelayEvents: {
 }
 
 registry: close({
+	association_provider?: #SchemaURL
 	attributes: [string]:              #LocalAttribute
 	attribute_groups: [string & !=""]: #AttributeGroup
 	metrics: {[string]: #Metric}
@@ -1120,12 +1136,20 @@ registry: close({
 	}
 })
 
+#AssociationProvider: {
+	schema_url: #SchemaURL
+	entities: struct.MinFields(1) & {[ID=string & !=""]: {type: ID, identity: [#ResolvedIdentityComponent, ...#ResolvedIdentityComponent]}}
+}
+
 // Provider facts are supplied by the local readers; this path does not
 // discover remote dependencies or choose compatible versions.
 dependencyInputs: close({
+	associationProvider?: #AssociationProvider
 	attributeProvider?: close({
 		schema_url: #SchemaURL
-		attributes: struct.MinFields(1) & {[string & !=""]: #Attribute}
+		attributes: struct.MinFields(1) & {[string & !=""]: #Attribute & {
+			annotations?: {dependency_resolution?: {exclude: false}}
+		}}
 	})
 	groupProvider?:  #GroupProvider
 	metricProvider?: #MetricProvider
@@ -1309,7 +1333,21 @@ _groupProviderScope: [
 	},
 ]
 _groupProviderURLs: [for pin in _groupPins {pin.schema_url}]
-_directDependencyURLs: list.SortStrings(list.Concat([_providerURLs, _expectedProviderURLs, catalogURLs, selectedUpgradeURLs, _groupProviderURLs, selectedGroupURLs, _eventParentURLs, _namedEventRefinementURLs, _eventSelectorURLs]))
+_associationProviderPins: [for key, url in registry if key == "association_provider" {url}]
+_associationProviders: [for key, input in dependencyInputs if key == "associationProvider" {input}]
+_associationProviderURLs: [for input in _associationProviders {input.schema_url}]
+_associationProviderChecks: {
+	pin: _associationProviderPins & _associationProviderURLs
+	if len(_associationProviderPins) != 0 {
+		otherDependencies: 0 & len(list.Concat([_providerURLs, _expectedProviderURLs, catalogURLs,
+			selectedUpgradeURLs, _groupProviderURLs, selectedGroupURLs, _eventParentURLs,
+			_namedEventRefinementURLs, _eventSelectorURLs, [for ref in _mixedRelayMetricPatterns {ref}]]))
+		if sourcePublication != _|_ {
+			distinctOwner: true & (sourcePublication.schema_url != _associationProviderPins[0])
+		}
+	}
+}
+_directDependencyURLs: list.SortStrings(list.Concat([_associationProviderPins, _providerURLs, _expectedProviderURLs, catalogURLs, selectedUpgradeURLs, _groupProviderURLs, selectedGroupURLs, _eventParentURLs, _namedEventRefinementURLs, _eventSelectorURLs]))
 _dependencyURLSet: {
 	for url in _directDependencyURLs {(url): true}
 	for provider in _effectiveMetricBranches {(provider.leaf_schema_url): true}
@@ -1425,7 +1463,7 @@ _catalogNoLocalCollision: {
 		stability:         replacement.stability
 		requirement_level: use.requirement_level
 		provenance: source: selected.schema_url
-		for field in ["brief", "note", "examples"] {
+		for field in ["brief", "note", "examples", "annotations"] {
 			let originalField = {for k, v in inherited if k == field {(k): v}}
 			let useField = {for k, v in use if k == field {(k): v}}
 			if originalField != useField {useField}
@@ -1478,6 +1516,7 @@ _importedAssociationOriginChecks: [
 // Lookups are indexed by the leaf's resolved identity, not by the root's
 // entity type. No fallback to a local entity or to a re-export is implied.
 _externalEntityTargets: {
+	for provider in _associationProviders {(provider.schema_url): provider.entities}
 	for _, leaves in _metricAssociationLeaves for leaf in leaves {
 		(leaf.provenance.source): (leaf.type): {type: leaf.type, identity: leaf.identity}
 	}
@@ -1617,7 +1656,7 @@ _eventRefinementRefs: {
 			provenance: source: _attributeOrigins[key]
 		}
 		requirement_level: ref.requirement_level
-		for k, v in base if k == "deprecated" {(k): v}
+		for k, v in base if k == "deprecated" || k == "annotations" {(k): v}
 		if ref.note != _|_ {note: ref.note}
 		if ref.note == _|_ && base.note != _|_ {note: base.note}
 		if ref.examples != _|_ {examples: ref.examples}
@@ -1651,6 +1690,50 @@ _availableGroupIDs: list.Concat([_declaredGroupIDs, [for id, _ in _externalGroup
 		for key, setting in annotation if key == "dependency_resolution"
 		if setting.exclude {true}]) > 0
 }
+// Validate authored renames once against definitions of the same kind. An
+// excluded local target still shadows an external target. An excluded source
+// can use an excluded local definition, but external exports must be visible.
+#RenameTarget: {
+	kind: "Attribute" | "Metric" | "Metric refinement"
+	id:   string
+	source: {...}
+	local: {...}
+	external: {...}
+	result: {
+		for field, deprecation in source if field == "deprecated" {
+			if deprecation.reason == "renamed" {
+				let target = deprecation.renamed_to
+				if target == id {
+					error("\(kind) \(id) is renamed to itself")
+				}
+				if target != id {
+					let localTargets = [for key, candidate in local if key == target {candidate}]
+					if len(localTargets) > 0 {
+						if (#IsExcluded & {input: localTargets[0]}).value && !(#IsExcluded & {input: source}).value {
+							error("\(kind) \(target) is excluded from dependency resolution but is used in \(id)")
+						}
+					}
+					if len(localTargets) == 0 {
+						let externalTargets = [for key, candidate in external if key == target
+							if !(#IsExcluded & {input: candidate}).value {key}]
+						if len(externalTargets) == 0 {
+							error("\(kind) \(id) is renamed to \(target), but no \(strings.ToLower(kind)) \(target) is defined")
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// Only already loaded, owner-qualified dependency symbols participate in
+// fallback. Do not infer a replacement from a dependency URL or use-site
+// binding when the provider definition was not observed.
+_renameExternalMetrics: {
+	for _, row in _effectiveImportedMetrics {(row.name): row.metric}
+	for name, entry in _mixedRelayMetrics {(name): entry.row.payload}
+}
+
 #EntryTargets: {
 	entries: #SpanGroupEntries
 	value: [for entry in entries for field, target in entry if field == "ref_group" {target}]
@@ -2453,7 +2536,7 @@ _eventParentURLs: [for pin in _eventParentPins for url in [pin.schema_url, pin.s
 		stability:         replacement.stability
 		requirement_level: bound.requirement_level
 		provenance: source: upgrade.selected.schema_url
-		for field in ["brief", "note", "examples"] {
+		for field in ["brief", "note", "examples", "annotations"] {
 			let prior = {for k, v in bound if k == field {(k): v}}
 			let replace = {
 				if len(originals) == 0 {len(prior) == 0}
@@ -2592,7 +2675,9 @@ _semanticSpanRefinements: {
 				parent:      parentName
 				declaration: decl
 				resolved: {
-					for k, v in base if !list.Contains(["annotations", "name", "attributes"], k) {(k): v}
+					let metadata = [for k, v in decl if list.Contains(["brief", "note", "stability", "deprecated"], k) if k != "brief" || v != "" {k}]
+					for k, v in base if !list.Contains(["annotations", "name", "attributes"], k) && !list.Contains(metadata, k) {(k): v}
+					for k, v in decl if list.Contains(metadata, k) {(k): v}
 					if len(mergedAnnotations) > 0 {annotations: mergedAnnotations}
 					attributes: bound
 					name: (#SpanNameBindings & {name: selectedName, bindings: bound, consumer: raw}).value
@@ -2956,6 +3041,33 @@ let sourcePublication = publication
 _localEnumKeys: [for key, attr in registry.attributes if attr.type.members != _|_ {key}]
 
 resolvedRegistry: #ResolvedRegistry & {
+	for renameID, definition in registry.attributes if definition.deprecated != _|_ {
+		(#RenameTarget & {
+			kind:     "Attribute", id: renameID, source: definition
+			local:    registry.attributes
+			external: _providerAttributes
+		}).result
+	}
+	for renameID, definition in registry.metrics if definition.deprecated != _|_ {
+		(#RenameTarget & {
+			kind:     "Metric", id: renameID, source: definition
+			local:    registry.metrics
+			external: _renameExternalMetrics
+		}).result
+	}
+	for renameID, definition in registry.metric_refinements if definition.deprecated != _|_ {
+		(#RenameTarget & {
+			kind: "Metric refinement", id: renameID, source: definition
+			local: {
+				registry.metrics
+				for target, candidate in registry.metric_refinements
+				if !list.Contains([for name, _ in registry.metrics {name}], target) {
+					(target): candidate
+				}
+			}
+			external: _renameExternalMetrics
+		}).result
+	}
 	if len(_namedEventRefinementSnapshots) != len(_namedEventRefinementPins) {
 		error("named event refinement parent pin and snapshot must be supplied together")
 	}
@@ -3032,6 +3144,7 @@ resolvedRegistry: #ResolvedRegistry & {
 				if sourcePublication != _|_ {
 					(sourcePublication.schema_url): _directDependencyURLs
 				}
+				for provider in _associationProviders {(provider.schema_url): []}
 				for provider in _groupProviders {
 					if provider.member_schema_url == _|_ {(provider.schema_url): []}
 					if provider.member_schema_url != _|_ {
@@ -3077,11 +3190,13 @@ resolvedRegistry: #ResolvedRegistry & {
 			for provider in _groupProviders {(provider.schema_url): (provider.group): provider.attributes}
 		}
 	}
-	metrics:           _semanticMetrics
-	spans:             _semanticSpans
-	events:            _semanticEvents
-	entities:          _semanticEntities
-	external_entities: _externalEntityTargets
+	metrics:  _semanticMetrics
+	spans:    _semanticSpans
+	events:   _semanticEvents
+	entities: _semanticEntities
+	if len(json.Marshal(_associationProviderChecks)) > 0 {
+		external_entities: _externalEntityTargets
+	}
 	if len(_localEnumKeys) > 0 {
 		explicit_enum_values: {
 			for key in _localEnumKeys {

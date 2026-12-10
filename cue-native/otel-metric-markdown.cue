@@ -49,8 +49,8 @@ _otelDocumentedMetrics: {
 	let cell = (#OtelTableCell & {input: current.brief}).text
 	let badge = _otelSpanBadges[current.stability]
 	summary: "| [`\(current.name)`](#\(anchor)) | \(badge) | \(cell) |\n"
-	if current.provenance != _|_ || len([for key, value in current if key == "entity_associations" for item in value {item}]) > 0 {
-		body: error("imported metrics and metric entity associations are outside this OTel Markdown scope")
+	if current.provenance != _|_ {
+		body: error("imported metrics are outside this OTel Markdown scope")
 	}
 	let metricNotes = [for key, value in current if key == "note" if value != "" {
 		#OtelNotePart & {label: "Note", input: value}
@@ -58,6 +58,18 @@ _otelDocumentedMetrics: {
 	let noteID = "metric.\(current.name)-note-1"
 	let noteMarker = strings.Join([for _ in metricNotes {" [[1]](#\(noteID))"}], "")
 	let renderedNote = strings.Join([for item in metricNotes {"\n<a id=\"\(noteID)\"></a>**[1]:**\(item.separator)\(item.text)\n"}], "")
+	let associations = #OtelAssociations & {
+		input: [for key, items in current if key == "entity_associations" for item in items {item}]
+	}
+	let associationIndex = len(metricNotes) + 1
+	let associationID = "metric.\(current.name)-note-\(associationIndex)"
+	let associationCell = {
+		if !associations.numbered {associations.inline}
+		if associations.numbered {"[[\(associationIndex)]](#\(associationID))"}
+	}
+	let associationNotes = [if associations.numbered {
+		"\n<a id=\"\(associationID)\"></a>**[\(associationIndex)]:** \(associations.paragraph)\n"
+	}]
 	let instrument = {counter: "Counter", updowncounter: "UpDownCounter", gauge: "Gauge", histogram: "Histogram"}[current.instrument]
 	let attributes = {
 		for key, use in current.attributes {
@@ -66,12 +78,12 @@ _otelDocumentedMetrics: {
 		}
 	}
 	let unit = current.unit & =~"^[^\\x60|\\n\\r]+$"
-	let attrTable = (#OtelSignalAttributeTable & {input: attributes, tableScope: "metric.\(current.name)", priorNotes: len(metricNotes)}).text
+	let attrTable = (#OtelSignalAttributeTable & {input: attributes, tableScope: "metric.\(current.name)", priorNotes: len(metricNotes) + len(associationNotes)}).text
 	body: "## \(heading.text)\n\n" +
 		"| Name | Instrument Type | Unit (UCUM) | Description | Stability | Entity Associations |\n" +
 		"| -------- | --------------- | ----------- | -------------- | --------- | ------ |\n" +
-		"| `\(current.name)` | \(instrument) | `\(unit)` | \(cell)\(noteMarker) | \(badge) |  |\n\n" +
-		"**Requirement Level:** \(_otelSpanRequirements[current.requirement_level].label)\n" + renderedNote +
+		"| `\(current.name)` | \(instrument) | `\(unit)` | \(cell)\(noteMarker) | \(badge) | \(associationCell) |\n\n" +
+		"**Requirement Level:** \(_otelSpanRequirements[current.requirement_level].label)\n" + renderedNote + strings.Join(associationNotes, "") +
 		strings.Join([if attrTable != "" {"\n" + attrTable}, if attrTable == "" {"\n\n"}], "")
 }
 

@@ -55,12 +55,20 @@ by digest rather than claiming it tied to a Git source SHA.
 `qualify-official-policy.py` now locks the exact fixture IDs and records raw
 streams and outcomes per lane. See `testdata/official-policy/README.md`.
 `--require-native` deliberately fails until the complete corpus is mapped.
-The native lane maps 32 untouched cases: ten compatibility cases, nine
-naming cases, eleven stability cases, and two typed association cases. The
-association rows qualify the shared resolver rather than duplicate the legacy
+The native lane verifies mapped compatibility, naming, and stability
+cases as well as the two typed entity-association cases. The association
+rows qualify the shared resolver rather than duplicate the legacy
 string-only policy. Their negative control rejects an unresolved nested leaf
-before creating or replacing package files; stock warning streams are kept
+before creating or replacing package files. The two locked missing-rename
+cases likewise match the stock resolver-stage refusal with policy disabled,
+with unchanged preexisting package files. Stock warning streams are kept
 separately from finding parity.
+The untouched duplicate enum member ID case is a deliberate stage difference,
+not an exact native pass. Stock emits two late policy findings. The CUE type
+rejects the duplicate during import and before publication even when policies
+are disabled; a unique-ID control preserves both members. See
+`test-official-enum-id-boundary.sh`. This case continues to block the exact
+native corpus gate.
 The canonical attribute-level contract retains explained requirements.
 Stability exempts both opt-in forms; the pinned compatibility rule distinguishes
 the literal form from explained opt-in. A row counts only

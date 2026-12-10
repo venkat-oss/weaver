@@ -76,7 +76,10 @@ import "list"
 	brief:              string & !=""
 	note?:              string
 	requirement_level?: #SignalRequirement
-	identity: [{ref: string & !=""}, ...{ref: string & !=""}]
+	// Stock accepts the obsolete requirement field but excludes it from wire:
+	// identity bindings are always required regardless of the authored value.
+	#IdentityRef: {ref: string & !="", requirement_level?: #Requirement}
+	identity: [#IdentityRef, ...#IdentityRef]
 	description: *[] | [...{
 		ref:               string & !=""
 		requirement_level: *"recommended" | #Requirement
@@ -168,7 +171,7 @@ registry: {
 				brief:     a.brief
 				if a.note != _|_ {note: a.note}
 				if a.examples != _|_ {examples: a.examples}
-				for k, v in a if k == "deprecated" {(k): v}
+				for k, v in a if k == "deprecated" || k == "annotations" {(k): v}
 			}
 		}
 	}

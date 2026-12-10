@@ -98,7 +98,7 @@ otelMixedPages: {
 			}
 		}
 	}
-	if len(registry.span_refinements)+len(registry.metric_refinements)+len(registry.event_refinements)+len(registry.entity_refinements)+len(resolvedRegistry.dependencies.observed) > 0 {
+	if len(registry.span_refinements)+len(registry.metric_refinements)+len(registry.event_refinements)+len(registry.entity_refinements)+len([for owner in resolvedRegistry.dependencies.closure if !list.Contains(_associationProviderPins, owner) {owner}]) > 0 {
 		index: error("mixed OTel Markdown supports local base signals and attributes only")
 	}
 	let nsIDs = list.SortStrings([for id, _ in _otelSignalNamespaces {id}])

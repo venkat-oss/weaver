@@ -27,7 +27,7 @@ providerResolved: {
 // A catalog also contains use-site-only rows; only registry.attributes
 // exports definitions. Demand exactly one declared definition for this key.
 _exportedDefinitions: [for i in providerResolved.registry.attributes {providerResolved.attribute_catalog[i]}]
-_selected: [for row in _exportedDefinitions if row.key == requested {row}]
+_selected: [for row in _exportedDefinitions if row.key == requested && !(#IsExcluded & {input: row}).value {row}]
 _selected: [{#Attribute, key: requested, type: #ConcreteAttributeType}]
 
 providerProjection: {

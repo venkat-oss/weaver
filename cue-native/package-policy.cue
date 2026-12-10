@@ -29,11 +29,14 @@ packagePolicy: close({
 	deprecation_renames:          *false | bool
 	metric_brief_period:         *false | bool
 	metric_namespace_collisions: *false | bool
+	attribute_namespace_collisions: *false | bool
 	signal_constant_collisions: *false | bool
 	attribute_constant_collisions: *false | bool
 	enum_member_collisions: *false | bool
 	name_format: *false | bool
 	complex_attribute_usage: *false | bool
+	unbounded_attributes: *false | bool
+	reference_attributes: *false | bool
 	span_removals:               *false | bool
 	metric_shape_changes:        *false | bool
 	metric_removals:             *false | bool
@@ -101,8 +104,10 @@ policyPreflight: {
 _policy_has_enabled_rules: true & (len(packagePolicy.forbidden_required_metric_attributes) > 0 ||
 	len(requiredPolicyBaselineRules) != 0 ||
 	packagePolicy.signal_constant_collisions || packagePolicy.attribute_constant_collisions || packagePolicy.enum_member_collisions ||
+	packagePolicy.unbounded_attributes || packagePolicy.reference_attributes ||
 	packagePolicy.name_format || packagePolicy.complex_attribute_usage ||
 	packagePolicy.metric_brief_period || packagePolicy.metric_namespace_collisions ||
+	packagePolicy.attribute_namespace_collisions ||
 				packagePolicy.signal_binding_stability || packagePolicy.enum_member_stability || packagePolicy.deprecation_renames)
 _policy_requires_CUE_baseline: true & (len(requiredPolicyBaselineRules) == 0 || _policyBaselineFacts != _|_)
 
@@ -499,6 +504,29 @@ _metricNamespaceCollisionFindings: [
 	},
 ]
 
+// Only local registry definitions participate. Dot-boundary prefix enumeration
+// preserves nested collisions without making every attribute pair a candidate.
+_attributeNamespaceFindings: [
+	if packagePolicy.attribute_namespace_collisions
+	let local = resolvedRegistry.attributes.local
+	for descendant, child in local
+	if child.deprecated == _|_
+	let parts = strings.Split(descendant, ".")
+	for i, _ in parts
+	if i > 0
+	let name = strings.Join(list.Take(parts, i), ".")
+	if local[name] != _|_
+	if local[name].deprecated == _|_ {
+		id: "naming_convention_attribute_namespace_collision"
+		context: {
+			attribute_key:           name
+			colliding_attribute_key: descendant
+		}
+		message: "Attribute '\(name)' name is used as a namespace in the following attribute '\(descendant)'."
+		level:   "violation"
+	},
+]
+
 // Generated constant collisions are per signal kind, not global across kinds.
 // The canonical snapshot does not admit arbitrary annotations; accepted
 // projections with an explicit exclusion do not enter the collision buckets.
@@ -693,8 +721,10 @@ _complexAttributeFindings: [
 // Duplicate enum IDs already fail canonical resolution; no policy can
 // manufacture the legacy post-resolution findings for such invalid input.
 _namingConventionFindings: list.Concat([
+	_attributeNamespaceFindings,
 	_signalConstantFindings, _attributeConstantFindings, _enumConstantFindings, _enumValueFindings,
 	_attributeNameFormatFindings, _enumIDFormatFindings, _signalNameFormatFindings, _complexAttributeFindings,
+	_unboundedAttributeFindings, _referenceAttributeFindings,
 ])
 
 // Compare effective binding requirements and stability from the CUE snapshot.
@@ -1005,3 +1035,178 @@ packageFindings: {
 		], _spanRemovalFindings, _spanRetainedCompatibilityFindings, _metricShapeFindings, _metricBindingAdditionFindings, _attributeTypeFindings, _attributeCompatibilityFindings, _eventBindingRemovalFindings, _eventRemovalFindings, _eventStabilityFindings, _metricRemovalFindings, _metricStabilityFindings, _metricBriefPeriodFindings, _metricNamespaceCollisionFindings, _signalBindingStabilityFindings, _enumMemberStabilityFindings, _deprecationRenameFindings, _entityCompatibilityFindings, _attributeGroupCompatibilityFindings])
 	}
 }
+
+// A missing value-size annotation and authored false both permit ordinary
+// use, but remain distinct in the canonical attribute and catalog.
+#UnboundedAttributeUse: {
+	attr: {...}
+	value: len([
+		for field, annotation in attr if field == "annotations"
+		for namespace, settings in annotation if namespace == "value"
+		for key, flag in settings if key == "unbounded_size" && flag {true},
+	]) == 1
+}
+_unboundedRequiredSignals: list.Concat([
+	[for span in materialized.spans {{kind: "span", name: span.type, attributes: span.attributes}}],
+	[for event in materialized.events {{kind: "event", name: event.name, attributes: event.attributes}}],
+	[for entity in materialized.entities {{kind: "entity", name: entity.type, attributes: entity.description}}],
+])
+_unboundedAttributeFindings: [
+	if packagePolicy.unbounded_attributes
+	for signal in _unboundedRequiredSignals
+	for a in signal.attributes
+	if a.requirement_level == "required" && (#UnboundedAttributeUse & {attr: a}).value {
+		id: "unbounded_attribute_required"
+		message: "Attribute '\(a.key)' on \(signal.kind) '\(signal.name)' is marked as unbounded and cannot be required."
+		level: "violation"
+		context: attribute_key: a.key
+		signal_type: signal.kind
+		signal_name: signal.name
+	},
+	if packagePolicy.unbounded_attributes
+	for field, groups in materialized if field == "attribute_groups"
+	for group in groups
+	for a in group.attributes
+	if a.requirement_level == "required" && (#UnboundedAttributeUse & {attr: a}).value {
+		id: "unbounded_attribute_required"
+		message: "Attribute '\(a.key)' on group '\(group.id)' is marked as unbounded and cannot be required."
+		level: "violation"
+		context: {attribute_key: a.key, group_id: group.id}
+	},
+	if packagePolicy.unbounded_attributes
+	for metric in materialized.metrics for a in metric.attributes
+	if (#UnboundedAttributeUse & {attr: a}).value {
+		id: "unbounded_attribute_metric"
+		message: "Attribute '\(a.key)' is marked as unbounded and cannot be used on metric '\(metric.name)'."
+		level: "violation"
+		context: attribute_key: a.key
+		signal_type: "metric"
+		signal_name: metric.name
+	},
+	if packagePolicy.unbounded_attributes
+	for entity in materialized.entities for a in entity.identity
+	if (#UnboundedAttributeUse & {attr: a}).value {
+		id: "unbounded_attribute_entity_identity"
+		message: "Attribute '\(a.key)' is marked as unbounded and cannot be used as identity on entity '\(entity.type)'."
+		level: "violation"
+		context: attribute_key: a.key
+		signal_type: "entity"
+		signal_name: entity.type
+	},
+]
+
+// Stock's registry list is scoped to this registry, not its dependency catalog.
+// The use-site check below uses effective bindings, including inherited ones.
+#ReferenceTypeDisplay: {
+	value: string
+	text:  value
+} | {
+	value: #EnumType
+	_members: [
+		for member in value.members
+		let leaf = {
+			_fields: [
+				for key, field in member if key != "deprecated" {
+					"\(json.Marshal(key)): \(json.Marshal(field))"
+				},
+				for key, deprecated in member if key == "deprecated"
+				let rendered = list.SortStrings([for name, field in deprecated {
+					"\(json.Marshal(name)): \(json.Marshal(field))"
+				}]) {
+					"\"deprecated\": {\(strings.Join(rendered, ", "))}"
+				},
+			]
+			// The stock object printer sorts property names, including deprecated.
+			text: "{\(strings.Join(list.SortStrings(_fields), ", "))}"
+		} {leaf.text},
+	]
+	text: "{\"members\": [\(strings.Join(_members, ", "))]}"
+}
+
+_policyReferenceDefinitions: [
+	if packagePolicy.reference_attributes
+	for key, definition in resolvedRegistry.attributes.local
+	if strings.HasSuffix(key, "_ref") {
+		name: key
+		base: strings.TrimSuffix(key, "_ref")
+		ref:  definition
+	},
+]
+_policyReferenceSignalSources: {
+	span: {base: resolvedRegistry.spans, refinements: resolvedRegistry.refinements.spans}
+	event: {base: resolvedRegistry.events, refinements: resolvedRegistry.refinements.events}
+	entity: {
+		base: resolvedRegistry.entities
+		refinements: {
+			for field, values in resolvedRegistry.refinements if field == "entities" {values}
+		}
+	}
+}
+#ReferenceSignal: {
+	kind: "span" | "event" | "entity"
+	name: string
+	keys: [...string]
+}
+_policyReferenceSignals: [
+	if packagePolicy.reference_attributes
+	for signalKind, sources in _policyReferenceSignalSources
+	for signalName, signal in sources.base if signal.deprecated == _|_ {
+		#ReferenceSignal
+		kind: signalKind
+		name: signalName
+		if signalKind == "entity" {keys: [for key, _ in signal.description {key}]}
+		if signalKind != "entity" {keys: [for key, _ in signal.attributes {key}]}
+	},
+	if packagePolicy.reference_attributes
+	for signalKind, sources in _policyReferenceSignalSources
+	for signalName, refinement in sources.refinements
+	if sources.base[signalName] == _|_ && refinement.resolved.deprecated == _|_ {
+		#ReferenceSignal
+		kind: signalKind
+		name: signalName
+		if signalKind == "entity" {keys: [for key, _ in refinement.resolved.description {key}]}
+		if signalKind != "entity" {keys: [for key, _ in refinement.resolved.attributes {key}]}
+	},
+]
+_referenceAttributeFindings: [
+	for row in _policyReferenceDefinitions
+	if resolvedRegistry.attributes.local[row.base] == _|_ {
+		id:      "naming_convention_attribute_ref_counterpart_missing"
+		message: "Attribute '\(row.name)' ends with '_ref' but counterpart attribute '\(row.base)' does not exist."
+		level:   "violation"
+		context: {attribute_key: row.name, base_key: row.base}
+	},
+	for row in _policyReferenceDefinitions
+	if row.ref.type != "string" {
+		id: "naming_convention_attribute_ref_type_violation"
+		let display = (#ReferenceTypeDisplay & {value: row.ref.type}).text
+		message: "Attribute '\(row.name)' ends with '_ref' and must have type 'string', but got '\(display)'."
+		level:   "violation"
+		context: {attribute_key: row.name, attribute_type: row.ref.type}
+	},
+	for row in _policyReferenceDefinitions
+	if row.ref.deprecated == _|_
+	let base = resolvedRegistry.attributes.local[row.base]
+	if base != _|_
+	if len([for key, annotations in base if key == "annotations"
+		for key, item in annotations if key == "value"
+		for key, flag in item if key == "unbounded_size" if flag == true {true},
+	]) == 0 {
+		id:      "naming_convention_attribute_ref_counterpart_not_unbounded"
+		message: "Attribute '\(row.name)' ends with '_ref' and requires counterpart attribute '\(row.base)' to set annotations.value.unbounded_size: true."
+		level:   "violation"
+		context: {attribute_key: row.name, base_key: row.base}
+	},
+	for signal in _policyReferenceSignals
+	for name in signal.keys
+	if strings.HasSuffix(name, "_ref")
+	let base = strings.TrimSuffix(name, "_ref")
+	if !list.Contains(signal.keys, base) {
+		id:      "naming_convention_signal_ref_missing_base"
+		message: "\(signal.kind) '\(signal.name)' includes reference attribute '\(name)' and must also include '\(base)'."
+		level:   "violation"
+		context: {attribute_key: name, base_key: base}
+		signal_type: signal.kind
+		signal_name: signal.name
+	},
+]

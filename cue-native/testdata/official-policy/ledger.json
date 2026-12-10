@@ -110,7 +110,7 @@
       "status": 0,
       "findings": 0,
       "diagnostic_rows": 4,
-      "native_mapping": "unported"
+      "native_mapping": "native_all_naming_policy"
     },
     {
       "id": "naming_conventions/attribute_complex_type_violation",
@@ -190,7 +190,7 @@
       "status": 1,
       "findings": 11,
       "diagnostic_rows": 24,
-      "native_mapping": "unported"
+      "native_mapping": "native_reference_attribute_policy"
     },
     {
       "id": "naming_conventions/span_constant_collision",
@@ -206,7 +206,7 @@
       "status": 1,
       "findings": 4,
       "diagnostic_rows": 11,
-      "native_mapping": "unported"
+      "native_mapping": "native_unbounded_attribute_policy"
     },
     {
       "id": "stability/attribute_group_experimental_attribute",
@@ -222,7 +222,7 @@
       "status": 1,
       "findings": 0,
       "diagnostic_rows": 1,
-      "native_mapping": "unported"
+      "native_mapping": "native_typed_rename_resolution"
     },
     {
       "id": "stability/attribute_renamed_to_type_mismatch",
@@ -302,7 +302,7 @@
       "status": 1,
       "findings": 0,
       "diagnostic_rows": 1,
-      "native_mapping": "unported"
+      "native_mapping": "native_typed_rename_resolution"
     },
     {
       "id": "stability/span_experimental_attribute",
