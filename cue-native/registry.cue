@@ -398,8 +398,12 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 #EventRefinement: {
 	ref:                  string & !=""
 	brief?:               string & !=""
+	note?:                string
+	stability?:           "stable" | "development"
+	deprecated?:          #V2Deprecation
 	entity_associations?: #Associations
 }
+#EventRefinementMetadata: "brief" | "note" | "stability" | "deprecated"
 
 #MetricImport: {
 	schema_url:      #SchemaURL
@@ -1427,11 +1431,28 @@ _semanticSpans: {
 	}
 }
 
+// These sets are intentionally asymmetric. A replacement for a base
+// event must itself be a base; a refinement can name either kind.
+_localEventNames: [for name, _ in registry.events {name}]
+_localEventRefinementIDs: [for id, _ in registry.event_refinements {id}]
+#AuthoredEventDeprecation: {
+	id: string
+	targets: [...string]
+	input: #V2Deprecation
+	value: input
+	if input.reason == "renamed" {
+		value: renamed_to: !=id & or(targets)
+	}
+}
+
 _semanticEvents: {
 	for eventName, event in registry.events {
 		(eventName): {
 			name: eventName
-			for k, v in event if !list.Contains(["attributes", "requirement_level", "entity_associations"], k) {(k): v}
+			for k, v in event if !list.Contains(["attributes", "requirement_level", "entity_associations", "deprecated"], k) {(k): v}
+			for k, v in event if k == "deprecated" {
+				deprecated: (#AuthoredEventDeprecation & {id: eventName, targets: _localEventNames, input: v}).value
+			}
 			requirement_level: *"recommended" | #SignalRequirement
 			for k, v in event if k == "requirement_level" {(k): v}
 			for k, refs in event if k == "entity_associations" {
@@ -1532,12 +1553,20 @@ _semanticEntityRefinements: {
 }
 
 #EventRefinementProjection: {
+	refinementID: string
 	base: {...}
 	input: #EventRefinement
 	let fields = [for k, _ in input {k}]
 	value: {
 		for k, v in base if !list.Contains(fields, k) {(k): v}
-		for k, v in input if k == "brief" {(k): v}
+		for k, v in input if list.Contains(["brief", "note", "stability"], k) {(k): v}
+		for k, v in input if k == "deprecated" {
+			deprecated: (#AuthoredEventDeprecation & {
+				id: refinementID
+				targets: list.Concat([_localEventNames, _localEventRefinementIDs])
+				input: v
+			}).value
+		}
 
 		// Iterate supplied fields rather than testing list length. An explicit
 		// empty expression replaces the base; only omission inherits it.
@@ -1549,7 +1578,7 @@ _semanticEntityRefinements: {
 
 _semanticEventRefinements: {
 	for id, refinement in registry.event_refinements {
-		(id): (#EventRefinementProjection & {base: _semanticEvents[refinement.ref], input: refinement}).value
+		(id): (#EventRefinementProjection & {refinementID: id, base: _semanticEvents[refinement.ref], input: refinement}).value
 	}
 }
 
@@ -1754,8 +1783,9 @@ publication?: #Publication
 			resolved:    #ResolvedEntity
 		}
 		events: [string]: {
-			parent: string
-			overrides: [...("brief" | "entity_associations")] & list.UniqueItems()
+			parent:       string
+			declaration?: #EventRefinement
+			overrides: [...(#EventRefinementMetadata | "entity_associations")] & list.UniqueItems()
 			resolved: #ResolvedEvent
 		}
 	}
@@ -1863,7 +1893,8 @@ resolvedRegistry: #ResolvedRegistry & {
 		events: {
 			for id, decl in registry.event_refinements {
 				(id): {
-					parent: decl.ref
+					parent:      decl.ref
+					declaration: decl
 					overrides: list.SortStrings([for k, _ in decl if k != "ref" {k}])
 					resolved: _semanticEventRefinements[id]
 				}

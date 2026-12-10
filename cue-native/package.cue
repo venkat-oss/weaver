@@ -312,7 +312,7 @@ _eventRefinementWire: {
 		(refinementID): {
 			id: refinementID
 			for k, v in parent if !list.Contains(overrides, k) {(k): v}
-			for k, v in refined if k == "brief" && list.Contains(overrides, k) {(k): v}
+			for k, v in refined if list.Contains(["brief", "note", "stability", "deprecated"], k) && list.Contains(overrides, k) {(k): v}
 			for k, v in refined if k == "entity_associations" && list.Contains(overrides, k) && len(v) > 0 {(k): v}
 		}
 	}
