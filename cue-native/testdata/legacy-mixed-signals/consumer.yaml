@@ -1,0 +1,9 @@
+file_format: definition/2
+span_refinements:
+  - id: lab.span.child
+    ref: lab.legacy
+    brief: Consumed span.
+event_refinements:
+  - id: lab.event.child
+    ref: lab.finished
+    brief: Consumed event.

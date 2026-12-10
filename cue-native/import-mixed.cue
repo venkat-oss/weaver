@@ -2,9 +2,12 @@
 
 package registry
 
-import "list"
+import (
+	"list"
+	"strings"
+)
 
-// Initial subset: standalone local definitions and simple named metric uses.
+// Scoped local definitions and base signals, without inheritance.
 // A V1 group identifier is not a published V2 group identifier.
 #LegacyAttribute: {
 	id:        string & !=""
@@ -37,9 +40,37 @@ import "list"
 		examples?:         #Examples
 	}]
 }
+#MixedAttributeReference: {
+	ref:               string & !=""
+	requirement_level: #Requirement
+	note?:             string
+	examples?:         #Examples
+}
+#MixedSpanAttributeReference: {
+	#MixedAttributeReference
+	sampling_relevant?: bool
+}
+#LegacySpanGroup: {
+	#LegacyGroupBase
+	type:               "span"
+	span_kind:          #SpanKind
+	name?:              string
+	note?:              string
+	requirement_level?: #SignalRequirement
+	attributes: *[] | [...#MixedSpanAttributeReference]
+}
+#LegacyEventGroup: {
+	#LegacyGroupBase
+	type:               "event"
+	name:               string & !=""
+	note?:              string
+	requirement_level?: #SignalRequirement
+	attributes: *[] | [...#MixedAttributeReference]
+}
+#LegacyGroup: #LegacyAttributeGroup | #LegacyMetricGroup | #LegacySpanGroup | #LegacyEventGroup
 #LegacySource: {
 	file_format?: "definition/1"
-	groups: [(#LegacyAttributeGroup | #LegacyMetricGroup), ...(#LegacyAttributeGroup | #LegacyMetricGroup)]
+	groups: [#LegacyGroup, ...#LegacyGroup]
 }
 
 #MixedV2Source: {
@@ -65,6 +96,24 @@ import "list"
 			note?:             string
 			examples?:         #Examples
 		}]
+	}]
+	spans: *[] | [...{
+		type: string & !=""
+		kind: #SpanKind
+		name: {note: string & !=""}
+		brief:              string & !=""
+		note?:              string
+		stability:          "stable" | "development"
+		requirement_level?: #SignalRequirement
+		attributes: *[] | [...#MixedSpanAttributeReference]
+	}]
+	events: *[] | [...{
+		name:               string & !=""
+		brief:              string & !=""
+		note?:              string
+		stability:          "stable" | "development"
+		requirement_level?: #SignalRequirement
+		attributes: *[] | [...#MixedAttributeReference]
 	}]
 }
 
@@ -93,6 +142,8 @@ _normalizedSources: [
 		if list.Contains(input.versions, "definition/2") {
 			attributes: input.validated.attributes
 			metrics:    input.validated.metrics
+			spans:      input.validated.spans
+			events:     input.validated.events
 		}
 		if !list.Contains(input.versions, "definition/2") {
 			let file = input.validated & #LegacySource
@@ -107,6 +158,22 @@ _normalizedSources: [
 				for group in file.groups if group.type == "metric" {
 					name: group.metric_name
 					for k, v in group if k != "id" && k != "type" && k != "metric_name" {(k): v}
+				},
+			]
+			spans: [
+				for group in file.groups if group.type == "span" {
+					// Strip only the leading legacy namespace. A string V1
+					// name documents naming; braces there are not templates.
+					type: strings.TrimPrefix(group.id, "span.")
+					kind: group.span_kind
+					name: {for k, v in group if k == "name" {note: v}}
+					for k, v in group if k != "id" && k != "type" && k != "span_kind" && k != "name" {(k): v}
+				},
+			]
+			events: [
+				for group in file.groups if group.type == "event" {
+					// Event identity is the authored name, never the group ID.
+					for k, v in group if k != "id" && k != "type" {(k): v}
 				},
 			]
 		}

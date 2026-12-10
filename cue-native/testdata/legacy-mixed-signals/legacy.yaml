@@ -1,0 +1,40 @@
+groups:
+  - id: lab.legacy
+    type: attribute_group
+    brief: Legacy group.
+    stability: stable
+    attributes:
+      - id: lab.old
+        type: string
+        brief: Legacy field.
+        stability: stable
+        examples: ["one", "two"]
+  - id: metric.lab.legacy
+    type: metric
+    metric_name: lab.legacy
+    instrument: counter
+    unit: "1"
+    brief: Legacy metric.
+    stability: stable
+    attributes:
+      - ref: lab.new
+        requirement_level: opt_in
+  - id: span.lab.legacy
+    type: span
+    span_kind: client
+    name: "Legacy {lab.new}"
+    brief: Legacy span.
+    stability: stable
+    attributes:
+      - ref: lab.new
+        requirement_level: required
+        sampling_relevant: true
+  - id: event.alias_source
+    type: event
+    name: lab.finished
+    brief: Legacy event.
+    stability: stable
+    requirement_level: opt_in
+    attributes:
+      - ref: lab.new
+        requirement_level: recommended

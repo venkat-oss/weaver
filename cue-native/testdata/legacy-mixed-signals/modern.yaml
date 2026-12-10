@@ -1,0 +1,37 @@
+file_format: definition/2
+attributes:
+  - key: lab.new
+    type: string
+    brief: Modern field.
+    stability: stable
+    examples: ["three", "four"]
+metrics:
+  - name: lab.modern
+    instrument: counter
+    unit: "1"
+    brief: Modern metric.
+    requirement_level: recommended
+    stability: stable
+    attributes:
+      - ref: lab.old
+        requirement_level: recommended
+        examples: ["two", "one"]
+spans:
+  - type: lab.modern
+    kind: consumer
+    name: {note: "Modern span name."}
+    brief: Modern span.
+    stability: stable
+    requirement_level: opt_in
+    attributes:
+      - ref: lab.old
+        requirement_level: recommended
+        sampling_relevant: false
+events:
+  - name: lab.modern
+    brief: Modern event.
+    stability: stable
+    attributes:
+      - ref: lab.old
+        requirement_level: required
+        examples: ["two", "one"]

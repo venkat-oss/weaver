@@ -1,0 +1,35 @@
+file_format: definition/2
+attributes:
+  - key: lab.old
+    type: string
+    brief: Legacy field.
+    stability: stable
+    examples: ["one", "two"]
+metrics:
+  - name: lab.legacy
+    instrument: counter
+    unit: "1"
+    brief: Legacy metric.
+    stability: stable
+    attributes:
+      - ref: lab.new
+        requirement_level: opt_in
+spans:
+  - type: lab.legacy
+    kind: client
+    name:
+      note: "Legacy {lab.new}"
+    brief: Legacy span.
+    stability: stable
+    attributes:
+      - ref: lab.new
+        requirement_level: required
+        sampling_relevant: true
+events:
+  - name: lab.finished
+    brief: Legacy event.
+    stability: stable
+    requirement_level: opt_in
+    attributes:
+      - ref: lab.new
+        requirement_level: recommended
