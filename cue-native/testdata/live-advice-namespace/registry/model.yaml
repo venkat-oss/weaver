@@ -1,0 +1,22 @@
+file_format: definition/2
+attributes:
+  - key: lab
+    type: string
+    stability: stable
+    brief: Attribute that occupies a namespace.
+  - key: lab.active
+    type: string
+    stability: stable
+    brief: Active attribute.
+  - key: old.value
+    type: string
+    stability: stable
+    brief: Obsolete attribute.
+    deprecated: {reason: obsoleted, note: Do not use.}
+spans:
+  - type: lab.test
+    name: {note: Test operation.}
+    kind: internal
+    stability: stable
+    brief: Tests advice.
+    requirement_level: recommended

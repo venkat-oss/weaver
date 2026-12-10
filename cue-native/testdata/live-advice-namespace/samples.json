@@ -1,0 +1,7 @@
+[
+  {"span":{"name":"advise-many","kind":"internal","attributes":[{"name":"lab.active.extra","value":"x"}]}},
+  {"span":{"name":"advise-partial","kind":"internal","attributes":[{"name":"lab.active","value":"x"}]}},
+  {"span":{"name":"advise-obsolete","kind":"internal","attributes":[{"name":"old.value.extra","value":"x"}]}},
+  {"span":{"name":"advise-clean","kind":"internal","attributes":[{"name":"unknown.clean","value":"x"}]}},
+  {"span":{"name":"advise-repeat","kind":"internal","attributes":[{"name":"lab.active.extra","value":"x"}]}}
+]

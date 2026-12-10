@@ -1,0 +1,5 @@
+[[live-check.matchers]]
+id = "lab.named"
+signal = "lab.test"
+sample_type = "span"
+when = 'name.startsWith("advise-")'

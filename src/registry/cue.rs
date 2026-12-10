@@ -236,6 +236,21 @@ impl CueRegistry {
         self.run(&["export", "-e", expression, "--out", format])
     }
 
+    pub(crate) fn attach_live_advice_keys(
+        &mut self,
+        keys: &BTreeMap<&str, bool>,
+    ) -> Result<(), DiagnosticMessages> {
+        let encoded = serde_json::to_string(keys).map_err(cue_error)?;
+        let path = self.staging.path().join("live_advice_keys.cue");
+        fs::write(
+            &path,
+            format!("package registry\n_liveAdviceAttributeKeys: close({encoded})\n"),
+        )
+        .map_err(cue_error)?;
+        self.paths.push(path);
+        Ok(())
+    }
+
     pub(crate) fn attach_policy_baseline(
         &mut self,
         baseline: &Self,

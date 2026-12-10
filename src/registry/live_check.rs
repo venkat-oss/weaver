@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use axum::http::Uri;
@@ -18,6 +19,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use log::info;
+use weaver_checker::PolicyFinding;
 use weaver_common::diagnostic::{DiagnosticMessage, DiagnosticMessages};
 use weaver_common::vdir::{VirtualDirectoryLoader, VirtualDirectoryPath};
 use weaver_common::{log_info, log_success, log_warn};
@@ -35,11 +37,12 @@ use weaver_live_check::finding_modifier::FindingModifier;
 use weaver_live_check::json_file_ingester::JsonFileIngester;
 use weaver_live_check::json_stdin_ingester::JsonStdinIngester;
 use weaver_live_check::live_checker::LiveChecker;
+use weaver_live_check::otlp_logger::OtlpEmitter;
 use weaver_live_check::text_file_ingester::TextFileIngester;
 use weaver_live_check::text_stdin_ingester::TextStdinIngester;
 use weaver_live_check::{
     CumulativeStatistics, DisabledStatistics, Error, Ingester, LiveCheckReport, LiveCheckRunner,
-    LiveCheckStatistics, Sample, VersionedRegistry,
+    LiveCheckStatistics, Sample, SampleRef, VersionedAttribute, VersionedRegistry, VersionedSignal,
 };
 use weaver_macros::weaver_command;
 use weaver_semconv::schema_url::SchemaUrl;
@@ -113,8 +116,16 @@ pub struct RegistryLiveCheckArgs {
     cue_file: Option<Vec<PathBuf>>,
 
     /// Acknowledge that CUE replay omits bundled and custom Rego live advice.
-    #[arg(long, requires = "cue_file")]
+    #[arg(
+        long,
+        requires = "cue_file",
+        conflicts_with = "cue_illegal_namespace_advice"
+    )]
     cue_skip_live_advice: bool,
+
+    /// Enable only CUE illegal-namespace advice during replay; omit other Rego advice.
+    #[arg(long, requires = "cue_file")]
+    cue_illegal_namespace_advice: bool,
 
     /// Policy parameters
     #[command(flatten)]
@@ -420,12 +431,14 @@ fn cue_replay_registry(
     cfg: Option<&WeaverConfig>,
     input_source: &InputSource,
     input_format: &InputFormat,
-) -> Result<Option<ForgeResolvedRegistry>, DiagnosticMessages> {
+) -> Result<Option<(ForgeResolvedRegistry, CueRegistry)>, DiagnosticMessages> {
     let Some(files) = &args.cue_file else {
         return Ok(None);
     };
-    if !args.cue_skip_live_advice {
-        return Err(cue_error("CUE replay requires --cue-skip-live-advice"));
+    if !args.cue_skip_live_advice && !args.cue_illegal_namespace_advice {
+        return Err(cue_error(
+            "CUE replay requires --cue-skip-live-advice or --cue-illegal-namespace-advice",
+        ));
     }
     guard_cue_registry(
         files,
@@ -510,17 +523,51 @@ fn cue_replay_registry(
     {
         return Err(cue_error("CUE replay requires a regular JSON sample file"));
     }
-    let registry = CueRegistry::snapshot(
-        files,
-        None,
-        &[(
-            "live_check.cue",
-            include_str!("../../cue-native/live-check.cue"),
-        )],
-    )?;
+    let mut projections = vec![(
+        "live_check.cue",
+        include_str!("../../cue-native/live-check.cue"),
+    )];
+    if args.cue_illegal_namespace_advice {
+        projections.push((
+            "live_advice.cue",
+            include_str!("../../cue-native/live-advice.cue"),
+        ));
+    }
+    let registry = CueRegistry::snapshot(files, None, &projections)?;
     let _ = registry.validate()?;
     let input: CueReplayRegistry = registry.export("liveCheckRegistry")?;
-    Ok(Some(input.into()))
+    Ok(Some((input.into(), registry)))
+}
+
+/// Attach batched CUE findings to individual occurrences before the normal
+/// finding filter, stats, and threshold paths. No policy decisions live here.
+struct CueReplayAdvisor(BTreeMap<String, Vec<PolicyFinding>>);
+
+impl Advisor for CueReplayAdvisor {
+    fn advise(
+        &mut self,
+        sample: SampleRef<'_>,
+        signal: &Sample,
+        _registry_attribute: Option<Rc<VersionedAttribute>>,
+        _registry_group: Option<Rc<VersionedSignal>>,
+        _otlp_emitter: Option<Rc<OtlpEmitter>>,
+    ) -> Result<Vec<PolicyFinding>, Error> {
+        let SampleRef::Attribute(attribute) = sample else {
+            return Ok(Vec::new());
+        };
+        let mut findings = self
+            .0
+            .get(&attribute.name)
+            .ok_or_else(|| Error::AdviceError {
+                error: format!("Missing CUE advice evaluation for '{}'", attribute.name),
+            })?
+            .clone();
+        for finding in &mut findings {
+            finding.signal_type = signal.signal_type();
+            finding.signal_name = signal.signal_name();
+        }
+        Ok(findings)
+    }
 }
 
 /// Perform a live check on sample data by comparing it to a semantic convention registry.
@@ -576,7 +623,11 @@ pub(crate) fn command(
     info!("Weaver Registry Live Check");
 
     let mut diag_msgs = DiagnosticMessages::empty();
-    let registry = if let Some(registry) = cue_registry {
+    let mut cue_advice_snapshot = None;
+    let registry = if let Some((registry, snapshot)) = cue_registry {
+        if args.cue_illegal_namespace_advice {
+            cue_advice_snapshot = Some(snapshot);
+        }
         VersionedRegistry::V2(Box::new(registry))
     } else {
         info!("Resolving registry `{}`", registry_args.registry);
@@ -687,6 +738,25 @@ pub(crate) fn command(
             }
             samples.push(sample);
         }
+        if let Some(snapshot) = cue_advice_snapshot.as_mut() {
+            let keys: BTreeMap<&str, bool> = samples
+                .iter()
+                .flat_map(|sample| match sample {
+                    Sample::Span(span) => span.attributes.as_slice(),
+                    _ => &[],
+                })
+                .map(|attribute| (attribute.name.as_str(), true))
+                .collect();
+            snapshot.attach_live_advice_keys(&keys)?;
+            let findings: BTreeMap<String, Vec<PolicyFinding>> =
+                snapshot.export("liveAdviceByAttribute")?;
+            if !findings.keys().map(String::as_str).eq(keys.keys().copied()) {
+                return Err(cue_error(
+                    "live advice did not cover the exact replay attribute keys",
+                ));
+            }
+            live_checker.add_advisor(Box::new(CueReplayAdvisor(findings)));
+        }
         Box::new(samples.into_iter())
     } else {
         ingester
@@ -717,7 +787,7 @@ pub(crate) fn command(
     // Must be done after entering the runtime
     if config.emit.otlp_logs {
         let emitter = if config.emit.otlp_logs_stdout {
-            weaver_live_check::otlp_logger::OtlpEmitter::new_stdout()
+            OtlpEmitter::new_stdout()
         } else {
             let endpoint = logs_endpoint(config.emit.otlp_logs_endpoint.as_deref(), |var| {
                 std::env::var(var).ok()
@@ -737,9 +807,9 @@ pub(crate) fn command(
                 .into());
             }
             log_info(format!("Emitting findings as OTLP logs to {endpoint}"));
-            weaver_live_check::otlp_logger::OtlpEmitter::new_grpc(&endpoint)?
+            OtlpEmitter::new_grpc(&endpoint)?
         };
-        live_checker.otlp_emitter = Some(std::rc::Rc::new(emitter));
+        live_checker.otlp_emitter = Some(Rc::new(emitter));
     }
 
     let report_mode = if is_http_output || output.is_file_output() {

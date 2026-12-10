@@ -151,6 +151,12 @@ fixture. It does not load legacy registry policy, live advice, or output
 templates. Unsupported inputs, custom outputs, and network modes are
 refused, not silently redirected to the legacy resolver.
 
+Replace `--cue-skip-live-advice` with `--cue-illegal-namespace-advice`
+to evaluate the single built-in namespace collision rule in CUE. This
+does not enable other built-in or custom advice. CUE evaluates the
+observed keys once in the same validated registry snapshot; Rust
+retains replay, finding filters, and exit thresholds.
+
 ## Draft a registry from telemetry in CUE
 
 `weaver registry infer --format cue` writes a typed
