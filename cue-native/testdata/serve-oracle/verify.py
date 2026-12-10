@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
 from urllib.request import ProxyHandler, Request, build_opener
 
 repo = Path(sys.argv[1]).resolve()
@@ -95,17 +96,34 @@ def browse(root, args, use_cue, disabled_build=False):
             api = request("/api/v1/openapi.json")
             jq_path = "/api/v1/registry/filter"
             jq = jq_path + "?filter=.schema_url"
+            projection = "/api/v1/registry/projection"
+            projection_doc = projection + "/{name}"
+            expected_summary = [
+                {"name": "app.completed", "stability": "stable"},
+                {"name": "app.started", "stability": "development"},
+            ]
             if use_cue:
                 assert jq_path not in api["paths"]
+                assert projection_doc in api["paths"]
+                del api["paths"][projection_doc]
                 assert request(jq, expected=501) == {"error": "jq filters are unavailable in CUE browse mode"}
+                assert request(projection + "/schema-url") == schema_url
+                assert request(projection + "/event-summary") == expected_summary
+                assert request(projection + "/event-summary", expected=405, method="POST") == b""
+                assert request(projection + "/.schema_url", expected=404) == {
+                    "error": "Unknown CUE registry projection", "name": ".schema_url"}
             elif disabled_build:
                 assert jq_path not in api["paths"]
+                assert projection_doc not in api["paths"]
                 assert request(jq, expected=501) == {
                     "error": "jq filters are unavailable without legacy-jq support"
                 }
             else:
+                assert projection_doc not in api["paths"]
                 del api["paths"][jq_path]
                 assert request(jq) == schema_url
+                query = urlencode({"filter": ".registry.events | map({name, stability}) | sort_by(.name)"})
+                assert request(jq_path + "?" + query) == expected_summary
             schema = request("/api/v1/schema/MaterializedRegistryV2")
             assert schema["title"] == "ForgeResolvedRegistry"
             return (stats, attribute, event, page, filtered, api["paths"], schema)
@@ -155,6 +173,9 @@ with tempfile.TemporaryDirectory() as directory:
     exemplar = args_for(stock, cfg, "--skip-policies", "-r", source)
     local = args_for(native, cfg, "--cue-file", fixture / "registry.cue", "--cue-file", publication)
     expected = browse(root, exemplar, False)
+    if sys.argv[2:] == ["--stock-only"]:
+        print("Verified pinned stock jq output for both named projections.")
+        sys.exit(0)
     observed = browse(root, [*local, "--skip-policies"], True)
     # The generated schema reflects current Rust types (including today's
     # deprecation vocabulary), not the historical stock JSON Schema.
@@ -195,4 +216,4 @@ dependencyInputs: attributeProvider: {
 """, encoding="utf-8")
     refused([*local, "--skip-policies", "--bind", "127.0.0.1:0", "--cue-file", dep],
             "registries without dependencies")
-    print("Verified stock/CUE HTTP browse, typed stats, jq refusal and startup guards.")
+    print("Verified stock/CUE HTTP browse, typed stats, fixed projections, jq refusal and startup guards.")

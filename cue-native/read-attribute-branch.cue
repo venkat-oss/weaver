@@ -56,15 +56,15 @@ let imported = [
 		let payload = {for k, v in row if k != "provenance" {(k): v}}
 		if payload == definition && row.provenance == {source: 0} &&
 			!(#IsExcluded & {input: definition}).value {
-			verified: true
+			key: row.key
+			value: {for k, v in payload if k != "key" {(k): v}}
 		}
 	},
 ]
 let selected = [
 	for row in branchDefinitions if row.key == requested && !(#IsExcluded & {input: row}).value {row},
 ] & [{#Attribute, key: requested, type: #ConcreteAttributeType}]
-let allImportsVerified = len(imported) > 0 &&
-([for row in imported {row.verified}] == [for _ in imported {true}])
+let allImportsVerified = len(imported) > 0 && len(imported) == len(branchWire.attribute_catalog)-len(branchIDs)
 
 attributeBranchProjection: {
 	if allImportsVerified && len(branchKeys) == len(branchWire.attribute_catalog) &&
@@ -72,6 +72,7 @@ attributeBranchProjection: {
 		dependencyInputs: attributeProviders: (branchWire.schema_url): {
 			schema_url:      branchWire.schema_url
 			leaf_schema_url: leafWire.schema_url
+			observed_leaf_attributes: {for observed in imported {(observed.key): observed.value}}
 			attributes: (requested): {
 				for k, v in selected[0] if k != "key" {(k): v}
 			}

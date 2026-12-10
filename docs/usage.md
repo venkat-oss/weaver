@@ -434,9 +434,13 @@ This diff can then be rendered in multiple formats:
 * `--cue-evolution-map <CUE_EVOLUTION_MAP>` — JSON evolution mapping for the two CUE snapshots. Requires --format json
 * `--cue-evolution-middle-file <CUE_EVOLUTION_MIDDLE_FILE>` — Intermediate CUE snapshot for a composed two-edge evolution batch
 * `--cue-evolution-next-map <CUE_EVOLUTION_NEXT_MAP>` — Second JSON mapping, from the intermediate snapshot to the head
+* `--cue-evolution-direction <CUE_EVOLUTION_DIRECTION>` — Explicit direction for a composed batch. Required for rollout-only paths
+
+  Possible values: `forward`, `reverse`
+
 * `--cue-evolution-record <CUE_EVOLUTION_RECORD>` — Optional JSON record with direction and value; otherwise show the evolution plan
 * `--cue-evolution-cohort <CUE_EVOLUTION_COHORT>` — JSON inventory and scans to assess a declared rollback cohort locally
-* `--cue-evolution-batch <CUE_EVOLUTION_BATCH>` — JSON batch of identified records for a metric rename or gauge width mapping
+* `--cue-evolution-batch <CUE_EVOLUTION_BATCH>` — JSON batch of identified metric records; see the mapping for allowed directions
 * `--format <FORMAT>` — Format used to render the schema changes. Predefined formats are: ansi, json, and markdown. [default: ansi]
 * `--templates <TEMPLATES>` — Path to the directory where the schema changes templates are located. [default: diff_templates]
 * `-o`, `--output <OUTPUT>` — Path to the directory where the generated artifacts will be saved. If not specified, the diff report is printed to stdout
@@ -524,6 +528,7 @@ Includes: Flexible input ingestion, configurable assessment, and template-based 
 * `--cue-file <CUE_FILE>` — Standalone CUE source for local JSON replay (repeat for multiple files)
 * `--cue-skip-live-advice` — Acknowledge that CUE replay omits bundled and custom Rego live advice
 * `--cue-otlp-spans` — Admit a bounded loopback OTLP stream of scalar spans with optional context against a frozen CUE model
+* `--cue-otlp-integer-gauge` — Admit bounded loopback OTLP exports of one context-free integer gauge point
 * `--cue-illegal-namespace-advice` — Enable CUE illegal-namespace advice for span attributes in replay or loopback OTLP; no Rego
 * `--cue-invalid-attribute-format-advice` — Enable CUE invalid attribute name formatting advice for scalar span replay or loopback OTLP
 * `--cue-namespace-shape-advice` — Enable CUE missing and extended namespace advice for local scalar span replay

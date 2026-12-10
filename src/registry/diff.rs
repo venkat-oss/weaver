@@ -63,6 +63,11 @@ pub struct RegistryDiffArgs {
     #[config]
     cue_evolution_next_map: Option<PathBuf>,
 
+    /// Explicit direction for a composed batch. Required for rollout-only paths.
+    #[arg(long, value_parser = ["forward", "reverse"])]
+    #[config]
+    cue_evolution_direction: Option<String>,
+
     /// Optional JSON record with direction and value; otherwise show the evolution plan.
     #[arg(long, conflicts_with_all = ["registry", "baseline_registry"])]
     #[config]
@@ -73,7 +78,7 @@ pub struct RegistryDiffArgs {
     #[config]
     cue_evolution_cohort: Option<PathBuf>,
 
-    /// JSON batch of identified records for a metric rename or gauge width mapping.
+    /// JSON batch of identified metric records; see the mapping for allowed directions.
     #[arg(long, conflicts_with_all = [
         "registry", "baseline_registry", "cue_evolution_record", "cue_evolution_cohort"
     ])]
@@ -331,7 +336,7 @@ fn cue_evolution(
     })
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum EvolutionDirection {
     Forward,
@@ -343,7 +348,17 @@ struct EvolutionBatchRoute {
     direction: EvolutionDirection,
 }
 
-fn check_composition(first_plan: Vec<u8>, next_plan: Vec<u8>) -> Result<(), DiagnosticMessages> {
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum CompositionMode {
+    ConditionallyReversible,
+    RolloutOnly,
+}
+
+fn check_composition(
+    first_plan: Vec<u8>,
+    next_plan: Vec<u8>,
+) -> Result<CompositionMode, DiagnosticMessages> {
     let json_literal = |data: Vec<u8>| {
         let text = String::from_utf8(data).map_err(cue_error)?;
         serde_json::to_string(&text).map_err(cue_error)
@@ -366,7 +381,7 @@ fn check_composition(first_plan: Vec<u8>, next_plan: Vec<u8>) -> Result<(), Diag
     ];
     let evaluator = CueRegistry::snapshot(&[], None, &overlays)?;
     let _ = evaluator.validate()?;
-    Ok(())
+    serde_json::from_slice(&evaluator.export_raw("compositionMode", "json")?).map_err(cue_error)
 }
 
 fn label_evolution_error(stage: &str, error: DiagnosticMessages) -> DiagnosticMessages {
@@ -380,7 +395,7 @@ fn cue_composed_evolution(
     middle: &Path,
     head: &[PathBuf],
     mappings: (&Path, &Path),
-    batch: &Path,
+    batch: (&Path, Option<EvolutionDirection>),
     output: Option<&Path>,
 ) -> Result<ExitDirectives, DiagnosticMessages> {
     let baseline = CueRegistry::snapshot(baseline, None, &[])?;
@@ -394,8 +409,9 @@ fn cue_composed_evolution(
     let head = evolution_snapshot(&head)?;
     let first_map = read_evolution_json(mappings.0)?;
     let next_map = read_evolution_json(mappings.1)?;
-    let width = (&baseline[..], &middle[..], &first_map[..]);
-    let rename = (&middle[..], &head[..], &next_map[..]);
+    let (batch_path, direction) = batch;
+    let first_edge = (&baseline[..], &middle[..], &first_map[..]);
+    let next_edge = (&middle[..], &head[..], &next_map[..]);
 
     // Both plans use the exact same staged middle snapshot. Validate the
     // declared edges before reading any records, even when traversing reverse.
@@ -404,17 +420,33 @@ fn cue_composed_evolution(
             .map(|(data, _)| data)
             .map_err(|error| label_evolution_error(stage, error))
     };
-    let first_plan = plan(width, "first-edge preflight failed")?;
-    let next_plan = plan(rename, "second-edge preflight failed")?;
-    check_composition(first_plan, next_plan)
+    let first_plan = plan(first_edge, "first-edge preflight failed")?;
+    let next_plan = plan(next_edge, "second-edge preflight failed")?;
+    let mode = check_composition(first_plan, next_plan)
         .map_err(|error| label_evolution_error("edge join preflight failed", error))?;
-    let batch = read_evolution_json(batch)?;
+    let labels = match mode {
+        CompositionMode::ConditionallyReversible => ("gauge-width", "rename"),
+        CompositionMode::RolloutOnly => {
+            if direction != Some(EvolutionDirection::Forward) {
+                return Err(cue_error(
+                    "rollout-only composed evolution has no rollback; explicitly select --cue-evolution-direction forward",
+                ));
+            }
+            ("rename", "histogram-coarsening")
+        }
+    };
+    let batch = read_evolution_json(batch_path)?;
     // Only read routing metadata in Rust; CUE validates and transforms the
     // untouched numeric payloads, IDs, and every intermediate value.
     let route: EvolutionBatchRoute = serde_json::from_str(&batch).map_err(cue_error)?;
+    if direction.is_some_and(|selected| selected != route.direction) {
+        return Err(cue_error(
+            "composed evolution batch direction does not match the selected direction",
+        ));
+    }
     let (first, second) = match route.direction {
-        EvolutionDirection::Forward => ((width, "gauge-width"), (rename, "rename")),
-        EvolutionDirection::Reverse => ((rename, "rename"), (width, "gauge-width")),
+        EvolutionDirection::Forward => ((first_edge, labels.0), (next_edge, labels.1)),
+        EvolutionDirection::Reverse => ((next_edge, labels.1), (first_edge, labels.0)),
     };
     let apply = |step: ((&str, &str, &str), &str), data| {
         let ((before, after, mapping), label) = step;
@@ -470,6 +502,16 @@ pub(crate) fn command(
             "composed evolution requires --cue-evolution-middle-file, --cue-evolution-next-map, --cue-evolution-map and --cue-evolution-batch",
         ));
     }
+    let direction = match config.cue_evolution_direction.as_deref() {
+        None => None,
+        Some("forward") if composed => Some(EvolutionDirection::Forward),
+        Some("reverse") if composed => Some(EvolutionDirection::Reverse),
+        Some(_) => {
+            return Err(cue_error(
+                "--cue-evolution-direction requires a composed batch and must be forward or reverse",
+            ));
+        }
+    };
     if config.cue_evolution_record.is_some() && config.cue_evolution_map.is_none() {
         return Err(cue_error(
             "--cue-evolution-record requires --cue-evolution-map",
@@ -537,7 +579,7 @@ pub(crate) fn command(
                     middle,
                     head,
                     (mapping, next),
-                    batch,
+                    (batch, direction),
                     config.output.as_deref(),
                 );
             }
@@ -668,6 +710,7 @@ mod tests {
                     cue_evolution_map: None,
                     cue_evolution_middle_file: None,
                     cue_evolution_next_map: None,
+                    cue_evolution_direction: None,
                     cue_evolution_record: None,
                     cue_evolution_cohort: None,
                     cue_evolution_batch: None,
@@ -707,6 +750,7 @@ mod tests {
                 cue_evolution_map: None,
                 cue_evolution_middle_file: None,
                 cue_evolution_next_map: None,
+                cue_evolution_direction: None,
                 cue_evolution_record: None,
                 cue_evolution_cohort: None,
                 cue_evolution_batch: None,

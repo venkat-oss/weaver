@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
+import stat
 from pathlib import Path
 import shutil
 import signal
@@ -28,6 +29,40 @@ def run(*argv):
 def sha(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def source_state():
+    """Bind tracked changes and visible untracked data, not just Git's status letters."""
+    def git(*argv):
+        return subprocess.run(
+            ["git", *argv], cwd=ROOT, check=True, capture_output=True
+        ).stdout
+
+    revision = git("rev-parse", "HEAD").decode("ascii").strip()
+    status = git("status", "--porcelain=v1", "-z", "--untracked-files=all")
+    digest = hashlib.sha256()
+
+    def add(value):
+        digest.update(len(value).to_bytes(8, "big"))
+        digest.update(value)
+
+    add(revision.encode("ascii"))
+    add(status)
+    for scope in ((), ("--cached",)):
+        add(git("diff", *scope, "--binary", "--no-ext-diff", "--no-textconv", "HEAD", "--"))
+    untracked = git("ls-files", "-z", "--others", "--exclude-standard")
+    for name in sorted(filter(None, untracked.split(b"\0"))):
+        path = ROOT / os.fsdecode(name)
+        mode = path.lstat().st_mode
+        add(name)
+        add(str(mode).encode("ascii"))
+        if stat.S_ISLNK(mode):
+            add(os.fsencode(os.readlink(path)))
+        elif stat.S_ISREG(mode):
+            add(bytes.fromhex(sha(path)))
+        else:
+            raise ValueError(f"unsupported untracked input type: {path}")
+    return revision, bool(status), digest.hexdigest()
 
 
 def executable(name):
@@ -78,10 +113,12 @@ def main():
     evidence = args.evidence.resolve()
     if evidence.is_relative_to(ROOT):
         parser.error("evidence must be outside the source checkout")
-    before_status = run("git", "status", "--porcelain")
+    initial_source = source_state()
+    revision, dirty, source_digest = initial_source
     manifest = {
-        "source": run("git", "rev-parse", "HEAD"),
-        "dirty": bool(before_status),
+        "source": revision,
+        "dirty": dirty,
+        "sourceStateSha256": source_digest,
         "stockSha256": sha(args.stock),
         "candidateSha256": sha(args.candidate),
         "cueSha256": sha(args.cue),
@@ -138,12 +175,12 @@ def main():
             or bool(run("git", "-C", snapshot, "status", "--porcelain",
                         "--untracked-files=all", "--ignored=matching"))
         )
-    if run("git", "rev-parse", "HEAD") != manifest["source"] or run(
-        "git", "status", "--porcelain"
-    ) != before_status:
-        drift = ["source revision or status"]
-    else:
-        drift = []
+    drift = []
+    try:
+        if source_state() != initial_source:
+            drift.append("source revision, status, or contents")
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        drift.append("source state could not be read")
     if package_drift:
         drift.append("packages snapshot")
     for key, path in (("stockSha256", args.stock), ("candidateSha256", args.candidate), ("cueSha256", args.cue)):

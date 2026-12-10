@@ -135,6 +135,7 @@ pub(crate) const CUE_OTEL_SIGNALS_MARKDOWN: &str = "cue-otel-signals-markdown";
 const CUE_GROUPED_ATTRIBUTES: &str = "cue-grouped-attributes";
 const CUE_LOCAL_ATTRIBUTES: &str = "cue-local-attributes";
 const CUE_LOCAL_CONDITIONAL_MARKDOWN: &str = "cue-local-conditional-markdown";
+const CUE_LOCAL_TEXT_MARKDOWN: &str = "cue-local-text-markdown";
 
 pub(crate) fn cue_otel_event_projections() -> Vec<(&'static str, &'static str)> {
     // The shared table/title helpers live with the span body. Do not add span
@@ -467,6 +468,7 @@ struct LocalGeneratorOutput {
     attributes_md: Option<String>,
     always_md: Option<String>,
     readme_md: Option<String>,
+    out_md: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -479,13 +481,15 @@ struct LocalGeneratorEvaluation {
 enum LocalGenerator {
     Attributes,
     ConditionalMarkdown,
+    TextMarkdown,
 }
 
 impl LocalGenerator {
     fn contract(self) -> &'static str {
         match self {
             Self::Attributes => {
-                r#"generatorParameters: close({
+                r#"package generator
+generatorParameters: close({
     generate_public_attributes: *true | bool
 })
 generatorOutput: close({
@@ -495,7 +499,8 @@ generatorOutput: close({
 "#
             }
             Self::ConditionalMarkdown => {
-                r#"generatorParameters: close({
+                r#"package generator
+generatorParameters: close({
     gen_readme: *false | bool
 })
 generatorOutput: close({
@@ -505,6 +510,7 @@ generatorOutput: close({
 })
 "#
             }
+            Self::TextMarkdown => include_str!("../../cue-native/local-text-markdown.cue"),
         }
     }
 
@@ -512,6 +518,7 @@ generatorOutput: close({
         match self {
             Self::Attributes => CUE_LOCAL_ATTRIBUTES,
             Self::ConditionalMarkdown => CUE_LOCAL_CONDITIONAL_MARKDOWN,
+            Self::TextMarkdown => CUE_LOCAL_TEXT_MARKDOWN,
         }
     }
 }
@@ -587,7 +594,9 @@ generatorAttributeNames: _groupedAttributeKeys
     let staging = tempfile::tempdir().map_err(cue_error)?;
     let package = staging.path().join("generator.cue");
     fs::write(&package, generator).map_err(cue_error)?;
-    let arguments = staging.path().join("contract.cue");
+    let contract = staging.path().join("contract.cue");
+    fs::write(&contract, kind.contract()).map_err(cue_error)?;
+    let arguments = staging.path().join("inputs.cue");
     fs::write(
         &arguments,
         format!(
@@ -596,9 +605,7 @@ generatorInput: close({{
     attribute_names: [...string] & {names}
 }})
 generatorParameters: {params}
-{}
 "#,
-            kind.contract(),
         ),
     )
     .map_err(cue_error)?;
@@ -606,7 +613,7 @@ generatorParameters: {params}
         .current_dir(staging.path())
         .env("CUE_REGISTRY", "none")
         .args(["export", "--out", "json"])
-        .args([package, arguments])
+        .args([package, arguments, contract])
         .output()
         .map_err(|e| cue_error(format!("could not run cue on PATH: {e}")))?;
     if !rendered.status.success() {
@@ -624,6 +631,7 @@ generatorParameters: {params}
         ("attributes.md", rendered.attributes_md),
         ("always.md", rendered.always_md),
         ("readme.md", rendered.readme_md),
+        ("out.md", rendered.out_md),
     ];
     if artifacts.iter().any(|(_, content)| content.is_some()) {
         let write_error = |path: &Path, error: std::io::Error| Error::OutputWrite {
@@ -661,22 +669,23 @@ pub(crate) fn command(
     let local_generator = match config.target.as_str() {
         CUE_LOCAL_ATTRIBUTES => Some(LocalGenerator::Attributes),
         CUE_LOCAL_CONDITIONAL_MARKDOWN => Some(LocalGenerator::ConditionalMarkdown),
+        CUE_LOCAL_TEXT_MARKDOWN => Some(LocalGenerator::TextMarkdown),
         _ => None,
     };
-    if matches!(
-        config.target.as_str(),
-        "cue-metric-markdown"
-            | "cue-registry-markdown"
-            | CUE_OTEL_SPAN_MARKDOWN
-            | CUE_OTEL_EVENT_MARKDOWN
-            | CUE_OTEL_ENTITY_MARKDOWN
-            | CUE_OTEL_ATTRIBUTE_MARKDOWN
-            | CUE_OTEL_METRIC_MARKDOWN
-            | CUE_OTEL_SIGNALS_MARKDOWN
-            | CUE_GROUPED_ATTRIBUTES
-            | CUE_LOCAL_ATTRIBUTES
-            | CUE_LOCAL_CONDITIONAL_MARKDOWN
-    ) {
+    if local_generator.is_some()
+        || matches!(
+            config.target.as_str(),
+            "cue-metric-markdown"
+                | "cue-registry-markdown"
+                | CUE_OTEL_SPAN_MARKDOWN
+                | CUE_OTEL_EVENT_MARKDOWN
+                | CUE_OTEL_ENTITY_MARKDOWN
+                | CUE_OTEL_ATTRIBUTE_MARKDOWN
+                | CUE_OTEL_METRIC_MARKDOWN
+                | CUE_OTEL_SIGNALS_MARKDOWN
+                | CUE_GROUPED_ATTRIBUTES
+        )
+    {
         let Some(files) = &config.cue_file else {
             return Err(cue_error(format!("{} requires --cue-file", config.target)));
         };
@@ -723,7 +732,7 @@ pub(crate) fn command(
     }
     if config.cue_file.is_some() || config.cue_policy_file.is_some() {
         return Err(cue_error(
-            "CUE inputs require cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, cue-otel-event-markdown, cue-otel-entity-markdown, cue-otel-attribute-markdown, cue-otel-metric-markdown, cue-otel-signals-markdown, cue-grouped-attributes, cue-local-attributes, or cue-local-conditional-markdown",
+            "CUE inputs require cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, cue-otel-event-markdown, cue-otel-entity-markdown, cue-otel-attribute-markdown, cue-otel-metric-markdown, cue-otel-signals-markdown, cue-grouped-attributes, cue-local-attributes, cue-local-conditional-markdown, or cue-local-text-markdown",
         ));
     }
     if !cfg!(feature = "legacy-jinja") {

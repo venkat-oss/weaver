@@ -109,6 +109,13 @@ pub struct RegistryUpdateMarkdownArgs {
     pub diagnostic: DiagnosticArgs,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SignalSnippetPlan {
+    snippets: BTreeMap<String, String>,
+    deprecated_events: BTreeSet<String>,
+}
+
 fn update_cue_markdown(
     files: &[PathBuf],
     root: &Path,
@@ -165,26 +172,25 @@ fn update_cue_markdown(
     // contract; all reads below still use the same staged immutable inputs.
     let mut cue = CueRegistry::snapshot(files, None, if mixed { &[] } else { &projections })?;
     let warnings = cue.validate()?;
-    let expression = match target {
-        CUE_OTEL_SPAN_MARKDOWN => "otelSpanSnippets",
-        CUE_OTEL_EVENT_MARKDOWN => "otelEventSnippets",
-        CUE_OTEL_ENTITY_MARKDOWN => "otelEntitySnippets",
-        CUE_OTEL_SIGNALS_MARKDOWN => "otelSignalSnippets",
-        "cue-registry-markdown" => "registrySnippets",
-        _ => "metricSnippets",
-    };
-    let deprecated_events: BTreeSet<String> = if matches!(
-        target,
-        CUE_OTEL_EVENT_MARKDOWN | CUE_OTEL_SIGNALS_MARKDOWN
-    ) {
-        cue.export("[for id, event in resolvedRegistry.events for field, _ in event if field == \"deprecated\" {id}]")?
-    } else {
-        BTreeSet::new()
-    };
-    if mixed {
+    let (snippets, deprecated_events) = if mixed {
         cue.attach_projections(&projections)?;
-    }
-    let snippets: BTreeMap<String, String> = cue.export(expression)?;
+        let plan: SignalSnippetPlan = cue.export("otelSignalSnippetPlan")?;
+        (plan.snippets, plan.deprecated_events)
+    } else {
+        let expression = match target {
+            CUE_OTEL_SPAN_MARKDOWN => "otelSpanSnippets",
+            CUE_OTEL_EVENT_MARKDOWN => "otelEventSnippets",
+            CUE_OTEL_ENTITY_MARKDOWN => "otelEntitySnippets",
+            "cue-registry-markdown" => "registrySnippets",
+            _ => "metricSnippets",
+        };
+        let deprecated_events = if target == CUE_OTEL_EVENT_MARKDOWN {
+            cue.export("[for id, event in resolvedRegistry.events for field, _ in event if field == \"deprecated\" {id}]")?
+        } else {
+            BTreeSet::new()
+        };
+        (cue.export(expression)?, deprecated_events)
+    };
 
     let mut edits = Vec::new();
     let mut stale = false;

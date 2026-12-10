@@ -44,6 +44,7 @@ use super::grpc_stubs::proto::collector::trace::v1::{
     ExportTraceServiceRequest, ExportTraceServiceResponse,
 };
 use super::grpc_stubs::proto::common::v1::{any_value::Value, KeyValue};
+use super::grpc_stubs::proto::metrics::v1::{metric::Data, number_data_point::Value as PointValue};
 use super::OtlpRequest;
 
 /// Export admission is separate from checking and applies before acknowledging a queue write.
@@ -51,11 +52,65 @@ use super::OtlpRequest;
 pub enum OtlpAdmission {
     All,
     LoopbackScalarSpans,
+    LoopbackIntegerGauge,
+}
+
+impl OtlpAdmission {
+    pub(super) fn is_bounded(self) -> bool {
+        !matches!(self, Self::All)
+    }
 }
 
 const MAX_CUE_EXPORTS: usize = 64;
 const MAX_CUE_ATTRIBUTES: usize = 32;
 const MAX_CUE_TEXT_BYTES: usize = 4096;
+
+fn check_cue_gauge_export(request: &OtlpRequest) -> Result<(), Status> {
+    let shape = || {
+        Status::invalid_argument(
+            "CUE OTLP gauge exports require exactly one context-free integer gauge point",
+        )
+    };
+    let OtlpRequest::Metrics(metrics) = request else {
+        return Err(shape());
+    };
+    let [resource] = metrics.resource_metrics.as_slice() else {
+        return Err(shape());
+    };
+    let [scope] = resource.scope_metrics.as_slice() else {
+        return Err(shape());
+    };
+    let [metric] = scope.metrics.as_slice() else {
+        return Err(shape());
+    };
+    let Some(Data::Gauge(gauge)) = &metric.data else {
+        return Err(shape());
+    };
+    let [point] = gauge.data_points.as_slice() else {
+        return Err(shape());
+    };
+    if resource.resource.is_some()
+        || !resource.schema_url.is_empty()
+        || scope.scope.is_some()
+        || !scope.schema_url.is_empty()
+        || !metric.description.is_empty()
+        || !metric.metadata.is_empty()
+        || !point.attributes.is_empty()
+        || !point.exemplars.is_empty()
+        || point.flags != 0
+        || !matches!(point.value, Some(PointValue::AsInt(_)))
+        || point.time_unix_nano == 0
+        || point.time_unix_nano > i64::MAX as u64
+        || point.start_time_unix_nano > point.time_unix_nano
+        || metric.name.is_empty()
+        || [metric.name.len(), metric.unit.len()]
+            .into_iter()
+            .any(|size| size > MAX_CUE_TEXT_BYTES)
+    {
+        return Err(shape());
+    }
+    Ok(())
+}
 
 fn check_cue_export(request: &OtlpRequest) -> Result<(), Status> {
     let OtlpRequest::Traces(traces) = request else {
@@ -220,10 +275,14 @@ impl OtlpReceiver {
 
     /// Queues one export. Fails once the checker has stopped reading.
     async fn forward(&self, request: OtlpRequest) -> Result<(), Status> {
-        if matches!(self.admission, OtlpAdmission::LoopbackScalarSpans) {
+        if self.admission.is_bounded() {
             // Invalid data never reaches the checker. Reserve channel space before
             // consuming a slot, so cancelling a wait does not use this run's budget.
-            check_cue_export(&request)?;
+            match self.admission {
+                OtlpAdmission::LoopbackScalarSpans => check_cue_export(&request)?,
+                OtlpAdmission::LoopbackIntegerGauge => check_cue_gauge_export(&request)?,
+                OtlpAdmission::All => unreachable!("only bounded lanes require admission"),
+            }
             let gate = self.state.ordered_end.as_ref().ok_or_else(|| {
                 Status::internal("CUE OTLP admission requires ordered termination")
             })?;

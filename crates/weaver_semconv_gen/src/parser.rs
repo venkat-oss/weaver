@@ -309,7 +309,19 @@ pub(crate) fn parse_exact_otel_event_query(query: &str) -> Option<&str> {
 }
 
 pub(crate) fn parse_exact_otel_metric_query(query: &str) -> Option<&str> {
-    parse_exact_otel_signal_query(query, r#".registry.metrics[] | select(.name == ""#)
+    // Metric identifiers can use hyphens around dot boundaries, as in the
+    // stock footnotes fixture. Still accept only an exact literal lookup.
+    let id = query
+        .strip_prefix(r#".registry.metrics[] | select(.name == ""#)?
+        .strip_suffix(r#"")"#)?;
+    (id.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        && id.split('.').all(|segment| {
+            !segment.is_empty()
+                && segment.bytes().all(|b| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_')
+                })
+        }))
+    .then_some(id)
 }
 
 pub(crate) fn parse_exact_otel_entity_query(query: &str) -> Option<&str> {
@@ -486,6 +498,21 @@ mod tests {
     use crate::Error;
 
     use super::parse_markdown_snippet_directive;
+    #[test]
+    fn exact_metric_queries_preserve_literal_hyphens() {
+        for id in ["myapp.jobs-run", "myapp.jobs-.run", "myapp.jobs.-run"] {
+            let query = format!(r#".registry.metrics[] | select(.name == "{id}")"#);
+            assert_eq!(super::parse_exact_otel_metric_query(&query), Some(id));
+        }
+        for query in [
+            r#".registry.metrics[] | select(.name == "myapp.jobs..run")"#,
+            r#".registry.metrics[] | select(.name == "myapp.jobs/run")"#,
+            r#".registry.metrics[] | select(.name == "myapp.jobs-run") | .name"#,
+        ] {
+            assert_eq!(super::parse_exact_otel_metric_query(query), None);
+        }
+    }
+
     #[test]
     fn recognizes_trailer() {
         assert!(is_semconv_trailer("<!-- endsemconv -->"));

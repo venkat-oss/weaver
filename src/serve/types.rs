@@ -81,3 +81,19 @@ pub struct FilterParams {
     #[param(example = ".")]
     pub filter: Option<String>,
 }
+
+/// Fixed CUE-backed views, evaluated once from the validated startup snapshot.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct BrowseProjections {
+    pub(super) schema_url: String,
+    pub(super) event_summary: Vec<EventSummary>,
+}
+
+/// Public identity and stability for a resolved base event.
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct EventSummary {
+    name: String,
+    stability: Stability,
+}

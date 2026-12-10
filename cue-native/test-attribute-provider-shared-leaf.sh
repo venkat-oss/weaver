@@ -83,6 +83,11 @@ if stock_package stock-hidden; then echo 'stock improperly exported a branch use
 grep 'Attribute reference: lab.shared' "$tmp/stock-hidden.log" >/dev/null
 test ! -e "$tmp/stock-hidden-pkg"
 
+if [ "${1:-}" = --direct-leaf ]; then
+    . "$root/cue-native/testdata/direct-attribute-leaf/assert.sh"
+    exit 0
+fi
+
 cat >"$tmp/pins.cue" <<CUE
 package registry
 registry: {

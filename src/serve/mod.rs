@@ -10,13 +10,14 @@ use log::info;
 use weaver_common::diagnostic::DiagnosticMessages;
 
 use crate::registry::cue::{
-    cue_error, forge_dependency_free_package, guard_cue_registry, load_dependency_free_package,
+    cue_error, forge_dependency_free_package, guard_cue_registry, CueRegistry,
 };
 use crate::registry::{load_config, PolicyArgs, RegistryArgs};
 use crate::{CmdResult, DiagnosticArgs, ExitDirectives};
 use weaver_common::vdir::VirtualDirectoryLoader;
 use weaver_config::{WeaverCommand, WeaverConfig};
 use weaver_macros::weaver_command;
+use weaver_resolved_schema::v2::ResolvedTelemetrySchema;
 
 mod handlers;
 mod server;
@@ -64,6 +65,12 @@ pub struct ServeCommand {
     #[command(flatten)]
     #[shared(diagnostic)]
     pub diagnostic: DiagnosticArgs,
+}
+
+#[derive(serde::Deserialize)]
+struct CueServeSnapshot {
+    wire: ResolvedTelemetrySchema,
+    projections: types::BrowseProjections,
 }
 
 /// Execute the `weaver serve` command.
@@ -127,10 +134,28 @@ fn run_serve(
                 "CUE serve does not accept legacy registry policy options",
             ));
         }
-        let (wire, warnings) = load_dependency_free_package(files, cue_policy, "serve")?;
+        let cue = CueRegistry::snapshot(
+            files,
+            cue_policy,
+            &[
+                ("package.cue", include_str!("../../cue-native/package.cue")),
+                (
+                    "serve_browse.cue",
+                    include_str!("../../cue-native/serve-browse.cue"),
+                ),
+            ],
+        )?;
+        let dependencies: Vec<String> = cue.export("resolvedRegistry.dependencies.closure")?;
+        if !dependencies.is_empty() {
+            return Err(cue_error(
+                "CUE serve supports only registries without dependencies",
+            ));
+        }
+        let warnings = cue.validate()?;
+        let CueServeSnapshot { wire, projections } = cue.export("serveBrowseSnapshot")?;
         let stats = wire.stats();
         let registry = forge_dependency_free_package(wire)?;
-        (registry, stats, warnings, ServeMode::CueBrowse)
+        (registry, stats, warnings, ServeMode::CueBrowse(projections))
     } else {
         if cue_policy.is_some() {
             return Err(cue_error("--cue-policy-file requires CUE registry files"));

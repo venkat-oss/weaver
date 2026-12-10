@@ -1155,7 +1155,7 @@ registry: close({
 	// No remote discovery or compatible-version choice is implied.
 	attribute_dependencies?: [#SchemaURL, #SchemaURL, ...#SchemaURL] & list.UniqueItems()
 	// Exactly two direct attribute branches may share one observed leaf.
-	attribute_shared_leaf?: #SchemaURL
+	attribute_shared_leaf?:    #SchemaURL
 	group_dependency?:         #GroupDependency
 	group_attribute_upgrade?:  #SchemaURL
 	metric_attribute_upgrade?: #SchemaURL
@@ -1183,8 +1183,11 @@ registry: close({
 // Provider facts are supplied by the local readers; this path does not
 // discover remote dependencies or choose compatible versions.
 #AttributeProvider: {
-	schema_url: #SchemaURL
+	schema_url:       #SchemaURL
 	leaf_schema_url?: #SchemaURL
+	// Observed use-site payloads never feed the visible attribute catalog.
+	// A directly pinned shared leaf must agree with both relay observations.
+	observed_leaf_attributes?: struct.MinFields(1) & {[string & !=""]: #Attribute}
 	attributes: struct.MinFields(1) & {[string & !=""]: #Attribute & {
 		annotations?: {dependency_resolution?: {exclude: false}}
 	}}
@@ -1613,14 +1616,48 @@ _attributeLeafPins: [for k, leaf in registry if k == "attribute_shared_leaf" {le
 _attributeProviderLeafClaims: [
 	for provider in _providerInputs for k, leaf in provider if k == "leaf_schema_url" {leaf},
 ]
+_attributeDirectLeafPins: [for leaf in _attributeLeafPins if list.Contains(_expectedProviders, leaf) {leaf}]
+_attributeOrderedDirect: [...#SchemaURL]
+if len(_attributeDirectLeafPins) == 1 {
+	// Stock keeps authored manifest order, independently of wire closure order.
+	_attributeOrderedDirect: _expectedProviders
+}
+if len(_attributeDirectLeafPins) == 0 {_attributeOrderedDirect: _directDependencyURLs}
 _attributeProviderMode: {
 	if len(_attributeLeafPins) == 0 {
 		noLeafClaims: 0 & len(_attributeProviderLeafClaims)
 	}
 	for leaf in _attributeLeafPins {
-		directCount: 2 & len(_directDependencyURLs) & len(dependencyInputs.attributeProviders)
+		let directLeaf = list.Contains(_expectedProviders, leaf)
+		let expectedCount = 2 + len(_attributeDirectLeafPins)
+		directCount: expectedCount & len(_directDependencyURLs) & len(dependencyInputs.attributeProviders)
 		leafClaims: [leaf, leaf] & _attributeProviderLeafClaims
-		distinctOwners: false & list.Contains(_directDependencyURLs, leaf)
+		branchFacts: {
+			for owner, branch in dependencyInputs.attributeProviders {
+				(owner): {
+					if owner != leaf {
+						branchPin: leaf & branch.leaf_schema_url
+						if directLeaf {
+							let definitions = dependencyInputs.attributeProviders[leaf].attributes
+							let observed = [
+								for k, value in branch if k == "observed_leaf_attributes" {value},
+							] & [struct.MinFields(1)]
+							witnessCount: 1 & len(observed)
+							if len(observed) == 1 {
+								let matches = [
+									for key, attr in definitions for seenKey, seenAttr in observed[0]
+									if key == seenKey && attr == seenAttr {key},
+								]
+								matchedDefinitions: [for key, _ in definitions {key}] & matches
+							}
+						}
+					}
+					if owner == leaf {
+						isLeaf: false & (branch.leaf_schema_url != _|_)
+					}
+				}
+			}
+		}
 		if sourcePublication != _|_ {
 			notRoot: false & (sourcePublication.schema_url == leaf)
 		}
@@ -3238,16 +3275,16 @@ resolvedRegistry: #ResolvedRegistry & {
 	}
 	if !_pinnedMetricUsesDependencyKernel && !_usesEventSelectors && !_usesMixedRelaySelectors {
 		dependencies: {
-			direct:  _directDependencyURLs
+			direct:  _attributeOrderedDirect
 			closure: _dependencyURLs
 			observed: {
 				if sourcePublication != _|_ {
-					(sourcePublication.schema_url): _directDependencyURLs
+					(sourcePublication.schema_url): _attributeOrderedDirect
 				}
 				for provider in _associationProviders {(provider.schema_url): []}
 				for leaf in _attributeLeafPins {
 					(leaf): []
-					for provider in _providerInputs {(provider.schema_url): [leaf]}
+					for provider in _providerInputs if provider.schema_url != leaf {(provider.schema_url): [leaf]}
 				}
 				for provider in _groupProviders {
 					if provider.member_schema_url == _|_ {(provider.schema_url): []}

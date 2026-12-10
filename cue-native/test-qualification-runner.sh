@@ -121,4 +121,46 @@ log = (p / "test-b-stalls.sh.log").read_bytes()
 assert log == b"before timeout\n"
 assert hashlib.sha256(log).hexdigest() == result["cases"][1]["logSha256"]
 PY
+rm "$repo/cue-native/test-b-stalls.sh"
+printf 'original tracked content\n' >"$repo/input.txt"
+cat >"$repo/cue-native/test-z-still-runs.sh" <<'END'
+#!/bin/sh
+set -eu
+# Both mutations keep the same porcelain letters, paths and scenario hashes.
+printf 'updated tracked content\n' > input.txt
+printf 'updated untracked content\n' > local.txt
+END
+git -C "$repo" add input.txt cue-native/test-z-still-runs.sh
+git -C "$repo" -c user.name=Tests -c user.email=tests@example.invalid commit -qm drift-fixture
+for input in tracked untracked; do
+    git -C "$repo" restore input.txt
+    rm -f "$repo/local.txt"
+    case "$input" in
+        tracked)
+            printf 'different initial content\n' >"$repo/input.txt"
+            printf 'updated untracked content\n' >"$repo/local.txt"
+            ;;
+        untracked)
+            printf 'updated tracked content\n' >"$repo/input.txt"
+            printf 'different initial content\n' >"$repo/local.txt"
+            ;;
+    esac
+    git -C "$repo" status --porcelain >"$tmp/before-status"
+    receipt="$tmp/source-$input"
+    status=0
+    verify >"$tmp/stdout" 2>"$tmp/stderr" || status=$?
+    test "$status" -eq 2
+    git -C "$repo" status --porcelain | cmp - "$tmp/before-status"
+    python3 - "$receipt/result.json" <<'PYJSON'
+import json
+import sys
+
+with open(sys.argv[1]) as stream:
+    result = json.load(stream)
+assert result["dirty"] is True
+assert len(result["sourceStateSha256"]) == 64
+assert result["inputDrift"] == ["source revision, status, or contents"]
+assert result["verifiedScenarioCount"] == 0
+PYJSON
+done
 printf '%s\n' 'Qualification runner: pinned inputs, drift/timeout refusal, failed-run evidence and no overwrite.'

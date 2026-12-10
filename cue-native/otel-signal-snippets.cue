@@ -40,6 +40,15 @@ otelSignalSnippets: {
 	}
 }
 
+// Export together so the host sees the bodies and deprecation classification
+// from a single CUE evaluation of the same validated registry snapshot.
+otelSignalSnippetPlan: {
+	snippets: otelSignalSnippets
+	deprecatedEvents: [for id, event in resolvedRegistry.events
+		for field, _ in event if field == "deprecated" {id},
+	]
+}
+
 // The namespace pages deliberately omit groups, as stock does; group snippets
 // still use the same canonical binding and shared attribute table/enum bodies.
 #OtelAttributeGroupSnippet: {

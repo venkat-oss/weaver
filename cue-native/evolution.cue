@@ -212,26 +212,13 @@ if evolutionRecord != _|_ && _evolutionReady {
 		if evolutionMapping.histogram_coarsening != _|_ {
 			_coarsening: evolutionMapping.histogram_coarsening
 			_evolvingMetric: metric: _coarsening.metric
-			_beforeHistogram: #HistogramPoint & _evolvingMetric.payload & {bounds!: _coarsening.from_bounds}
-			// End indices for each target interval, followed by the old
-			// +Inf bucket. Each old bucket contributes exactly once.
-			_ends: list.Concat([[for bound in _coarsening.to_bounds
-				for i, original in _coarsening.from_bounds if original == bound {i}], [len(_coarsening.from_bounds)]])
-			_counts: [
-				for i, end in _ends {
-					let start = list.Concat([[-1], _ends])[i] + 1
-					list.Sum(_beforeHistogram.bucket_counts[start : end+1])
-				},
-			]
-			_afterHistogram: #HistogramPoint & {
-				for k, v in _beforeHistogram if k != "bounds" && k != "bucket_counts" {(k): v}
-				bounds:        _coarsening.to_bounds
-				bucket_counts: _counts
-			}
 			evolvedMetric: {
 				schema_url: evolutionPlan.to
 				metric:     _coarsening.metric
-				payload:    _afterHistogram
+				payload: (#CoarsenedHistogram & {
+					mapping: _coarsening
+					before:  _evolvingMetric.payload
+				}).after
 			}
 		}
 	}
@@ -291,6 +278,26 @@ if evolutionRecord != _|_ {
 	metric:      string & !=""
 	from_bounds: #HistogramBounds & list.MinItems(1)
 	to_bounds:   #HistogramBounds & list.MaxItems(len(from_bounds)-1)
+}
+
+// The record and batch paths use the same loss-aware transform.
+#CoarsenedHistogram: {
+	mapping: #HistogramCoarsening
+	before: #HistogramPoint & {bounds!: mapping.from_bounds}
+	// End indices for each target interval, followed by the old +Inf
+	// bucket. Each old bucket contributes exactly once.
+	let ends = list.Concat([[for bound in mapping.to_bounds
+		for i, original in mapping.from_bounds if original == bound {i}], [len(mapping.from_bounds)]])
+	after: #HistogramPoint & {
+		for k, v in before if k != "bounds" && k != "bucket_counts" {(k): v}
+		bounds: mapping.to_bounds
+		bucket_counts: [
+			for i, end in ends {
+				let start = list.Concat([[-1], ends])[i] + 1
+				list.Sum(before.bucket_counts[start : end+1])
+			},
+		]
+	}
 }
 _payloadMappingReady: bool
 if len(_metricRenames) > 0 {

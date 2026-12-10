@@ -25,7 +25,7 @@ use weaver_semconv::v2::deprecated::Deprecated;
 use weaver_semconv::v2::stability::Stability;
 
 use super::handlers;
-use super::types::SearchResponse;
+use super::types::{BrowseProjections, SearchResponse};
 use super::ui::UI_DIST;
 use weaver_search::{ScoredResult, SearchContext, SearchResult, SearchSort, SearchType};
 
@@ -37,6 +37,7 @@ pub struct AppState {
     pub search_ctx: SearchContext,
     /// Full registry statistics, serialized once at startup and served verbatim.
     pub stats_json: String,
+    pub(super) browse_projections: Option<BrowseProjections>,
 }
 
 /// Error type for server operations.
@@ -99,6 +100,7 @@ impl From<serde_json::Error> for Error {
         handlers::get_registry_entity,
         handlers::search_registry,
         handlers::filter_registry,
+        handlers::project_registry,
     ),
     components(
         schemas(
@@ -130,7 +132,15 @@ pub struct ApiDoc;
 
 /// Handler for serving the OpenAPI specification.
 async fn openapi_spec() -> Json<utoipa::openapi::OpenApi> {
-    Json(ApiDoc::openapi())
+    let mut api = ApiDoc::openapi();
+    let _ = api.paths.paths.remove("/api/v1/registry/projection/{name}");
+    Json(api)
+}
+
+async fn no_jq_openapi_spec() -> Json<utoipa::openapi::OpenApi> {
+    let Json(mut api) = openapi_spec().await;
+    let _ = api.paths.paths.remove("/api/v1/registry/filter");
+    Json(api)
 }
 
 async fn cue_openapi_spec() -> Json<utoipa::openapi::OpenApi> {
@@ -155,7 +165,7 @@ async fn build_filter_unavailable() -> impl IntoResponse {
 
 pub(super) enum ServeMode {
     Legacy,
-    CueBrowse,
+    CueBrowse(BrowseProjections),
 }
 
 /// Run the API server.
@@ -176,10 +186,16 @@ pub(super) async fn run_server(
     // Build search context once at startup
     let search_ctx = SearchContext::from_registry(&registry);
 
+    let browse_projections = match mode {
+        ServeMode::CueBrowse(projections) => Some(projections),
+        ServeMode::Legacy => None,
+    };
+    let cue_browse = browse_projections.is_some();
     let state = Arc::new(AppState {
         registry,
         search_ctx,
         stats_json,
+        browse_projections,
     });
 
     let mut app = Router::new()
@@ -214,16 +230,19 @@ pub(super) async fn run_server(
         .route("/api/v1/registry/search", get(handlers::search_registry))
         // UI fallback - serves embedded static files
         .fallback(serve_ui);
-    app = match mode {
-        ServeMode::Legacy if weaver_forge::JQ_AVAILABLE => app
-            .route("/api/v1/registry/filter", get(handlers::filter_registry))
-            .route("/api/v1/openapi.json", get(openapi_spec)),
-        ServeMode::Legacy => app
-            .route("/api/v1/registry/filter", get(build_filter_unavailable))
-            .route("/api/v1/openapi.json", get(cue_openapi_spec)),
-        ServeMode::CueBrowse => app
-            .route("/api/v1/registry/filter", get(cue_filter_unavailable))
-            .route("/api/v1/openapi.json", get(cue_openapi_spec)),
+    app = if cue_browse {
+        app.route("/api/v1/registry/filter", get(cue_filter_unavailable))
+            .route(
+                "/api/v1/registry/projection/{name}",
+                get(handlers::project_registry),
+            )
+            .route("/api/v1/openapi.json", get(cue_openapi_spec))
+    } else if weaver_forge::JQ_AVAILABLE {
+        app.route("/api/v1/registry/filter", get(handlers::filter_registry))
+            .route("/api/v1/openapi.json", get(openapi_spec))
+    } else {
+        app.route("/api/v1/registry/filter", get(build_filter_unavailable))
+            .route("/api/v1/openapi.json", get(no_jq_openapi_spec))
     };
 
     // Configure CORS if origins are specified
@@ -325,7 +344,7 @@ mod tests {
         let response = build_filter_unavailable().await.into_response();
         assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
 
-        let Json(spec) = cue_openapi_spec().await;
+        let Json(spec) = no_jq_openapi_spec().await;
         assert!(!spec.paths.paths.contains_key("/api/v1/registry/filter"));
         assert!(spec.paths.paths.contains_key("/api/v1/registry/search"));
     }

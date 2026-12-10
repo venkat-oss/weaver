@@ -348,10 +348,7 @@ pub fn listen_otlp_requests_with_admission(
     let admin_addr = parse(ports.admin)?;
 
     let (exports, requests) = mpsc::channel(CHANNEL_CAPACITY);
-    let state = Arc::new(AppState::new(
-        exports,
-        matches!(admission, OtlpAdmission::LoopbackScalarSpans),
-    ));
+    let state = Arc::new(AppState::new(exports, admission.is_bounded()));
     let receiver = OtlpReceiver::new(state.clone(), admission);
     let router = receiver
         .grpc_router()

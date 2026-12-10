@@ -29,7 +29,7 @@ providerResolved: {
 // exports definitions. Demand exactly one declared definition for this key.
 _exportedDefinitions: [for i in providerResolved.registry.attributes {providerResolved.attribute_catalog[i]}]
 _selected: [for row in _exportedDefinitions if row.key == requested && !(#IsExcluded & {input: row}).value {row}]
-_selected: [{#Attribute, key: requested, type: #ConcreteAttributeType}]
+_selected: [{#Attribute, key: requested, type: #ConcreteAttributeType, provenance?: _|_}]
 
 let provider = {
 	schema_url: providerManifest.schema_url

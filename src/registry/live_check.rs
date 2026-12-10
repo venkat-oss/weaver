@@ -145,6 +145,14 @@ pub struct RegistryLiveCheckArgs {
     #[arg(long, requires = "cue_file")]
     cue_otlp_spans: bool,
 
+    /// Admit bounded loopback OTLP exports of one context-free integer gauge point.
+    #[arg(
+        long,
+        requires_all = ["cue_file", "cue_skip_live_advice"],
+        conflicts_with = "cue_otlp_spans"
+    )]
+    cue_otlp_integer_gauge: bool,
+
     /// Enable CUE illegal-namespace advice for span attributes in replay or loopback OTLP; no Rego.
     #[arg(long, requires = "cue_file")]
     cue_illegal_namespace_advice: bool,
@@ -567,6 +575,7 @@ fn cue_replay_registry(
         return Err(cue_error("CUE replay does not emit OTLP logs"));
     }
     if !args.cue_otlp_spans
+        && !args.cue_otlp_integer_gauge
         && (config.otlp != LiveCheckOtlpConfig::default()
             || args.otlp_grpc_address.is_some()
             || args.otlp_grpc_port.is_some()
@@ -601,14 +610,24 @@ fn cue_replay_registry(
     {
         return Err(cue_error("CUE replay supports only span matchers"));
     }
-    if args.cue_otlp_spans {
+    if args.cue_otlp_integer_gauge && !config.matchers.is_empty() {
+        return Err(cue_error(
+            "CUE OTLP integer gauge does not accept custom matchers",
+        ));
+    }
+    if args.cue_otlp_spans || args.cue_otlp_integer_gauge {
+        let lane = if args.cue_otlp_spans {
+            "spans"
+        } else {
+            "integer gauge"
+        };
         if !matches!(input_source, InputSource::Otlp)
             || !matches!(input_format, InputFormat::Json)
             || config.no_stream
         {
-            return Err(cue_error(
-                "CUE OTLP spans require --input-source otlp, --input-format json, and streaming JSON",
-            ));
+            return Err(cue_error(format!(
+                "CUE OTLP {lane} require --input-source otlp, --input-format json, and streaming JSON"
+            )));
         }
         if args.cue_namespace_shape_advice {
             return Err(cue_error(
@@ -616,14 +635,14 @@ fn cue_replay_registry(
             ));
         }
         if config.otlp.grpc_address != "127.0.0.1" {
-            return Err(cue_error(
-                "CUE OTLP spans require loopback address 127.0.0.1",
-            ));
+            return Err(cue_error(format!(
+                "CUE OTLP {lane} require loopback address 127.0.0.1"
+            )));
         }
         if !(1..=60).contains(&config.otlp.inactivity_timeout) {
-            return Err(cue_error(
-                "CUE OTLP spans require a 1–60 second inactivity timeout",
-            ));
+            return Err(cue_error(format!(
+                "CUE OTLP {lane} require a 1–60 second inactivity timeout"
+            )));
         }
     } else {
         let (InputSource::File(path), InputFormat::Json) = (input_source, input_format) else {
@@ -636,23 +655,29 @@ fn cue_replay_registry(
             return Err(cue_error("CUE replay requires a regular JSON sample file"));
         }
     }
-    if args.cue_invalid_metric_format_advice {
-        let registry = CueRegistry::snapshot(
-            files,
-            None,
-            &[
-                (
-                    "live_metric_replay.cue",
-                    include_str!("../../cue-native/live-metric-replay.cue"),
-                ),
-                (
-                    "live_namespace_rule.cue",
-                    include_str!("../../cue-native/live-namespace-rule.cue"),
-                ),
-            ],
-        )?;
+    if args.cue_invalid_metric_format_advice || args.cue_otlp_integer_gauge {
+        let mut projections = vec![
+            (
+                "live_metric_replay.cue",
+                include_str!("../../cue-native/live-metric-replay.cue"),
+            ),
+            (
+                "live_namespace_rule.cue",
+                include_str!("../../cue-native/live-namespace-rule.cue"),
+            ),
+        ];
+        let projection = if args.cue_otlp_integer_gauge {
+            projections.push((
+                "live_otlp_integer_gauge.cue",
+                include_str!("../../cue-native/live-otlp-integer-gauge.cue"),
+            ));
+            "liveOtlpIntegerGaugeRegistry"
+        } else {
+            "liveMetricReplayRegistry"
+        };
+        let registry = CueRegistry::snapshot(files, None, &projections)?;
         let _ = registry.validate()?;
-        let input: CueReplayRegistry = registry.export("liveMetricReplayRegistry")?;
+        let input: CueReplayRegistry = registry.export(projection)?;
         return Ok(Some((input.into(), registry)));
     }
     let mut projections = vec![(
@@ -1196,6 +1221,8 @@ pub(crate) fn command(
                 inactivity_timeout,
                 admission: if args.cue_otlp_spans {
                     OtlpAdmission::LoopbackScalarSpans
+                } else if args.cue_otlp_integer_gauge {
+                    OtlpAdmission::LoopbackIntegerGauge
                 } else {
                     OtlpAdmission::All
                 },
@@ -1214,7 +1241,7 @@ pub(crate) fn command(
         let (samples, advisor) = prepare_metric_replay(snapshot, ingester)?;
         live_checker.add_advisor(Box::new(advisor));
         Box::new(samples.into_iter())
-    } else if cue_replay && !args.cue_otlp_spans {
+    } else if cue_replay && !args.cue_otlp_spans && !args.cue_otlp_integer_gauge {
         let mut samples = Vec::new();
         let mut has_events = false;
         for sample in ingester {

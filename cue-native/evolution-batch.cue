@@ -18,7 +18,12 @@ import "list"
 }
 evolutionBatch: #EvolutionBatch
 _batchDistinctIDs: true & list.UniqueItems([for row in evolutionBatch.records {row.id}])
-_batchReversible: ("reversible" | "conditionally_reversible") & evolutionPlan.mode
+_batchMode: ("reversible" | "conditionally_reversible" | "rollout_only") & evolutionPlan.mode
+if _batchMode == "rollout_only" {
+	evolutionBatch: direction: "forward"
+	// Rollout-only renames are not a supported batch lane.
+	_batchCoarsening: #HistogramCoarsening & evolutionPlan.histogram_coarsening
+}
 _batchRoute: {
 	from: string
 	to:   string
@@ -26,14 +31,17 @@ _batchRoute: {
 	if evolutionBatch.direction == "forward" {
 		from: evolutionPlan.from
 		to:   evolutionPlan.to
-		if _batchReversible == "reversible" {names: evolutionPlan.forward}
-		if _batchReversible == "conditionally_reversible" {names: (evolutionPlan.integer_gauge_widening.metric): evolutionPlan.integer_gauge_widening.metric}
+		if _batchMode == "reversible" {names: evolutionPlan.forward}
+		if _batchMode == "rollout_only" {
+			names: (evolutionPlan.histogram_coarsening.metric): evolutionPlan.histogram_coarsening.metric
+		}
+		if _batchMode == "conditionally_reversible" {names: (evolutionPlan.integer_gauge_widening.metric): evolutionPlan.integer_gauge_widening.metric}
 	}
 	if evolutionBatch.direction == "reverse" {
 		from: evolutionPlan.to
 		to:   evolutionPlan.from
-		if _batchReversible == "reversible" {names: evolutionPlan.reverse}
-		if _batchReversible == "conditionally_reversible" {names: (evolutionPlan.integer_gauge_widening.metric): evolutionPlan.integer_gauge_widening.metric}
+		if _batchMode == "reversible" {names: evolutionPlan.reverse}
+		if _batchMode == "conditionally_reversible" {names: (evolutionPlan.integer_gauge_widening.metric): evolutionPlan.integer_gauge_widening.metric}
 	}
 }
 _batchSourcePins: true & ([for row in evolutionBatch.records {row.value.schema_url}] ==
@@ -42,9 +50,26 @@ _batchSourcePins: true & ([for row in evolutionBatch.records {row.value.schema_u
 // by the int32 wire representation at the old end. Group errors by record ID
 // without using that map to order the output.
 _batchGaugeDomain: {
-	if _batchReversible == "conditionally_reversible" {
+	if _batchMode == "conditionally_reversible" {
 		for row in evolutionBatch.records {
 			(row.id): row.value.payload & #Int64GaugePoint & #Int32GaugePoint
+		}
+	}
+}
+_batchHistogramInputs: {
+	if _batchMode == "rollout_only" {
+		for row in evolutionBatch.records {
+			(row.id): #HistogramPoint & row.value.payload & {bounds!: evolutionPlan.histogram_coarsening.from_bounds}
+		}
+	}
+}
+_batchHistogramDomain: {
+	if _batchMode == "rollout_only" {
+		for row in evolutionBatch.records {
+			(row.id): (#CoarsenedHistogram & {
+				mapping: evolutionPlan.histogram_coarsening
+				before:  _batchHistogramInputs[row.id]
+			}).after
 		}
 	}
 }
@@ -58,8 +83,9 @@ evolvedMetricBatch: #EvolutionBatch & {
 				value: {
 					schema_url: _batchRoute.to
 					metric:     _batchRoute.names[row.value.metric]
-					if _batchReversible == "reversible" {payload: row.value.payload}
-					if _batchReversible == "conditionally_reversible" {payload: _batchGaugeDomain[row.id]}
+					if _batchMode == "reversible" {payload: row.value.payload}
+					if _batchMode == "conditionally_reversible" {payload: _batchGaugeDomain[row.id]}
+					if _batchMode == "rollout_only" {payload: _batchHistogramDomain[row.id]}
 				}
 			},
 		]

@@ -365,6 +365,35 @@ pub async fn filter_registry(
     }
 }
 
+/// Serve a named, precomputed CUE registry projection.
+#[utoipa::path(
+    get,
+    path = "/api/v1/registry/projection/{name}",
+    params(("name" = String, Path, description = "Projection name (schema-url or event-summary)")),
+    responses(
+        (status = 200, description = "Named projection", body = serde_json::Value),
+        (status = 404, description = "Unknown projection")
+    ),
+    tag = "registry"
+)]
+pub async fn project_registry(
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+) -> impl IntoResponse {
+    if let Some(projections) = &state.browse_projections {
+        match name.as_str() {
+            "schema-url" => return Json(&projections.schema_url).into_response(),
+            "event-summary" => return Json(&projections.event_summary).into_response(),
+            _ => {}
+        }
+    }
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({"error": "Unknown CUE registry projection", "name": name})),
+    )
+        .into_response()
+}
+
 #[cfg(all(test, feature = "legacy-jq"))]
 mod tests {
     use weaver_forge::v2::registry::ForgeResolvedRegistry;
@@ -390,6 +419,7 @@ mod tests {
             search_ctx: SearchContext::from_registry(&registry),
             registry,
             stats_json: String::new(),
+            browse_projections: None,
         })
     }
 

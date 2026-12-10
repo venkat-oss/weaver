@@ -104,7 +104,10 @@ It requires both pinned tool versions, reruns all executable scenarios
 without inherited projection-only flags, explicitly enables the native
 diamond test, and tests with a fresh checkout of the locked package tree.
 It records per-test output, exit status, and input/output digests in a new
-evidence directory; drift invalidates the receipt. It records a result for
+evidence directory. It binds the Git revision, status, tracked diff, and visible
+untracked contents, so a change can invalidate a receipt even if the Git
+status letters are unchanged. Ignored build output is not part of that
+digest; each executable is hashed independently. It records a result for
 every scenario even if one fails or exceeds its time budget. The default
 budget is 300 seconds per scenario. A timeout terminates the scenario and
 its process group, then records the failure and the captured output. This
