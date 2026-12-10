@@ -625,7 +625,17 @@ Generates a schema file by inferring the schema from a OTLP message.
 
   Possible values: `true`, `false`
 
-* `-o`, `--output <OUTPUT>` — Output folder for generated YAML files. [default: ./inferred-registry/]
+* `-o`, `--output <OUTPUT>` — Output folder for the inferred registry draft. [default: ./inferred-registry/]
+* `--format <FORMAT>` — Output format. CUE writes a typed proposal without overwriting an existing file
+
+  Default value: `yaml`
+
+  Possible values:
+  - `yaml`:
+    An inferred v2 YAML definition
+  - `cue`:
+    A typed CUE proposal that requires review before publication
+
 * `--otlp-grpc-address <OTLP_GRPC_ADDRESS>` — Address used by the gRPC and HTTP OTLP listeners and the admin port. [default: 127.0.0.1]
 * `--otlp-grpc-port <OTLP_GRPC_PORT>` — Port used by the gRPC OTLP listener. [default: 4317]
 * `--otlp-http-port <OTLP_HTTP_PORT>` — Port used by the HTTP OTLP listener (binary protobuf). [default: 4318]

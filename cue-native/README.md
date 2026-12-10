@@ -116,7 +116,8 @@ the normalized finding against Weaver 0.29.0 running its existing Rego rule.
 normalizes supported local attributes, metrics, base spans, and named events to the same
 CUE model. Pass that file with a publication CUE file to the normal native
 check/package CLI. At least one V1 file is required. Unsupported fields
-and duplicate identities fail closed. For local inspection, `--with-sources`
+and duplicate identities fail closed. A single local extension of an explicitly
+public V1 attribute group is supported. For local inspection, `--with-sources`
 retains decoded declarations and source paths alongside the normalized
 registry; this is not a byte-preserving YAML rewrite.
 
@@ -149,6 +150,14 @@ the CUE registry; matching, scoped findings, and thresholds match the stock
 fixture. It does not load legacy registry policy, live advice, or output
 templates. Unsupported inputs, custom outputs, and network modes are
 refused, not silently redirected to the legacy resolver.
+
+## Draft a registry from telemetry in CUE
+
+`weaver registry infer --format cue` writes a typed
+`registry.inferred.cue` proposal instead of the default YAML.
+It preserves inferred absences and empty descriptions rather than making
+them up, and refuses to overwrite an existing proposal. A proposal is
+not a publishable registry definition.
 
 ## Browse a CUE registry over MCP
 
@@ -195,7 +204,18 @@ weaver registry check --v2 \
 ```
 
 CUE check and package share policy validation. CUE inputs reject the legacy
-baseline flag; use a separate CUE snapshot for the span-removal check below.
+baseline flag. Use `--cue-baseline-file` with independently validated CUE
+source for span removals or `packagePolicy: metric_shape_changes: true` to
+check a previously stable metric's unit and instrument.
+
+## Generate and update stock-compatible span documentation
+
+Use the `cue-otel-span-markdown` target with `registry generate` to write a
+fresh span page tree or with `registry update-markdown --target` to refresh
+exact stock span selectors of the form
+`<!-- weaver .registry.spans[] | select(.type == "myapp.request") -->`.
+Both use the same CUE span body. Unsupported annotations and directives
+are refused before output. This is not a general jq or template replacement.
 
 ## Generate metric documentation without templates
 

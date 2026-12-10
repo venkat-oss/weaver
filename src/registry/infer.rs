@@ -3,10 +3,12 @@
 //! Generates a semantic convention registry file by inferring the schema from OTLP messages.
 
 use std::fs;
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 
-use clap::Args;
+use clap::{Args, ValueEnum};
 use log::info;
 use weaver_infer::AccumulatedSamples;
 use weaver_live_check::sample_resource::SampleResource;
@@ -20,6 +22,7 @@ use super::otlp::conversion::{
 };
 use super::otlp::grpc_stubs::proto::resource::v1::Resource;
 use super::otlp::{listen_otlp_requests, ListenerPorts, OtlpRequest};
+use crate::registry::cue::cue_error;
 use crate::registry::load_config;
 use crate::{DiagnosticArgs, ExitDirectives};
 use weaver_common::diagnostic::DiagnosticMessages;
@@ -27,6 +30,14 @@ use weaver_common::log_success;
 use weaver_common::vdir::VirtualDirectoryLoader;
 use weaver_config::{WeaverCommand, WeaverConfig};
 use weaver_macros::weaver_command;
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum InferOutputFormat {
+    /// An inferred v2 YAML definition.
+    Yaml,
+    /// A typed CUE proposal that requires review before publication.
+    Cue,
+}
 
 /// Infer a semantic convention registry by observing live OTLP telemetry.
 #[weaver_command(
@@ -41,10 +52,14 @@ pub struct RegistryInferArgs {
     #[shared(diagnostic)]
     pub diagnostic: DiagnosticArgs,
 
-    /// Output folder for generated YAML files.
+    /// Output folder for the inferred registry draft.
     #[arg(short, long)]
     #[config(default = "./inferred-registry/")]
     output: Option<PathBuf>,
+
+    /// Output format. CUE writes a typed proposal without overwriting an existing file.
+    #[arg(long, value_enum, default_value = "yaml")]
+    format: InferOutputFormat,
 
     /// Address used by the gRPC and HTTP OTLP listeners and the admin port. [default: 127.0.0.1]
     #[arg(long)]
@@ -193,6 +208,56 @@ fn process_otlp_request(request: OtlpRequest, accumulator: &mut AccumulatedSampl
     }
 }
 
+fn write_cue_proposal(output: &Path, definition: Versioned) -> Result<PathBuf, DiagnosticMessages> {
+    let definition = serde_json::to_value(definition).map_err(cue_error)?;
+    let json = serde_json::to_string_pretty(&definition).map_err(cue_error)?;
+    let proposal = format!(
+        "{}\ninference: #InferenceProposal & {{definition: {json}}}\n",
+        include_str!("../../cue-native/infer-proposal.cue")
+    );
+    // Validate before touching the output directory.
+    let mut staged = tempfile::Builder::new()
+        .suffix(".cue")
+        .tempfile()
+        .map_err(cue_error)?;
+    staged.write_all(proposal.as_bytes()).map_err(cue_error)?;
+    let run_cue = |args: &[&str]| -> Result<Vec<u8>, DiagnosticMessages> {
+        let result = Command::new("cue")
+            .args(args)
+            .arg(staged.path())
+            .output()
+            .map_err(|e| cue_error(format!("could not run cue on PATH: {e}")))?;
+        if !result.status.success() {
+            return Err(cue_error(format!(
+                "inferred proposal rejected by cue {}: {}",
+                args[0],
+                String::from_utf8_lossy(&result.stderr).trim()
+            )));
+        }
+        Ok(result.stdout)
+    };
+    let _ = run_cue(&["vet", "-c"])?;
+    let exported = run_cue(&["export", "-e", "inference.definition", "--out", "json"])?;
+    let readback: serde_json::Value = serde_json::from_slice(&exported).map_err(cue_error)?;
+    if readback != definition {
+        return Err(cue_error(
+            "inferred proposal would change the v2 definition on re-export",
+        ));
+    }
+
+    fs::create_dir_all(output).map_err(cue_error)?;
+    let mut artifact = tempfile::NamedTempFile::new_in(output).map_err(cue_error)?;
+    artifact.write_all(proposal.as_bytes()).map_err(cue_error)?;
+    let path = output.join("registry.inferred.cue");
+    let _ = artifact.persist_noclobber(&path).map_err(|e| {
+        cue_error(format!(
+            "could not publish inferred proposal {}: {e}",
+            path.display()
+        ))
+    })?;
+    Ok(path)
+}
+
 /// Infer a semantic convention registry from OTLP telemetry.
 pub(crate) fn command(
     args: &RegistryInferArgs,
@@ -252,32 +317,38 @@ pub(crate) fn command(
     );
 
     if accumulator.is_empty() {
-        info!("No telemetry data received. No YAML file generated.");
+        match args.format {
+            InferOutputFormat::Yaml => info!("No telemetry data received. No YAML file generated."),
+            InferOutputFormat::Cue => {
+                info!("No telemetry data received. No CUE proposal generated.");
+            }
+        }
     } else {
-        // Create output directory
-        fs::create_dir_all(&output).map_err(|e| {
-            DiagnosticMessages::from(super::otlp::Error::OtlpError {
-                error: format!("Failed to create output directory: {}", e),
-            })
-        })?;
+        let definition = Versioned::V2(accumulator.to_semconv_spec());
+        let output_path = match args.format {
+            InferOutputFormat::Yaml => {
+                fs::create_dir_all(&output).map_err(|e| {
+                    DiagnosticMessages::from(super::otlp::Error::OtlpError {
+                        error: format!("Failed to create output directory: {}", e),
+                    })
+                })?;
 
-        // Generate YAML
-        let yaml = serde_saphyr::to_string(&Versioned::V2(accumulator.to_semconv_spec())).map_err(
-            |e| {
-                DiagnosticMessages::from(super::otlp::Error::OtlpError {
-                    error: format!("Failed to serialize YAML: {}", e),
-                })
-            },
-        )?;
+                let yaml = serde_saphyr::to_string(&definition).map_err(|e| {
+                    DiagnosticMessages::from(super::otlp::Error::OtlpError {
+                        error: format!("Failed to serialize YAML: {}", e),
+                    })
+                })?;
 
-        // Write to file
-        let output_path = output.join("registry.yaml");
-        fs::write(&output_path, yaml).map_err(|e| {
-            DiagnosticMessages::from(super::otlp::Error::OtlpError {
-                error: format!("Failed to write file: {}", e),
-            })
-        })?;
-
+                let path = output.join("registry.yaml");
+                fs::write(&path, yaml).map_err(|e| {
+                    DiagnosticMessages::from(super::otlp::Error::OtlpError {
+                        error: format!("Failed to write file: {}", e),
+                    })
+                })?;
+                path
+            }
+            InferOutputFormat::Cue => write_cue_proposal(&output, definition)?,
+        };
         info!("Generated registry file: {:?}", output_path);
     }
 
