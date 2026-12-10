@@ -1109,7 +1109,10 @@ _expectedProviders: [for k, url in registry if k == "attribute_dependency" {url}
 _providerURLs: [for provider in _providerInputs {provider.schema_url}]
 _providerMatches: true & (_expectedProviders == _providerURLs)
 
+// A provider or baseline can contain only attribute definitions. Reject
+// wholly empty declarations, not valid attribute-only registries.
 _requiredSignals: [string, ...string] & list.Concat([
+	_localAttributeKeys,
 	[for id, _ in registry.entities {id}],
 	[for id, _ in registry.metrics {id}],
 	[for id, _ in registry.events {id}],
