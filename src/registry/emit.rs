@@ -5,16 +5,36 @@
 use clap::Args;
 
 use log::info;
+use serde::Deserialize;
+use std::path::PathBuf;
 use weaver_common::diagnostic::{DiagnosticMessages, ResultExt};
 use weaver_common::log_success;
 use weaver_emit::{emit, ExporterConfig, RegistryVersion};
 
+use crate::registry::cue::{cue_error, guard_cue_registry, CueRegistry};
 use crate::registry::{load_config, PolicyArgs, RegistryArgs};
 use crate::weaver::WeaverEngine;
 use crate::{DiagnosticArgs, ExitDirectives};
 use weaver_common::vdir::VirtualDirectoryLoader;
 use weaver_config::{WeaverCommand, WeaverConfig};
+use weaver_forge::v2::{
+    attribute::Attribute,
+    event::{Event, EventAttribute},
+    metric::{Metric, MetricAttribute},
+    registry::{ForgeResolvedRegistry, Refinements, Registry},
+    span::{Span, SpanAttribute},
+};
 use weaver_macros::weaver_command;
+use weaver_semconv::{
+    schema_url::SchemaUrl,
+    v2::{
+        attribute::{AttributeType, Examples, RequirementLevel},
+        metric::InstrumentSpec,
+        signal_id::SignalId,
+        span::SpanKindSpec,
+        CommonFields,
+    },
+};
 
 /// Emit a resolved registry as OTLP or to stdout.
 #[weaver_command(section = "emit")]
@@ -24,6 +44,16 @@ pub struct RegistryEmitArgs {
     #[command(flatten)]
     #[shared(registry)]
     registry: RegistryArgs,
+
+    /// Standalone CUE registry source (repeat for multiple files).
+    #[arg(long, conflicts_with = "registry")]
+    #[config]
+    cue_file: Option<Vec<PathBuf>>,
+
+    /// CUE policy to enforce before emitting telemetry.
+    #[arg(long)]
+    #[config]
+    cue_policy_file: Option<PathBuf>,
 
     /// Policy parameters
     #[command(flatten)]
@@ -48,18 +78,169 @@ pub struct RegistryEmitArgs {
     endpoint: Option<String>,
 }
 
-/// Emit all spans in the resolved registry.
+// Deserialize only the fields used by the exporter; Forge's flattened
+// attribute types with deny_unknown_fields do not round-trip via serde.
+#[derive(Deserialize)]
+struct CueEmitSignals {
+    events: Vec<CueEmitSignal<CueEmitEvent>>,
+    metrics: Vec<CueEmitSignal<CueEmitMetric>>,
+    spans: Vec<CueEmitSignal<CueEmitSpan>>,
+}
+
+#[derive(Deserialize)]
+struct CueEmitSignal<T> {
+    #[serde(flatten)]
+    signal: T,
+    attributes: Vec<CueEmitAttribute>,
+}
+
+#[derive(Deserialize)]
+struct CueEmitAttribute {
+    key: String,
+    r#type: AttributeType,
+    examples: Option<Examples>,
+    requirement_level: RequirementLevel,
+}
+
+impl CueEmitAttribute {
+    fn into_parts(self) -> (Attribute, RequirementLevel) {
+        (
+            Attribute {
+                key: self.key,
+                r#type: self.r#type,
+                examples: self.examples,
+                common: Default::default(),
+                provenance: Default::default(),
+            },
+            self.requirement_level,
+        )
+    }
+}
+
+#[derive(Deserialize)]
+struct CueEmitEvent {
+    name: SignalId,
+}
+
+#[derive(Deserialize)]
+struct CueEmitMetric {
+    name: SignalId,
+    instrument: InstrumentSpec,
+    unit: String,
+    brief: String,
+}
+
+#[derive(Deserialize)]
+struct CueEmitSpan {
+    r#type: SignalId,
+    kind: SpanKindSpec,
+}
+
+impl CueEmitSignals {
+    fn into_forge(self, schema_url: SchemaUrl) -> ForgeResolvedRegistry {
+        let events = self
+            .events
+            .into_iter()
+            .map(|event| Event {
+                name: event.signal.name,
+                attributes: event
+                    .attributes
+                    .into_iter()
+                    .map(|attribute| {
+                        let (base, requirement_level) = attribute.into_parts();
+                        EventAttribute {
+                            base,
+                            requirement_level,
+                        }
+                    })
+                    .collect(),
+                requirement_level: None,
+                entity_associations: vec![],
+                common: Default::default(),
+                provenance: Default::default(),
+            })
+            .collect();
+        let metrics = self
+            .metrics
+            .into_iter()
+            .map(|metric| Metric {
+                name: metric.signal.name,
+                instrument: metric.signal.instrument,
+                unit: metric.signal.unit,
+                attributes: metric
+                    .attributes
+                    .into_iter()
+                    .map(|attribute| {
+                        let (base, requirement_level) = attribute.into_parts();
+                        MetricAttribute {
+                            base,
+                            requirement_level,
+                        }
+                    })
+                    .collect(),
+                requirement_level: None,
+                entity_associations: vec![],
+                common: CommonFields {
+                    brief: metric.signal.brief,
+                    ..Default::default()
+                },
+                provenance: Default::default(),
+            })
+            .collect();
+        let spans = self
+            .spans
+            .into_iter()
+            .map(|span| Span {
+                r#type: span.signal.r#type,
+                kind: span.signal.kind,
+                name: Default::default(),
+                attributes: span
+                    .attributes
+                    .into_iter()
+                    .map(|attribute| {
+                        let (base, requirement_level) = attribute.into_parts();
+                        SpanAttribute {
+                            base,
+                            requirement_level,
+                            sampling_relevant: None,
+                        }
+                    })
+                    .collect(),
+                requirement_level: None,
+                entity_associations: vec![],
+                common: Default::default(),
+                provenance: Default::default(),
+            })
+            .collect();
+        ForgeResolvedRegistry {
+            schema_url,
+            registry: Registry {
+                attributes: vec![],
+                attribute_groups: vec![],
+                spans,
+                metrics,
+                events,
+                entities: vec![],
+            },
+            refinements: Refinements {
+                spans: vec![],
+                metrics: vec![],
+                events: vec![],
+                entities: vec![],
+            },
+            dependencies: Default::default(),
+            dependency_graph: Default::default(),
+        }
+    }
+}
+
+/// Emit telemetry examples from the resolved registry.
 pub(crate) fn command(
     args: &RegistryEmitArgs,
     cfg: Option<&WeaverConfig>,
     vdir_loader: &VirtualDirectoryLoader,
 ) -> Result<ExitDirectives, DiagnosticMessages> {
     let cmd_config = load_config(args, cfg)?;
-    info!("Weaver Registry Emit");
-    info!("Resolving registry `{}`", cmd_config.registry.registry);
-
-    let mut diag_msgs = DiagnosticMessages::empty();
-
     let stdout = cmd_config.config.stdout;
     let endpoint = cmd_config.config.endpoint;
     let exporter_config = if stdout {
@@ -67,6 +248,51 @@ pub(crate) fn command(
     } else {
         ExporterConfig::Otlp { endpoint }
     };
+    if let Some(files) = &cmd_config.config.cue_file {
+        let cue_policy = cmd_config.config.cue_policy_file.as_deref();
+        guard_cue_registry(
+            files,
+            cue_policy,
+            cmd_config.registry.v2,
+            &cmd_config.policy,
+            &args.registry,
+            &args.policy,
+            cfg,
+        )?;
+        if cmd_config.registry.include_unreferenced {
+            return Err(cue_error(
+                "CUE emit does not support --include-unreferenced",
+            ));
+        }
+        let cue = CueRegistry::snapshot(files, cue_policy, &[])?;
+        let warnings = cue.validate()?;
+        let schema_url: SchemaUrl = cue.export("resolvedRegistry.publication.schema_url")?;
+        let signals: CueEmitSignals = cue.export("materialized")?;
+        let registry = signals.into_forge(schema_url);
+        let empty_diagnostics = DiagnosticMessages::empty();
+        emit(
+            RegistryVersion::V2(&registry),
+            registry.schema_url.as_str(),
+            &exporter_config,
+        )
+        .combine_diag_msgs_with(warnings.as_ref().unwrap_or(&empty_diagnostics))?;
+        log_success(format!(
+            "Emitted CUE registry `{}`",
+            registry.schema_url.as_str()
+        ));
+        return Ok(ExitDirectives {
+            exit_code: 0,
+            warnings,
+        });
+    }
+    if cmd_config.config.cue_policy_file.is_some() {
+        return Err(cue_error("--cue-policy-file requires CUE registry files"));
+    }
+
+    info!("Weaver Registry Emit");
+    info!("Resolving registry `{}`", cmd_config.registry.registry);
+
+    let mut diag_msgs = DiagnosticMessages::empty();
     let weaver = WeaverEngine::new(
         &cmd_config.registry,
         &cmd_config.policy,
@@ -141,6 +367,8 @@ mod tests {
                         }),
                         ..Default::default()
                     },
+                    cue_file: None,
+                    cue_policy_file: None,
                     policy: PolicyArgs {
                         skip_policies: Some(true),
                         ..Default::default()

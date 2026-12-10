@@ -110,6 +110,19 @@ the normalized finding against Weaver 0.29.0 running its existing Rego rule.
 ./cue-native/test-policy.sh
 ```
 
+## Emit sample telemetry from a CUE registry
+
+```sh
+weaver registry emit --v2 --cue-file registry.cue --cue-file publication.cue \
+    --skip-policies --stdout
+```
+
+Use `--cue-policy-file policy.cue` instead of `--skip-policies` to evaluate
+an explicit CUE policy before emitting. Validation and policy failures
+produce no telemetry. The Rust SDK still owns the output and transport;
+stdout fixtures compare event and histogram samples to stock Weaver.
+External OTLP transport and the span path are not yet parity-qualified.
+
 ## Enforce a CUE policy at packaging time
 
 A CUE package policy can forbid a named attribute from being **required**
@@ -129,7 +142,9 @@ weaver registry package --v2 \
 This path supports the explicit CUE policy only. It refuses Rego policy paths,
 Weaver finding filters, policy coverage/timeout overrides, and policy skipping
 when a CUE policy is selected. CUE exclusions use exact rule ID, signal type,
-and signal name; they are not glob-based. The compatibility route still
+and signal name; they are not glob-based. For a metric attribute finding,
+an optional exact `context: {attr: "http.route"}` limits an exclusion to
+that attribute without suppressing other findings on the same metric. The compatibility route still
 handles Rego. Run `./cue-native/test-package-policy.sh` to compare the
 findings, scoped exclusion, and accepted artifacts with stock Weaver 0.29.0.
 
