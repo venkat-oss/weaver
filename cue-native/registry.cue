@@ -1731,6 +1731,15 @@ listBaselineSpanTypes: list.SortStrings([for name, _ in resolvedRegistry.spans {
 	attributes: [string]: #ResolvedAttributeUse
 }
 
+// Package snapshot only. A selected owner and an old canonical definition
+// are separate resolution inputs, not reconstructible authored declarations.
+#PublishedEventParent: {
+	schema_url:        #SchemaURL
+	member_schema_url: #SchemaURL & !=schema_url
+	explicit_requirement: {requirement_level?: #SignalRequirement}
+	resolved: #ResolvedEvent
+}
+
 #ResolvedEntity: {
 	#ResolvedSignal
 	type:  string & !=""

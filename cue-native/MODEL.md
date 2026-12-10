@@ -65,7 +65,20 @@ also distinguishes owner from content: with the authored parent and the
 old canonical definition loaded, unchanged examples follow the selected
 version and the parent note override survives. With only the published
 parent in that fixture, stock selects the same new owner but keeps the
-old bound examples. Native external event parent resolution remains open.
+old bound examples. A note explicitly equal to the old canonical note
+is indistinguishable from an inherited note on the wire. An explicit empty
+note publishes as absence in the fixture. With no old canonical comparison,
+stock fills that absence with the new note; with the original available,
+it remains distinct from the old nonempty note and stays absent.
+
+`read-event-parent.sh PACKAGE_DIR BASE_EVENT_NAME` decodes a bounded
+published event from local manifest and resolved files. It checks the
+package identity, the single dependency and catalog references, then
+returns the bound event and the original owner URL, not a declaration or
+selected upgrade. It accepts only a base event with at least one binding,
+all from the sole dependency; nonempty associations or unsupported row
+fields are refused rather than discarded. Native external event parent
+resolution remains open.
 
 ## Version mappings
 
