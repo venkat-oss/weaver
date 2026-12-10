@@ -11,7 +11,7 @@ their semantic-convention decisions to CUE where they actually consume them.
 | --- | --- | --- |
 | `weaver` | Rust host | Keep CLI parsing and configuration plumbing; audit defaults and diagnostics after cutover. |
 | `weaver registry` | Rust host | Keep dispatch; remove alternate execution paths only once their workflows have replacements. |
-| `weaver registry check` | Partial | CUE v2 check and scoped policy, including span removals and previously stable metric unit/instrument changes against a separate CUE baseline. Broader comparisons and policy coverage remain. |
+| `weaver registry check` | Partial | CUE v2 check and scoped policy, including span removals and previously stable metric unit/instrument and non-opt-in binding additions against a separate CUE baseline. Broader comparisons and policy coverage remain. |
 | `weaver registry generate` | Partial | CUE registry index, metric/attribute namespace pages, and a bounded stock-compatible span page tree match pinned fixtures. Richer namespace pages, examples, external generators, and template compatibility remain. |
 | `weaver registry resolve` | Legacy deprecated | Decide the retirement or compatibility path with an explicit diagnostic and package replacement. |
 | `weaver registry search` | Legacy deprecated | Decide its retirement or route it to the CUE-resolved model; do not silently drop it. |
@@ -27,7 +27,7 @@ their semantic-convention decisions to CUE where they actually consume them.
 | `weaver diagnostic` | Partial | Bundled lowercase JSON and common ANSI diagnostics use typed host serialization. Custom templates, complex ANSI policy context, and other formats remain. |
 | `weaver diagnostic init` | Rust host, legacy assets | Verify bundled diagnostic assets match the final formatter. |
 | `weaver completion` | Rust host | Regenerate and verify against the final command surface. |
-| `weaver serve` | Experimental Rust service, legacy input | Verify the CUE data path for registry browse/query/generation or document any intentional scope change. |
+| `weaver serve` | Partial; Rust HTTP | Opt-in CUE dependency-free snapshot for read-only loopback browse/search and statistics. The jq route is disabled and removed from OpenAPI in this mode; custom and broader workflows remain. |
 
 ## Shared model foundation
 

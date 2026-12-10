@@ -13,7 +13,9 @@ use std::sync::Arc;
 use clap::Args;
 use log::info;
 
-use crate::registry::cue::{cue_error, guard_cue_inputs, CueRegistry};
+use crate::registry::cue::{
+    cue_error, forge_dependency_free_package, guard_cue_inputs, load_dependency_free_package,
+};
 use crate::registry::{load_config, resolve_advice_policies, RegistryArgs};
 use crate::weaver::{Error, Resolved, WeaverEngine};
 use crate::{DiagnosticArgs, ExitDirectives};
@@ -26,9 +28,6 @@ use weaver_config::{
 use weaver_forge::v2::registry::ForgeResolvedRegistry;
 use weaver_macros::weaver_command;
 use weaver_mcp::{McpConfig as ServerConfig, McpError, RegistryLoader, WeaverMcpService};
-use weaver_resolved_schema::v2::ResolvedTelemetrySchema;
-use weaver_resolver::NullSchemaResolver;
-use weaver_semconv::schema_url::SchemaUrl;
 
 /// Expose a semantic convention registry over the Model Context Protocol (MCP).
 #[weaver_command(section = "mcp", no_policy)]
@@ -105,32 +104,6 @@ impl RegistryLoader for CliRegistryLoader {
     }
 }
 
-fn cue_registry(
-    files: &[PathBuf],
-) -> Result<(ForgeResolvedRegistry, Option<DiagnosticMessages>), DiagnosticMessages> {
-    let cue = CueRegistry::snapshot(
-        files,
-        None,
-        &[("package.cue", include_str!("../../cue-native/package.cue"))],
-    )?;
-    let dependencies: Vec<SchemaUrl> = cue.export("resolvedRegistry.dependencies.closure")?;
-    if !dependencies.is_empty() {
-        return Err(cue_error(
-            "CUE MCP supports only registries without dependencies",
-        ));
-    }
-    let warnings = cue.validate()?;
-    let wire: ResolvedTelemetrySchema = cue.export("publicationArtifacts.resolved")?;
-    let mut registry =
-        ForgeResolvedRegistry::try_from_resolved_schema(wire, &mut NullSchemaResolver)
-            .into_result_failing_non_fatal()
-            .map_err(cue_error)?;
-    let _ = registry
-        .dependency_graph
-        .insert(registry.schema_url.clone(), Vec::new());
-    Ok((registry, warnings))
-}
-
 /// Run the MCP server for the semantic convention registry.
 pub(crate) fn command(
     args: &RegistryMcpArgs,
@@ -169,7 +142,8 @@ pub(crate) fn command(
         if args.diagnostic.to_effective(cfg).diagnostic_stdout {
             return Err(cue_error("CUE MCP requires diagnostics on stderr"));
         }
-        let (registry, warnings) = cue_registry(files)?;
+        let (wire, warnings) = load_dependency_free_package(files, None, "MCP")?;
+        let registry = forge_dependency_free_package(wire)?;
         let source = registry.schema_url.to_string();
         let service =
             WeaverMcpService::new(source, registry, ServerConfig::default()).with_read_only_tools();

@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Compare stock and CUE-backed registry browse over loopback HTTP."""
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.error import HTTPError, URLError
+from urllib.request import ProxyHandler, Request, build_opener
+
+repo = Path(sys.argv[1]).resolve()
+stock = os.environ.get("WEAVER", "weaver")
+native = os.environ.get("WEAVER_CLI", "target/debug/weaver")
+opener = build_opener(ProxyHandler({}))
+schema_url = "https://example.test/serve/1.0.0"
+fixture = repo / "cue-native/testdata/events"
+
+
+def args_for(binary, cfg, *args):
+    return [binary, "--config", cfg, "serve", *args]
+
+
+def browse(root, args, use_cue):
+    # Native prints its actual listener address; pinned stock needs a concrete port.
+    if use_cue:
+        address = "127.0.0.1:0"
+    else:
+        with socket.socket() as locator:
+            locator.bind(("127.0.0.1", 0))
+            address = f"127.0.0.1:{locator.getsockname()[1]}"
+    base = "http://" + address
+    logfile = root / ("native.log" if use_cue else "stock.log")
+
+    def request(path, *, expected=200, method="GET"):
+        try:
+            response = opener.open(Request(base + path, method=method), timeout=2)
+        except HTTPError as e:
+            response = e
+        with response:
+            assert response.status == expected, (path, response.status, expected)
+            body = response.read()
+            if response.headers.get("Content-Type", "").startswith("application/json"):
+                return json.loads(body)
+            return body
+
+    with logfile.open("wb") as capture:
+        proc = subprocess.Popen([*args, "--bind", address], cwd=repo, stdout=capture,
+                                stderr=subprocess.STDOUT)
+        try:
+            deadline = time.monotonic() + 15
+            while True:
+                log = logfile.read_text(encoding="utf-8", errors="replace")
+                found = re.search(r"HTTP server listening on (127\.0\.0\.1:[0-9]+)", log)
+                if use_cue and found:
+                    base = "http://" + found.group(1)
+                try:
+                    if not use_cue or found:
+                        request("/health")
+                        break
+                except URLError:
+                    pass
+                if proc.poll() is not None or time.monotonic() >= deadline:
+                    raise AssertionError(log)
+                time.sleep(0.05)
+
+            stats = request("/api/v1/registry/stats")
+            assert stats["schema_url"] == schema_url
+            assert stats["version"] == "v2"
+            assert stats["registry"]["attributes"]["attribute_count"] == 1
+            assert stats["registry"]["events"]["common"]["count"] == 2
+            events = stats["registry"]["events"]["event_names"]
+            stats["registry"]["events"]["event_names"] = sorted(events)
+
+            attribute = request("/api/v1/registry/attribute/app.status")
+            assert attribute["examples"] == ["succeeded", "failed"]
+            event = request("/api/v1/registry/event/app.completed")
+            binding, = event["attributes"]
+            assert binding["key"] == "app.status" and binding["examples"] == "succeeded"
+            assert binding["requirement_level"] == "required"
+
+            page = request("/api/v1/registry/search?type=event&sort=name&limit=1&offset=1")
+            assert (page["total"], page["count"], page["offset"]) == (2, 1, 1)
+            assert page["results"][0]["name"] == "app.started"
+            filtered = request("/api/v1/registry/search?q=app&type=event&stability=stable")
+            assert [row["name"] for row in filtered["results"]] == ["app.completed"]
+            assert request("/api/v1/registry/event/app.missing", expected=404) == {
+                "error": "Event not found", "name": "app.missing"}
+            assert request("/api/v1/registry/event/app.completed", expected=405, method="POST") == b""
+
+            api = request("/api/v1/openapi.json")
+            jq_path = "/api/v1/registry/filter"
+            jq = jq_path + "?filter=.schema_url"
+            if use_cue:
+                assert jq_path not in api["paths"]
+                assert request(jq, expected=501) == {"error": "jq filters are unavailable in CUE browse mode"}
+            else:
+                del api["paths"][jq_path]
+                assert request(jq) == schema_url
+            schema = request("/api/v1/schema/MaterializedRegistryV2")
+            assert schema["title"] == "ForgeResolvedRegistry"
+            return (stats, attribute, event, page, filtered, api["paths"], schema)
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=3)
+
+
+def semantic(value):
+    if isinstance(value, tuple):
+        return tuple(semantic(item) for item in value)
+    if isinstance(value, list):
+        return [semantic(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    # The CUE registry does not claim authored YAML file paths.
+    return {key: semantic(item) for key, item in value.items()
+            if not (key == "provenance" and set(item) == {"path"})}
+
+
+def refused(args, diagnostic):
+    result = subprocess.run(args, cwd=repo, capture_output=True, text=True, timeout=15)
+    combined = result.stdout + result.stderr
+    assert result.returncode != 0 and diagnostic in combined, result
+    assert "HTTP server listening on" not in combined, result
+
+
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory)
+    cfg = root / "config.toml"
+    cfg.write_text("", encoding="utf-8")
+    source = root / "source"
+    source.mkdir()
+    (source / "manifest.yaml").write_text(
+        f"file_format: definition_manifest/2.0\nschema_url: {schema_url}\nstability: stable\n",
+        encoding="utf-8")
+    (source / "model.yaml").write_bytes((fixture / "model.yaml").read_bytes())
+    publication = root / "publication.cue"
+    publication.write_text(
+        f'package registry\npublication: {{schema_url: "{schema_url}", stability: "stable"}}\n',
+        encoding="utf-8")
+    exemplar = args_for(stock, cfg, "--skip-policies", "-r", source)
+    local = args_for(native, cfg, "--cue-file", fixture / "registry.cue", "--cue-file", publication)
+    expected = browse(root, exemplar, False)
+    observed = browse(root, [*local, "--skip-policies"], True)
+    # The generated schema reflects current Rust types (including today's
+    # deprecation vocabulary), not the historical stock JSON Schema.
+    baseline = browse(root, args_for(native, cfg, "--skip-policies", "-r", source), False)
+    assert semantic(expected[:-1]) == semantic(observed[:-1])
+    assert semantic(baseline) == semantic(observed)
+
+    refused([*local, "--bind", "127.0.0.1:0"], "cannot enforce Weaver policies")
+    refused([*local, "--skip-policies", "--bind", "0.0.0.0:0"], "requires a loopback bind")
+    refused([*local, "--skip-policies", "--bind", "127.0.0.1:0", "--cors-origins", "*"],
+            "same-origin access")
+    refused([*local, "--skip-policies", "--bind", "127.0.0.1:0", "--policy", root / "legacy.rego"],
+            "does not accept legacy registry policy options")
+    refused([*local, "--skip-policies", "--bind", "127.0.0.1:0", "--include-unreferenced"],
+            "does not accept legacy resolution options")
+
+    policy = repo / "cue-native/testdata/package-policy"
+    refused([*local, "--bind", "127.0.0.1:0", "--cue-policy-file", policy / "policy.cue",
+             "--cue-file", policy / "registry.cue", "--cue-file", policy / "violations.cue"],
+            "forbidden_required_metric_attribute")
+
+    dep = root / "dependency.cue"
+    dep.write_text("""package registry
+let provider = "https://provider.example/schemas/1.0.0"
+registry: attribute_dependency: provider
+dependencyInputs: attributeProvider: {
+    schema_url: provider
+    attributes: "provider.mode": {
+        type: "string"
+        brief: "Provider mode."
+        stability: "stable"
+        examples: "example"
+    }
+}
+""", encoding="utf-8")
+    refused([*local, "--skip-policies", "--bind", "127.0.0.1:0", "--cue-file", dep],
+            "registries without dependencies")
+    print("Verified stock/CUE HTTP browse, typed stats, jq refusal and startup guards.")

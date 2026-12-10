@@ -172,6 +172,14 @@ serves a dependency-free CUE snapshot over stdio. Browse and search reply
 from the validated package projection. In this mode, live checking and
 registry replacement are not advertised or callable.
 
+## Browse a CUE registry locally over HTTP
+
+`weaver serve --cue-file registry.cue --cue-file publication.cue --skip-policies`
+serves a validated dependency-free snapshot on loopback. Use
+`--cue-policy-file policy.cue` instead of skipping policy to check it first.
+The read-only API supports schema, statistics, lookup, and search. It uses
+same-origin access and does not evaluate jq queries.
+
 ## Enforce a CUE policy at packaging time
 
 A CUE package policy can forbid a named attribute from being **required**
@@ -213,6 +221,10 @@ CUE check and package share policy validation. CUE inputs reject the legacy
 baseline flag. Use `--cue-baseline-file` with independently validated CUE
 source for span removals or `packagePolicy: metric_shape_changes: true` to
 check a previously stable metric's unit and instrument.
+`packagePolicy: metric_binding_additions: true` checks new non-opt-in
+bindings on a same-name, previously stable metric. This includes
+opt-in promotion and inherited or conditional additions; it is not a
+metric binding removal check.
 
 ## Generate and update stock-compatible span documentation
 
@@ -220,7 +232,8 @@ Use the `cue-otel-span-markdown` target with `registry generate` to write a
 fresh span page tree or with `registry update-markdown --target` to refresh
 exact stock span selectors of the form
 `<!-- weaver .registry.spans[] | select(.type == "myapp.request") -->`.
-Both use the same CUE span body. Unsupported annotations and directives
+Both use the same CUE span body. Optional `otelSpanMarkdown` title and
+acronym settings can humanize headings with matching links. Unsupported annotations and directives
 are refused before output. This is not a general jq or template replacement.
 
 ## Generate metric documentation without templates
@@ -381,6 +394,17 @@ deterministic identifier order even where stock output order can vary.
 With `-o DIRECTORY`, the native path writes `diff.json`, `diff.md`, or
 `diff.txt` without overwriting an existing report. Dependency-backed input
 and custom templates are outside this slice.
+
+## Import base events from one pinned provider
+
+`read-event-catalog.sh PACKAGE_DIR` reads a dependency-free published
+provider. For a consumer with `registry.event_selectors`, pin that
+provider with `provider_schema_url` and list glob `patterns`. This selects
+visible base events, not published refinement IDs. Unmatched patterns
+produce one warning per occurrence. Overlapping matches do not duplicate
+events, and attribute ownership and authored requirement presence stay
+distinct. This bounded path refuses local refinements and other dependency
+modes.
 
 ## Author, import, check, and package local events
 

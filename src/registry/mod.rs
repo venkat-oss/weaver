@@ -33,7 +33,7 @@ use weaver_config::{
 use weaver_live_check::advice::AdvicePolicySource;
 
 mod check;
-mod cue;
+pub(crate) mod cue;
 mod diff;
 mod emit;
 mod generate;

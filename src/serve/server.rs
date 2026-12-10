@@ -133,6 +133,24 @@ async fn openapi_spec() -> Json<utoipa::openapi::OpenApi> {
     Json(ApiDoc::openapi())
 }
 
+async fn cue_openapi_spec() -> Json<utoipa::openapi::OpenApi> {
+    let mut api = ApiDoc::openapi();
+    let _ = api.paths.paths.remove("/api/v1/registry/filter");
+    Json(api)
+}
+
+async fn cue_filter_unavailable() -> impl IntoResponse {
+    (
+        StatusCode::NOT_IMPLEMENTED,
+        Json(serde_json::json!({"error": "jq filters are unavailable in CUE browse mode"})),
+    )
+}
+
+pub(super) enum ServeMode {
+    Legacy,
+    CueBrowse,
+}
+
 /// Run the API server.
 ///
 /// # Arguments
@@ -141,11 +159,12 @@ async fn openapi_spec() -> Json<utoipa::openapi::OpenApi> {
 /// * `registry` - The resolved V2 registry to serve.
 /// * `stats_json` - Full registry statistics, pre-serialized to JSON at startup.
 /// * `cors_origins` - Optional CORS origins. Use "*" for any origin, comma-separated for specific origins, or None for no CORS.
-pub async fn run_server(
+pub(super) async fn run_server(
     bind_addr: SocketAddr,
     registry: ForgeResolvedRegistry,
     stats_json: String,
     cors_origins: Option<&str>,
+    mode: ServeMode,
 ) -> Result<(), Error> {
     // Build search context once at startup
     let search_ctx = SearchContext::from_registry(&registry);
@@ -186,13 +205,16 @@ pub async fn run_server(
         )
         // Search
         .route("/api/v1/registry/search", get(handlers::search_registry))
-        // Filter
-        .route("/api/v1/registry/filter", get(handlers::filter_registry))
-        // OpenAPI specification
-        .route("/api/v1/openapi.json", get(openapi_spec))
         // UI fallback - serves embedded static files
-        .fallback(serve_ui)
-        .with_state(state);
+        .fallback(serve_ui);
+    app = match mode {
+        ServeMode::Legacy => app
+            .route("/api/v1/registry/filter", get(handlers::filter_registry))
+            .route("/api/v1/openapi.json", get(openapi_spec)),
+        ServeMode::CueBrowse => app
+            .route("/api/v1/registry/filter", get(cue_filter_unavailable))
+            .route("/api/v1/openapi.json", get(cue_openapi_spec)),
+    };
 
     // Configure CORS if origins are specified
     if let Some(origins) = cors_origins {
@@ -222,7 +244,9 @@ pub async fn run_server(
 
     let listener = tokio::net::TcpListener::bind(bind_addr).await?;
 
-    axum::serve(listener, app).await?;
+    log::info!("HTTP server listening on {}", listener.local_addr()?);
+
+    axum::serve(listener, app.with_state(state)).await?;
 
     Ok(())
 }

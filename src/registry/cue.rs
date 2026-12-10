@@ -12,6 +12,10 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use weaver_checker::{NameMatcher, PolicyFinding};
 use weaver_common::diagnostic::{DiagnosticMessage, DiagnosticMessages};
 use weaver_config::{EffectivePolicyConfig, WeaverConfig};
+use weaver_forge::v2::registry::ForgeResolvedRegistry;
+use weaver_resolved_schema::v2::ResolvedTelemetrySchema;
+use weaver_resolver::NullSchemaResolver;
+use weaver_semconv::schema_url::SchemaUrl;
 
 use crate::registry::{Error, PolicyArgs, RegistryArgs};
 
@@ -339,6 +343,43 @@ impl CueRegistry {
             )
         }))
     }
+}
+
+pub(crate) fn load_dependency_free_package(
+    files: &[PathBuf],
+    policy: Option<&Path>,
+    command: &str,
+) -> Result<(ResolvedTelemetrySchema, Option<DiagnosticMessages>), DiagnosticMessages> {
+    let cue = CueRegistry::snapshot(
+        files,
+        policy,
+        &[("package.cue", include_str!("../../cue-native/package.cue"))],
+    )?;
+    let dependencies: Vec<SchemaUrl> = cue.export("resolvedRegistry.dependencies.closure")?;
+    if !dependencies.is_empty() {
+        return Err(cue_error(format!(
+            "CUE {command} supports only registries without dependencies"
+        )));
+    }
+    let warnings = cue.validate()?;
+    let wire = cue.export("publicationArtifacts.resolved")?;
+    Ok((wire, warnings))
+}
+
+pub(crate) fn forge_dependency_free_package(
+    wire: ResolvedTelemetrySchema,
+) -> Result<ForgeResolvedRegistry, DiagnosticMessages> {
+    if !wire.dependencies.is_empty() {
+        return Err(cue_error("expected a package without dependencies"));
+    }
+    let mut registry =
+        ForgeResolvedRegistry::try_from_resolved_schema(wire, &mut NullSchemaResolver)
+            .into_result_failing_non_fatal()
+            .map_err(cue_error)?;
+    let _ = registry
+        .dependency_graph
+        .insert(registry.schema_url.clone(), Vec::new());
+    Ok(registry)
 }
 
 pub(crate) fn guard_cue_inputs(
