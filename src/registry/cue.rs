@@ -2,13 +2,14 @@
 
 //! Snapshot CUE registry inputs before applying a command-specific projection.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use globset::{Glob, GlobSetBuilder};
-use serde::de::DeserializeOwned;
-use weaver_checker::PolicyFinding;
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use weaver_checker::{NameMatcher, PolicyFinding};
 use weaver_common::diagnostic::{DiagnosticMessage, DiagnosticMessages};
 use weaver_config::{EffectivePolicyConfig, WeaverConfig};
 
@@ -23,6 +24,26 @@ pub(crate) fn cue_error(error: impl std::fmt::Display) -> DiagnosticMessages {
 
 #[derive(serde::Deserialize)]
 struct MetricSelectorInput {
+    patterns: Vec<String>,
+    names: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PolicyNameGlobInput {
+    names: Vec<String>,
+    rules: Vec<PolicyNameGlobRule>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PolicyNameGlobRule {
+    index: String,
+    patterns: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct PolicyNameGlobProof {
     patterns: Vec<String>,
     names: Vec<String>,
 }
@@ -99,6 +120,9 @@ impl CueRegistry {
             policy: policy.map(Path::to_path_buf),
         };
         registry.match_metric_selectors()?;
+        if registry.policy.is_some() {
+            registry.match_policy_name_globs()?;
+        }
         Ok(registry)
     }
 
@@ -123,6 +147,41 @@ impl CueRegistry {
         fs::write(
             &path,
             format!("package registry\n_metricGlobMatches: {encoded}\n"),
+        )
+        .map_err(cue_error)?;
+        self.paths.push(path);
+        Ok(())
+    }
+
+    fn match_policy_name_globs(&mut self) -> Result<(), DiagnosticMessages> {
+        let PolicyNameGlobInput { names, rules } = self.export("policyNameGlobInput")?;
+        if rules.is_empty() {
+            return Ok(());
+        }
+        let mut proof = BTreeMap::new();
+        for rule in rules {
+            let matcher = NameMatcher::compile(&rule.patterns)
+                .map_err(crate::weaver::Error::from)?
+                .ok_or_else(|| cue_error("policy name glob patterns cannot be empty"))?;
+            let matched = names
+                .iter()
+                .filter(|name| matcher.is_match(name))
+                .cloned()
+                .collect();
+            let _ = proof.insert(
+                rule.index,
+                PolicyNameGlobProof {
+                    patterns: rule.patterns,
+                    names: matched,
+                },
+            );
+        }
+        let encoded = serde_json::to_string(&proof).map_err(cue_error)?;
+        let path = self.staging.path().join("policy_glob_proof.cue");
+        // Conflicting input constraints cannot override the closed, recomputed proof.
+        fs::write(
+            &path,
+            format!("package registry\n_policyNameGlobProof: close({encoded})\n"),
         )
         .map_err(cue_error)?;
         self.paths.push(path);

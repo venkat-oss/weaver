@@ -134,6 +134,72 @@ grep -F 'context.other' "$tmp/native-invalid-context.json" >/dev/null
 deny native-unsupported check_native filter
 grep -F 'finding filters' "$tmp/native-unsupported.json" >/dev/null
 
+# Match the exact stock matcher, including ranges, negation, and alternation.
+for pair in 'range:[f-h]*' 'both:[bf]*' 'negated:[!f-h]*' 'alternation:{frontend,backend}' 'invalid:['; do
+    label=${pair%%:*}
+    selector=${pair#*:}
+    sed "s/front\*/$selector/" "$tmp/filter.toml" >"$tmp/$label.toml"
+    sed "s/signal_name: \"demo.frontend.duration\"/signal_names: [\"demo.$selector.duration\"]/" \
+        "$tmp/finding.cue" >"$tmp/$label.cue"
+    deny "stock-$label" check_stock "$label"
+    deny "native-$label" check_native default --cue-file "$tmp/$label.cue"
+done
+# The compiled rule index is its position in the mixed exact/glob exclusion list.
+cat >"$tmp/mixed.cue" <<'CUE'
+package registry
+packagePolicy: exclude: [{
+    id: "forbidden_required_metric_attribute"
+    signal_type: "metric"
+    signal_name: "demo.absent.duration"
+}, {
+    id: "forbidden_required_metric_attribute"
+    signal_type: "metric"
+    signal_names: ["demo.no-match*", "demo.[f-h]*.duration", "demo.back*.duration"]
+    context: attr: "demo.request.id"
+}]
+CUE
+sed 's/"demo.front\*.duration"/"demo.no-match*", "demo.[f-h]*.duration", "demo.back*.duration"/' \
+    "$tmp/filter.toml" >"$tmp/mixed.toml"
+deny stock-mixed check_stock mixed
+deny native-mixed check_native default --cue-file "$tmp/mixed.cue"
+deny native-invalid-without-findings "$native" --quiet --config "$tmp/default.toml" registry check --v2 \
+    --diagnostic-format json --diagnostic-stdout --cue-file "$tmp/invalid.cue" \
+    --cue-policy-file "$tmp/policy.cue"
+
+# A proof supplied by the input cannot suppress an extra matching-context finding.
+cat >"$tmp/forged.cue" <<'CUE'
+package registry
+_policyNameGlobProof: "0": {
+    patterns: ["demo.[f-h]*.duration"]
+    names: ["demo.backend.duration", "demo.frontend.duration"]
+}
+CUE
+deny native-forged check_native default --cue-file "$tmp/range.cue" --cue-file "$tmp/forged.cue"
+grep -F '_policyNameGlobProof' "$tmp/native-forged.json" >/dev/null
+# A standalone CUE evaluation with no host proof must not report a policy result.
+if "$cue" export cue-native/registry.cue cue-native/materialized.cue cue-native/package-policy.cue \
+    "$tmp/model.cue" "$tmp/policy.cue" "$tmp/range.cue" -e packageFindings >"$tmp/direct.json" 2>"$tmp/direct.err"; then
+    echo 'CUE glob policy reported findings without matching evidence' >&2
+    exit 1
+fi
+grep -F '_policyNameGlobReady' "$tmp/direct.err" >/dev/null
+
+package_native() {
+    out=$1
+    file=$2
+    "$native" --quiet --config "$tmp/default.toml" registry package --v2 --resolved-registry-uri resolved.yaml \
+        --diagnostic-format json --diagnostic-stdout --cue-file "$tmp/model.cue" \
+        --cue-file cue-native/testdata/package/publication.cue --cue-file "$file" \
+        --cue-policy-file "$tmp/policy.cue" -o "$out"
+}
+deny native-invalid-package package_native "$tmp/invalid-package" "$tmp/invalid.cue"
+test ! -e "$tmp/invalid-package"
+deny native-context-package package_native "$tmp/context-package" "$tmp/both.cue"
+test ! -e "$tmp/context-package"
+sed '/context:/d' "$tmp/both.cue" >"$tmp/whole-glob.cue"
+package_native "$tmp/glob-package" "$tmp/whole-glob.cue"
+test -s "$tmp/glob-package/resolved.yaml"
+
 python3 - "$tmp" <<'PY'
 import json
 import sys
@@ -161,5 +227,24 @@ for case in ("stock-all", "stock-wrong-type", "stock-wrong-context", "native-all
 for case in ("stock-filtered", "native-filtered"):
     assert findings(case) == [backend, frontend_customer], (case, findings(case))
 assert findings("native-whole") == [backend], findings("native-whole")
+for case, remain in {
+    "range": [backend, frontend_customer],
+    "both": [frontend_customer],
+    "negated": [frontend_customer, frontend_request],
+    "alternation": [frontend_customer],
+    "mixed": [frontend_customer],
+}.items():
+    for prefix in ("stock", "native"):
+        label = f"{prefix}-{case}"
+        assert findings(label) == remain, (label, findings(label))
+for label in ("stock-invalid", "native-invalid", "native-invalid-package", "native-invalid-without-findings"):
+    rows = json.loads((root / f"{label}.json").read_text())
+    error, = [row["error"]["Checker"] for row in rows if "Checker" in row.get("error", {})]
+    assert error["type"] == "invalid_glob_pattern", error
+    assert error["pattern"] == "demo.[.duration", error
+    assert "unclosed character class" in error["error"], error
+    assert not findings(label), label
+assert not findings("native-forged")
+assert findings("native-context-package") == [frontend_customer]
 PY
-printf '%s\n' 'CUE policy parity: unfiltered and attribute-scoped exceptions match stock; CUE name and context matching remain exact.'
+printf '%s\n' 'CUE policy parity: unfiltered and attribute-scoped exceptions match stock; stock name globs and exact context preserve the same findings.'

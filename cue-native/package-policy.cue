@@ -6,17 +6,50 @@ import "list"
 
 // A deliberately bounded CUE policy contract. There is no Rego interpreter or
 // implicit translation of Weaver's policy filters on this path.
+#MetricFindingException: {
+	id:          "forbidden_required_metric_attribute"
+	signal_type: "metric"
+	// Omission keeps the whole-signal exception; a context scopes it to one attribute.
+	context?: {attr: string & !=""}
+} & ({
+	signal_name: string & !=""
+} | {
+	signal_names: [string & !="", ...(string & !="")]
+})
+
 packagePolicy: close({
 	forbidden_required_metric_attributes: {[string]: true}
 	span_removals: *false | bool
-	exclude: *[] | [...close({
-		id:          "forbidden_required_metric_attribute"
-		signal_type: "metric"
-		signal_name: string & !=""
-		// Omission keeps the whole-signal exception; a context scopes it to one attribute.
-		context?: close({attr: string & !=""})
-	})]
+	exclude: *[] | [...#MetricFindingException]
 })
+
+// Compile the globs over the signal names of this immutable CUE snapshot.
+policyNameGlobInput: {
+	names: list.SortStrings([for name, _ in resolvedRegistry.metrics {name}])
+	rules: [
+		for ordinal, exception in packagePolicy.exclude
+		if exception.signal_names != _|_ {
+			index:    "\(ordinal)"
+			patterns: exception.signal_names
+		},
+	]
+}
+_policyNameGlobProof: [string]: {
+	patterns: [string & !="", ...(string & !="")]
+	names: [...string] & list.UniqueItems()
+}
+_policyNameGlobReady: true & (
+	list.SortStrings([for _, rule in policyNameGlobInput.rules {rule.index}]) ==
+	list.SortStrings([for i, _ in _policyNameGlobProof {i}]))
+_policyNameGlobBound: true & (len([
+	for rule in policyNameGlobInput.rules
+	let result = _policyNameGlobProof[rule.index]
+	if result.patterns != rule.patterns {rule.index},
+]) == 0 && len([
+	for _, result in _policyNameGlobProof
+	for name in result.names
+	if !list.Contains(policyNameGlobInput.names, name) {name},
+]) == 0)
 
 // Set by the check host after independently validating the baseline snapshot.
 baselineSpanTypes?: [...string] & list.UniqueItems()
@@ -59,20 +92,28 @@ _spanRemovalFindings: [
 	},
 ]
 
-packageFindings: list.Concat([[
-	for f in _rawPackageFindings
-	if len([
-		for exception in packagePolicy.exclude
-		if exception.id == f.id
-		if exception.signal_type == f.signal_type
-		if exception.signal_name == f.signal_name
-		let matches = [
-			if exception.context == _|_ {true},
-			if exception.context != _|_
-			if exception.context.attr == f.context.attr {true},
-		]
-		if len(matches) != 0 {true}
-	]) == 0 {
-		f
-	},
-], _spanRemovalFindings])
+packageFindings: {
+	if _policyNameGlobReady && _policyNameGlobBound {
+		list.Concat([[
+			for f in _rawPackageFindings
+			if len([
+				for index, exception in packagePolicy.exclude
+				if exception.id == f.id
+				if exception.signal_type == f.signal_type
+				let matchedName = [
+					if exception.signal_name != _|_
+					if exception.signal_name == f.signal_name {true},
+					if exception.signal_names != _|_
+					if list.Contains(_policyNameGlobProof["\(index)"].names, f.signal_name) {true},
+				]
+				if len(matchedName) != 0
+				let matches = [
+					if exception.context == _|_ {true},
+					if exception.context != _|_
+					if exception.context.attr == f.context.attr {true},
+				]
+				if len(matches) != 0 {true}
+			]) == 0 {f},
+		], _spanRemovalFindings])
+	}
+}
