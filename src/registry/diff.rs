@@ -69,11 +69,53 @@ pub struct RegistryDiffArgs {
     pub(crate) diagnostic: DiagnosticArgs,
 }
 
+#[derive(Clone, Copy)]
+enum CueDiffFormat {
+    Json,
+    Markdown,
+    Ansi,
+    AnsiStats,
+}
+
+impl CueDiffFormat {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "json" => Some(Self::Json),
+            "markdown" => Some(Self::Markdown),
+            "ansi" => Some(Self::Ansi),
+            "ansi-stats" => Some(Self::AnsiStats),
+            _ => None,
+        }
+    }
+
+    fn filename(self) -> &'static str {
+        match self {
+            Self::Json => "diff.json",
+            Self::Markdown => "diff.md",
+            Self::Ansi | Self::AnsiStats => "diff.txt",
+        }
+    }
+
+    fn text_projection(self) -> Option<(&'static str, &'static str, &'static str)> {
+        const ANSI: &str = include_str!("../../cue-native/diff-ansi.cue");
+        match self {
+            Self::Json => None,
+            Self::Markdown => Some((
+                "diff_markdown.cue",
+                include_str!("../../cue-native/diff-markdown.cue"),
+                "diffMarkdown",
+            )),
+            Self::Ansi => Some(("diff_ansi.cue", ANSI, "diffANSI")),
+            Self::AnsiStats => Some(("diff_ansi.cue", ANSI, "diffANSIStats")),
+        }
+    }
+}
+
 fn cue_diff(
     head: &[PathBuf],
     baseline: &[PathBuf],
     output: Option<&Path>,
-    markdown: bool,
+    format: CueDiffFormat,
 ) -> Result<ExitDirectives, DiagnosticMessages> {
     let input = (
         "diff_input.cue",
@@ -91,19 +133,14 @@ fn cue_diff(
             include_str!("../../cue-native/diff-json.cue"),
         ),
     ];
-    let path = if markdown {
-        projections.push((
-            "diff_markdown.cue",
-            include_str!("../../cue-native/diff-markdown.cue"),
-        ));
-        "diff.md"
-    } else {
-        "diff.json"
-    };
+    let text_projection = format.text_projection();
+    if let Some((name, source, _)) = text_projection {
+        projections.push((name, source));
+    }
     let head = CueRegistry::snapshot(head, None, &projections)?;
     let warnings = head.validate()?;
-    let mut data = if markdown {
-        head.export::<String>("diffMarkdown")?.into_bytes()
+    let mut data = if let Some((_, _, expression)) = text_projection {
+        head.export::<String>(expression)?.into_bytes()
     } else {
         head.export_raw("diffJSON", "json")?
     };
@@ -113,12 +150,12 @@ fn cue_diff(
             error: error.to_string(),
         };
         fs::create_dir_all(dir).map_err(|e| write_error(dir, e))?;
-        let path = dir.join(path);
+        let path = dir.join(format.filename());
         fs::File::create_new(&path)
             .and_then(|mut file| file.write_all(&data))
             .map_err(|e| write_error(&path, e))?;
     } else {
-        if markdown {
+        if text_projection.is_some() {
             // Stock Weaver's console processor terminates the rendered report.
             data.push(b'\n');
         }
@@ -150,21 +187,16 @@ pub(crate) fn command(
                 "native diff requires a separate CUE baseline, not --baseline-registry",
             ));
         }
-        if !matches!(config.format.as_str(), "json" | "markdown")
-            || args.templates.is_some()
+        let format = CueDiffFormat::parse(&config.format).ok_or_else(|| {
+            cue_error("native diff supports --format ansi, ansi-stats, json or markdown")
+        })?;
+        if args.templates.is_some()
             || config.templates != Path::new("diff_templates")
             || cfg.is_some_and(|c| c.template != Default::default())
         {
-            return Err(cue_error(
-                "native diff supports --format json or markdown without legacy templates",
-            ));
+            return Err(cue_error("native diff does not support legacy templates"));
         }
-        return cue_diff(
-            head,
-            baseline,
-            config.output.as_deref(),
-            config.format == "markdown",
-        );
+        return cue_diff(head, baseline, config.output.as_deref(), format);
     }
     let baseline = args
         .baseline_registry

@@ -250,6 +250,90 @@ fn print_bundled_json_diagnostics(
     Ok(())
 }
 
+/// View of the existing structured diagnostic consumed by the bundled ANSI renderer.
+/// Both renderers receive the same diagnostic and do not recompute severity.
+#[derive(serde::Deserialize)]
+struct AnsiDiagnosticRow {
+    diagnostic: AnsiDiagnosticMessage,
+    error: serde_json::Value,
+}
+
+#[derive(serde::Deserialize)]
+struct AnsiDiagnosticMessage {
+    ansi_message: String,
+}
+
+#[derive(serde::Deserialize)]
+struct AnsiPolicyError {
+    provenance: String,
+    violation: AnsiPolicyFinding,
+}
+
+#[derive(serde::Deserialize)]
+struct AnsiPolicyFinding {
+    id: String,
+    level: String,
+    message: String,
+    context: Option<std::collections::BTreeMap<String, String>>,
+}
+
+/// Render plain diagnostics and simple policy findings natively. Arbitrary
+/// Rego context values retain the old formatter's rendering and errors until
+/// their display semantics are migrated as a separate compatibility slice.
+#[allow(clippy::print_stderr)]
+fn print_bundled_ansi_diagnostics(
+    stdout: bool,
+    messages: &DiagnosticMessages,
+) -> Result<bool, weaver_forge::error::Error> {
+    use std::fmt::Write as _;
+
+    let serialization_error =
+        |error: serde_json::Error| weaver_forge::error::Error::SerializationError {
+            error: error.to_string(),
+        };
+    let value = serde_json::to_value(messages).map_err(serialization_error)?;
+    let rows: Vec<AnsiDiagnosticRow> =
+        serde_json::from_value(value).map_err(serialization_error)?;
+    let mut output = String::from("\n\x1b[31m\x1b[1mDiagnostic report\x1b[0m\x1b[0m:\n");
+    for row in rows {
+        output.push('\n');
+        if row.error.get("type").and_then(serde_json::Value::as_str) != Some("policy_violation") {
+            output.push_str(&row.diagnostic.ansi_message);
+            output.push('\n');
+            continue;
+        }
+        let Ok(policy) = serde_json::from_value::<AnsiPolicyError>(row.error) else {
+            // Nothing has been written to either stream yet.
+            return Ok(false);
+        };
+        let finding = policy.violation;
+        let cyan = |text: &str| format!("\x1b[36m{text}\x1b[0m");
+        writeln!(
+            output,
+            "Violation: \x1b[32m\x1b[1m{}\x1b[0m\x1b[0m\n  - Message   : {}\n  - Level     : {}",
+            finding.id,
+            cyan(&finding.message),
+            cyan(&finding.level),
+        )
+        .expect("writing to a String cannot fail");
+        output.push_str("  - Context   : ");
+        if let Some(context) = finding.context {
+            for (key, value) in context {
+                write!(output, "\n    - {key} : {}", cyan(&value))
+                    .expect("writing to a String cannot fail");
+            }
+        }
+        writeln!(output, "\n  - Provenance: {}", cyan(&policy.provenance))
+            .expect("writing to a String cannot fail");
+    }
+    if stdout {
+        println!("{output}");
+    } else {
+        eprintln!("{output}");
+    }
+    Ok(true)
+}
+
 fn print_diagnostics(
     diagnostics: &weaver_config::EffectiveDiagnosticConfig,
     diagnostic_messages: &DiagnosticMessages,
@@ -260,6 +344,12 @@ fn print_diagnostics(
         && !diagnostics.diagnostic_template.join("json").exists()
     {
         return print_bundled_json_diagnostics(diagnostics.diagnostic_stdout, diagnostic_messages);
+    }
+    if diagnostics.diagnostic_format == "ansi"
+        && !diagnostics.diagnostic_template.join("ansi").exists()
+        && print_bundled_ansi_diagnostics(diagnostics.diagnostic_stdout, diagnostic_messages)?
+    {
+        return Ok(());
     }
     let target = if diagnostics.diagnostic_stdout {
         OutputTarget::Stdout
