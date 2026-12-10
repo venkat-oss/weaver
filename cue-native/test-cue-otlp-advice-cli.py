@@ -70,14 +70,15 @@ cases = [
 ]
 
 
-def run(binary, directory, settings, *, model=None, publication=None, expect_exit, context=False):
+def run(binary, directory, settings, *, model=None, publication=None, expect_exit, context=False,
+        frames=cases, rules=("--cue-illegal-namespace-advice",)):
     native = model is not None
     out = directory / "out"
     err = directory / "err"
     args = argv(binary, settings)
     if native:
         args += ["--cue-file", str(model), "--cue-file", str(publication), "--cue-otlp-spans",
-                 "--cue-illegal-namespace-advice"]
+                 *rules]
     else:
         args += ["-r", str(FIXTURE / "registry")]
     with out.open("wb") as stdout, err.open("wb") as stderr:
@@ -88,7 +89,7 @@ def run(binary, directory, settings, *, model=None, publication=None, expect_exi
                 original = model.read_bytes()
                 model.write_bytes(b"not valid CUE")
             try:
-                for span_id, (name, key) in enumerate(cases, 1):
+                for span_id, (name, key) in enumerate(frames, 1):
                     resource = key if context and span_id == 1 else None
                     payload = trace(span_id, name, key, resource)
                     assert request(port, "POST", "/v1/traces", 200, payload, PROTOBUF) == (PROTOBUF, b"")
@@ -167,8 +168,7 @@ def main():
         forged.write_text('package registry\n_liveAdviceAttributeKeys: "lab.forged": true\n')
         for extra, status, diagnostic in (
             ([], 1, b"explicit CUE advice"),
-            (["--cue-invalid-attribute-format-advice"], 1, b"CUE OTLP spans support only"),
-            (["--cue-namespace-shape-advice"], 1, b"CUE OTLP spans support only"),
+            (["--cue-namespace-shape-advice"], 1, b"CUE OTLP spans do not support"),
             (["--cue-illegal-namespace-advice", "--cue-file", str(forged)], 1, b"lab.forged"),
             (["--cue-illegal-namespace-advice", "--cue-skip-live-advice"], 2, b"cannot be used with"),
         ):

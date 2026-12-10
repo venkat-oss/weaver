@@ -7,6 +7,7 @@ use crate::registry::{load_config, Error, RegistryArgs};
 use crate::weaver::WeaverEngine;
 use crate::{DiagnosticArgs, ExitDirectives};
 use clap::Args;
+#[cfg(feature = "legacy-jinja")]
 use include_dir::{include_dir, Dir};
 use log::info;
 use serde::Serialize;
@@ -20,8 +21,9 @@ use weaver_forge::config::Params;
 use weaver_forge::{OutputProcessor, OutputTarget};
 use weaver_macros::weaver_command;
 
-/// Embedded default stats templates
-pub(crate) static DEFAULT_STATS_TEMPLATES: Dir<'_> = include_dir!("defaults/stats_templates");
+/// Embedded default stats templates.
+#[cfg(feature = "legacy-jinja")]
+static DEFAULT_STATS_TEMPLATES: Dir<'_> = include_dir!("defaults/stats_templates");
 
 /// Compute and display statistics about a semantic convention registry.
 #[weaver_command(section = "stats", no_policy)]
@@ -130,6 +132,29 @@ pub(crate) fn command(
             cmd_config.config.output.as_deref(),
         );
     }
+    #[cfg(feature = "legacy-jinja")]
+    let embedded = Some(&DEFAULT_STATS_TEMPLATES);
+    #[cfg(not(feature = "legacy-jinja"))]
+    let embedded = None;
+    let build_output = || {
+        OutputProcessor::new(
+            &cmd_config.config.format,
+            "stats",
+            embedded,
+            Some(cmd_config.config.templates.clone()),
+            OutputTarget::from_optional_dir(cmd_config.config.output.as_ref()),
+            Params::default(),
+        )
+    };
+    // Diagnose unavailable templates before opening the registry in the
+    // restricted build. A builtin override is still a template, not a request
+    // to silently fall back to the structured serializer.
+    let preflight = if cfg!(not(feature = "legacy-jinja")) {
+        Some(build_output()?)
+    } else {
+        None
+    };
+
     info!("Weaver Registry Stats");
     info!(
         "Computing stats for registry `{}`",
@@ -149,17 +174,11 @@ pub(crate) fn command(
         return Err(diag_msgs);
     }
 
-    let format = &cmd_config.config.format;
-    let templates = cmd_config.config.templates;
-    let target = OutputTarget::from_optional_dir(cmd_config.config.output.as_ref());
-    let mut output = OutputProcessor::new(
-        format,
-        "stats",
-        Some(&DEFAULT_STATS_TEMPLATES),
-        Some(templates),
-        target,
-        Params::default(),
-    )?;
+    // Preserve the default build's source-first diagnostic ordering.
+    let mut output = match preflight {
+        Some(output) => output,
+        None => build_output()?,
+    };
 
     match resolved {
         crate::weaver::Resolved::V1(v) => {

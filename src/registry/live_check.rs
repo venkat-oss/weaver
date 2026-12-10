@@ -141,7 +141,7 @@ pub struct RegistryLiveCheckArgs {
     #[arg(long, requires = "cue_file")]
     cue_illegal_namespace_advice: bool,
 
-    /// Enable CUE invalid attribute name formatting advice for local scalar span replay.
+    /// Enable CUE invalid attribute name formatting advice for scalar span replay or loopback OTLP.
     #[arg(long, requires = "cue_file")]
     cue_invalid_attribute_format_advice: bool,
 
@@ -554,9 +554,9 @@ fn cue_replay_registry(
                 "CUE OTLP spans require --input-source otlp, --input-format json, and streaming JSON",
             ));
         }
-        if args.cue_invalid_attribute_format_advice || args.cue_namespace_shape_advice {
+        if args.cue_namespace_shape_advice {
             return Err(cue_error(
-                "CUE OTLP spans support only --cue-illegal-namespace-advice or --cue-skip-live-advice",
+                "CUE OTLP spans do not support --cue-namespace-shape-advice",
             ));
         }
         if config.otlp.grpc_address != "127.0.0.1" {
@@ -604,11 +604,11 @@ fn cue_replay_registry(
     }
     let mut registry = CueRegistry::snapshot(files, None, &projections)?;
     let _ = registry.validate()?;
-    if args.cue_otlp_spans && args.cue_illegal_namespace_advice {
+    if args.cue_otlp_spans && args.has_cue_live_advice() {
         // Run the same projection before listening. Unknown observations are
         // supplied by the host only after valid frames enter the queue.
         let keys = BTreeMap::new();
-        let _ = cue_illegal_namespace_for_keys(&mut registry, &keys)?;
+        let _ = cue_otlp_findings_for_keys(&mut registry, &keys, args)?;
     }
     let input: CueReplayRegistry = registry.export("liveCheckRegistry")?;
     Ok(Some((input.into(), registry)))
@@ -616,14 +616,32 @@ fn cue_replay_registry(
 
 type CueFindingsByKey = BTreeMap<String, Vec<PolicyFinding>>;
 
-fn cue_illegal_namespace_for_keys(
+fn cue_otlp_findings_for_keys(
     snapshot: &mut CueRegistry,
     keys: &BTreeMap<&str, bool>,
+    args: &RegistryLiveCheckArgs,
 ) -> Result<CueFindingsByKey, DiagnosticMessages> {
     snapshot.attach_live_advice_keys(keys)?;
-    let findings = snapshot.export("liveAdviceByAttribute")?;
-    replay_key_coverage(&findings, keys)?;
-    Ok(findings)
+    let mut combined: CueFindingsByKey = keys
+        .keys()
+        .map(|key| ((*key).to_owned(), Vec::new()))
+        .collect();
+    for (selected, projection) in [
+        (args.cue_illegal_namespace_advice, "liveAdviceByAttribute"),
+        (
+            args.cue_invalid_attribute_format_advice,
+            "liveAttributeFormatAdviceByAttribute",
+        ),
+    ] {
+        if selected {
+            let findings: CueFindingsByKey = snapshot.export(projection)?;
+            replay_key_coverage(&findings, keys)?;
+            for (key, rows) in findings {
+                combined.entry(key).or_default().extend(rows);
+            }
+        }
+    }
+    Ok(combined)
 }
 
 /// Attach batched CUE findings to individual occurrences before the normal
@@ -919,7 +937,7 @@ pub(crate) fn command(
     // One per-occurrence map, initialized before starting the listener. The
     // same LiveChecker applies ordinary filters and accounting per occurrence;
     // only the CUE projection decides whether a key violates the rule.
-    let otlp_advice = (args.cue_otlp_spans && args.cue_illegal_namespace_advice)
+    let otlp_advice = (args.cue_otlp_spans && args.has_cue_live_advice())
         .then(|| Rc::new(RefCell::new(CueFindingsByKey::new())));
     if let Some(findings) = &otlp_advice {
         live_checker.add_advisor(Box::new(CueReplayAdvisor::OtlpSpanByKey(Rc::clone(
@@ -1126,7 +1144,7 @@ pub(crate) fn command(
                 .as_mut()
                 .ok_or_else(|| cue_error("CUE OTLP advice requires a frozen registry"))?;
             let keys = replay_attribute_keys(span).map(|key| (key, true)).collect();
-            *findings.borrow_mut() = cue_illegal_namespace_for_keys(snapshot, &keys)?;
+            *findings.borrow_mut() = cue_otlp_findings_for_keys(snapshot, &keys, args)?;
         }
         let parent = sample.clone();
         if occurrence_evidence.is_some() {

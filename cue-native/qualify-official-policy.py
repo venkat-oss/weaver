@@ -156,7 +156,7 @@ NATIVE_POLICIES = {
         "baseline": False,
     },
     "native_entity_compatibility": {
-        "cases": {"backwards-compatibility/entities"},
+        "cases": {"backwards-compatibility/entities", "backwards-compatibility/entity_refinement_exceptions"},
         "rules": ["entity_compatibility"],
     },
     "native_attribute_group_compatibility": {
@@ -188,6 +188,21 @@ NATIVE_POLICIES = {
     "native_enum_member_collision_policy": {
         "cases": {"naming_conventions/enum_member_constant_collision", "naming_conventions/enum_member_value_collision"},
         "rules": ["enum_member_collisions"],
+        "baseline": False,
+    },
+    "native_name_format_policy": {
+        "cases": {"naming_conventions/names_violations"},
+        "rules": ["name_format", "metric_brief_period"],
+        "baseline": False,
+    },
+    "native_complex_attribute_policy": {
+        "cases": {"naming_conventions/attribute_complex_type_violation"},
+        "rules": ["complex_attribute_usage"],
+        "baseline": False,
+    },
+    "native_deprecation_rename_policy": {
+        "cases": {"stability/attribute_renamed_to_type_mismatch", "stability/attribute_renamed_to_valid", "stability/enum_member_renamed_to_invalid"},
+        "rules": ["deprecation_renames"],
         "baseline": False,
     },
     "native_metric_brief_period_policy": {

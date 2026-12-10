@@ -26,11 +26,14 @@ packagePolicy: close({
 	span_retained_compatibility: *false | bool
 	signal_binding_stability:    *false | bool
 	enum_member_stability:       *false | bool
+	deprecation_renames:          *false | bool
 	metric_brief_period:         *false | bool
 	metric_namespace_collisions: *false | bool
 	signal_constant_collisions: *false | bool
 	attribute_constant_collisions: *false | bool
 	enum_member_collisions: *false | bool
+	name_format: *false | bool
+	complex_attribute_usage: *false | bool
 	span_removals:               *false | bool
 	metric_shape_changes:        *false | bool
 	metric_removals:             *false | bool
@@ -98,8 +101,9 @@ policyPreflight: {
 _policy_has_enabled_rules: true & (len(packagePolicy.forbidden_required_metric_attributes) > 0 ||
 	len(requiredPolicyBaselineRules) != 0 ||
 	packagePolicy.signal_constant_collisions || packagePolicy.attribute_constant_collisions || packagePolicy.enum_member_collisions ||
+	packagePolicy.name_format || packagePolicy.complex_attribute_usage ||
 	packagePolicy.metric_brief_period || packagePolicy.metric_namespace_collisions ||
-				packagePolicy.signal_binding_stability || packagePolicy.enum_member_stability)
+				packagePolicy.signal_binding_stability || packagePolicy.enum_member_stability || packagePolicy.deprecation_renames)
 _policy_requires_CUE_baseline: true & (len(requiredPolicyBaselineRules) == 0 || _policyBaselineFacts != _|_)
 
 _rawPackageFindings: [
@@ -591,10 +595,106 @@ _enumValueFindings: [
 		}).finding
 	},
 ]
+_conventionNamePattern: "^[a-z][a-z0-9]*([._][a-z0-9]+)*$"
+_conventionNamespacePattern: "^[a-z0-9_]+\\.([a-z0-9._]+)+$"
+_conventionNameHelp: "must consist of lowercase alphanumeric characters separated by '_' and '.'"
+
+_attributeNameFormatFindings: [
+	if packagePolicy.name_format
+	for name, attr in resolvedRegistry.attributes.local
+	if attr.deprecated == _|_ && name !~ _conventionNamespacePattern {
+		id: "naming_convention_attr_has_namespace"
+		context: {attribute: name}
+		message: "Attribute name '\(name)' should have a namespace. Attribute name \(_conventionNameHelp)"
+		level: "violation"
+	},
+]
+_enumIDFormatFindings: [
+	if packagePolicy.name_format
+	for name, attr in resolvedRegistry.attributes.local
+	if (attr.type & #EnumType) != _|_
+	for member in attr.type.members
+	if member.id !~ _conventionNamePattern {
+		id: "naming_convention_enum_id"
+		context: {attribute: name, member_id: member.id}
+		message: "Member id '\(member.id)' on attribute '\(name)' is invalid. Member id \(_conventionNameHelp)"
+		level: "violation"
+	},
+]
+_signalNameFormatFindings: [
+	if packagePolicy.name_format
+	for kind, rule in {
+		entity: {subject: "Entity type", suffix: "type", signals: resolvedRegistry.entities}
+		span: {subject: "Span type", suffix: "type", signals: resolvedRegistry.spans}
+		metric: {subject: "Metric name", suffix: "name", signals: resolvedRegistry.metrics}
+		event: {subject: "Event name", suffix: "name", signals: resolvedRegistry.events}
+	}
+	for name, _ in rule.signals
+	if name !~ _conventionNamePattern {
+		id: "naming_convention_\(kind)_\(rule.suffix)"
+		context: {}
+		message: "\(rule.subject) '\(name)' is invalid. \(rule.subject) \(_conventionNameHelp)"
+		level: "violation"
+		signal_type: kind
+		signal_name: name
+	},
+]
+
+#ComplexAttributeUse: "any" | "template[any]"
+#ComplexAttributeFinding: {
+	key: string
+	type: #ComplexAttributeUse
+	usage: string
+	group?: string
+	kind?: "entity" | "metric"
+	signal?: string
+	finding: {
+		id: "naming_convention_attribute_complex_type_violation"
+		context: {
+			attribute_key: key
+			attribute_type: type
+			if group != _|_ {group_id: group}
+		}
+		message: "Attribute '\(key)' has type '\(type)' and is \(usage). Complex attributes are only allowed on events and spans."
+		level: "violation"
+		if kind != _|_ {
+			signal_type: kind
+			signal_name: signal
+		}
+	}
+}
+_complexAttributeFindings: [
+	if packagePolicy.complex_attribute_usage
+	for metric in materialized.metrics for attr in metric.attributes
+	if (attr.type & #ComplexAttributeUse) != _|_ {
+		(#ComplexAttributeFinding & {
+			key: attr.key, type: attr.type, usage: "referenced on metric '\(metric.name)'"
+			kind: "metric", signal: metric.name
+		}).finding
+	},
+	if packagePolicy.complex_attribute_usage
+	for entity in materialized.entities
+	for description, attrs in {"used as identity on entity": entity.identity, "used in description on entity": entity.description}
+	for attr in attrs if (attr.type & #ComplexAttributeUse) != _|_ {
+		(#ComplexAttributeFinding & {
+			key: attr.key, type: attr.type, usage: "\(description) '\(entity.type)'"
+			kind: "entity", signal: entity.type
+		}).finding
+	},
+	if packagePolicy.complex_attribute_usage
+	for property, groups in materialized if property == "attribute_groups"
+	for currentGroup in groups for attr in currentGroup.attributes if (attr.type & #ComplexAttributeUse) != _|_ {
+		(#ComplexAttributeFinding & {
+			key: attr.key, type: attr.type, usage: "referenced on group '\(currentGroup.id)'"
+			group: currentGroup.id
+		}).finding
+	},
+]
 // Duplicate enum IDs already fail canonical resolution; no policy can
 // manufacture the legacy post-resolution findings for such invalid input.
 _namingConventionFindings: list.Concat([
 	_signalConstantFindings, _attributeConstantFindings, _enumConstantFindings, _enumValueFindings,
+	_attributeNameFormatFindings, _enumIDFormatFindings, _signalNameFormatFindings, _complexAttributeFindings,
 ])
 
 // Compare effective binding requirements and stability from the CUE snapshot.
@@ -693,13 +793,24 @@ _enumMemberStabilityFindings: [
 	},
 ]
 
-// Base entity rules; only base authored entities are admitted here. The
-// pinned refinement exception fixture is separate and not yet qualified.
+// Removed entity exceptions are read from effective current entity refinements,
+// not baseline metadata or other signal kinds. Match the published refinement
+// ID or its legacy entity-prefix variant, as the pinned stock rule does.
+_policyEntityRefinements: json.Unmarshal(json.Marshal({
+	for field, refinements in resolvedRegistry.refinements if field == "entities" {refinements}
+}))
+_entityRemovalExceptions: [
+	for id, refinement in _policyEntityRefinements
+	if refinement.resolved.annotations.compatibility.policy_exceptions != _|_
+	if list.Contains(refinement.resolved.annotations.compatibility.policy_exceptions, "entity_missing") {id},
+]
 _entityCompatibilityFindings: [
 	if packagePolicy.entity_compatibility
 	let current = (#ProjectPolicyEntityFacts & {input: resolvedRegistry.entities}).value
 	for name in list.SortStrings([for key, _ in _policyBaselineFacts.entities {key}])
-	if current[name] == _|_ {
+	if current[name] == _|_
+	if !list.Contains(_entityRemovalExceptions, name)
+	if !list.Contains(_entityRemovalExceptions, "entity."+name) {
 		id: "compatibility_entity_missing"
 		context: {}
 		message: "Entity '\(name)' no longer exists in semantic conventions"
@@ -787,6 +898,88 @@ _attributeGroupCompatibilityFindings: [
 	] & [...{level: "violation", signal_type: "attribute_group", signal_name: groupID}]
 }
 
+// Attribute rename targets are local definitions, not imported bindings.
+// Compare the first resolved enum member, as the pinned after-resolution rule
+// does. Keep numeric values exact; only their JSON category matters here.
+#DeprecationRenameFinding: {
+	id: "deprecation_attribute_renamed_to_type_mismatch"
+	level: "violation"
+	context: {attribute_key: string, renamed_to: string, old_type?: string, new_type?: string}
+	message: string
+}
+
+_deprecatedLocalAttributes: [
+	for oldKey, attr in resolvedRegistry.attributes.local
+	if attr.deprecated != _|_ if attr.deprecated.reason == "renamed" {
+		key: oldKey
+		source: attr
+		target_key: attr.deprecated.renamed_to
+		destination: [for newKey, target in resolvedRegistry.attributes.local if newKey == attr.deprecated.renamed_to {target}]
+	},
+]
+_deprecationRenameFindings: [
+	if packagePolicy.deprecation_renames
+	for row in _deprecatedLocalAttributes
+	if len(row.destination) == 0 || row.destination[0].deprecated != _|_ {
+		id: "deprecation_attribute_renamed_to_invalid"
+		message: "Attribute '\(row.key)' was renamed to '\(row.target_key)', but the new attribute does not exist or is deprecated."
+		level: "violation"
+		context: {attribute_key: row.key, renamed_to: row.target_key}
+	},
+	if packagePolicy.deprecation_renames
+	for row in _deprecatedLocalAttributes if len(row.destination) == 1
+	let original = row.source.type
+	let replacement = row.destination[0].type
+	for finding in [
+		if (original & string) != _|_ && (replacement & string) != _|_
+		if original != replacement {
+			message: "Attribute '\(row.key)' was renamed to '\(row.target_key)', but the new attribute type '\(replacement)' is not the same as the old attribute type '\(original)'."
+			context: {old_type: original, new_type: replacement}
+		},
+		if original == "string" && replacement.members != _|_
+		if (replacement.members[0].value & string) == _|_ {
+			message: "String attribute '\(row.key)' was renamed to enum attribute '\(row.target_key)', but the new attribute member type is not a string type"
+		},
+		if original == "int" && replacement.members != _|_
+		if (replacement.members[0].value & number) == _|_ {
+			message: "Int attribute '\(row.key)' was renamed to enum attribute '\(row.target_key)', but the new attribute member type is not a number"
+		},
+		if original.members != _|_ && replacement.members != _|_
+		if len(original.members) > 0 && len(replacement.members) > 0
+		let old = original.members[0].value
+		let new = replacement.members[0].value
+		if !(((old & string) != _|_ && (new & string) != _|_) ||
+			((old & number) != _|_ && (new & number) != _|_) ||
+			((old & bool) != _|_ && (new & bool) != _|_)) {
+			message: "Enum attribute '\(row.key)' was renamed to '\(row.target_key)', but the value types are not the same."
+		},
+		if original.members != _|_ && (replacement & string) != _|_
+		if (original.members[0].value & string) != _|_ && replacement != "string" {
+			message: "Enum attribute '\(row.key)' with string values was renamed to '\(row.target_key)', but the new attribute type is '\(replacement)'."
+		},
+		if original.members != _|_ && (replacement & string) != _|_
+		if (original.members[0].value & number) != _|_ && replacement != "int" {
+			message: "Enum attribute '\(row.key)' with int values was renamed to '\(row.target_key)', but the new attribute type is '\(replacement)'."
+		},
+	] {
+		#DeprecationRenameFinding
+		finding
+		context: {attribute_key: row.key, renamed_to: row.target_key}
+	},
+	if packagePolicy.deprecation_renames
+	for key, attr in resolvedRegistry.attributes.local
+	if attr.type.members != _|_
+	for member in attr.type.members
+	if member.deprecated != _|_ if member.deprecated.reason == "renamed"
+	let target = member.deprecated.renamed_to
+	if len([for item in attr.type.members if item.id == target if item.deprecated == _|_ {true}]) == 0 {
+		id: "deprecation_enum_member_renamed_to_invalid"
+		message: "Member '\(member.id)' of the attribute '\(key)' was renamed to '\(target)', but the new member does not exist or is deprecated."
+		level: "violation"
+		context: {attribute_key: key, member_id: member.id, renamed_to: target}
+	},
+]
+
 packageFindings: {
 	if _policyNameGlobReady && _policyNameGlobBound && _policy_requires_CUE_baseline {
 		list.Concat([_namingConventionFindings, [
@@ -809,6 +1002,6 @@ packageFindings: {
 				]
 				if len(matches) != 0 {true}
 			]) == 0 {f},
-		], _spanRemovalFindings, _spanRetainedCompatibilityFindings, _metricShapeFindings, _metricBindingAdditionFindings, _attributeTypeFindings, _attributeCompatibilityFindings, _eventBindingRemovalFindings, _eventRemovalFindings, _eventStabilityFindings, _metricRemovalFindings, _metricStabilityFindings, _metricBriefPeriodFindings, _metricNamespaceCollisionFindings, _signalBindingStabilityFindings, _enumMemberStabilityFindings, _entityCompatibilityFindings, _attributeGroupCompatibilityFindings])
+		], _spanRemovalFindings, _spanRetainedCompatibilityFindings, _metricShapeFindings, _metricBindingAdditionFindings, _attributeTypeFindings, _attributeCompatibilityFindings, _eventBindingRemovalFindings, _eventRemovalFindings, _eventStabilityFindings, _metricRemovalFindings, _metricStabilityFindings, _metricBriefPeriodFindings, _metricNamespaceCollisionFindings, _signalBindingStabilityFindings, _enumMemberStabilityFindings, _deprecationRenameFindings, _entityCompatibilityFindings, _attributeGroupCompatibilityFindings])
 	}
 }

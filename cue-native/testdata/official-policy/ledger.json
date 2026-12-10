@@ -38,7 +38,7 @@
       "status": 1,
       "findings": 6,
       "diagnostic_rows": 9,
-      "native_mapping": "unported"
+      "native_mapping": "native_entity_compatibility"
     },
     {
       "id": "backwards-compatibility/event_refinement_exceptions",
@@ -118,7 +118,7 @@
       "status": 1,
       "findings": 3,
       "diagnostic_rows": 6,
-      "native_mapping": "unported"
+      "native_mapping": "native_complex_attribute_policy"
     },
     {
       "id": "naming_conventions/attribute_constant_collision",
@@ -182,7 +182,7 @@
       "status": 1,
       "findings": 7,
       "diagnostic_rows": 12,
-      "native_mapping": "unported"
+      "native_mapping": "native_name_format_policy"
     },
     {
       "id": "naming_conventions/reference_attribute_violations",
@@ -230,7 +230,7 @@
       "status": 1,
       "findings": 2,
       "diagnostic_rows": 3,
-      "native_mapping": "unported"
+      "native_mapping": "native_deprecation_rename_policy"
     },
     {
       "id": "stability/attribute_renamed_to_valid",
@@ -238,7 +238,7 @@
       "status": 0,
       "findings": 0,
       "diagnostic_rows": 1,
-      "native_mapping": "unported"
+      "native_mapping": "native_deprecation_rename_policy"
     },
     {
       "id": "stability/entity_experimental_attribute",
@@ -262,7 +262,7 @@
       "status": 1,
       "findings": 1,
       "diagnostic_rows": 2,
-      "native_mapping": "unported"
+      "native_mapping": "native_deprecation_rename_policy"
     },
     {
       "id": "stability/event_experimental_attribute",

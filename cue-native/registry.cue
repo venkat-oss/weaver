@@ -376,7 +376,10 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	attributes: [string]: #Reference
 }
 
+#EntityPolicyAnnotations: #SignalPolicyAnnotations & {dependency_resolution?: _|_}
+
 #Entity: {
+	annotations?: #EntityPolicyAnnotations
 	deprecated?:        #V2Deprecation
 	stability:          "stable" | "development"
 	brief:              string & !=""
@@ -393,6 +396,7 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	examples?: #Examples
 }
 #EntityRefinement: {
+	annotations?: #EntityPolicyAnnotations
 	ref: string & !=""
 	identity?: [...#EntityIdentityPatch]
 	description?: [...(#GroupAttributeRef | #AttributeRemoval)]
@@ -2310,8 +2314,10 @@ _semanticEntities: {
 			error("identifying attribute \(key) cannot move to or be removed via description in \(consumer)")
 		}
 		let changed = [for field, _ in patch if list.Contains(["brief", "note", "stability", "deprecated"], field) {field}]
-		for field, val in base if field != "identity" && field != "description" && !list.Contains(changed, field) {(field): val}
+		for field, val in base if field != "identity" && field != "description" && field != "annotations" && !list.Contains(changed, field) {(field): val}
 		for field, val in patch if list.Contains(changed, field) {(field): val}
+		_mergedAnnotations: (#MergeTypedPolicyAnnotations & {parent: base, child: patch}).value
+		if len(_mergedAnnotations) > 0 {annotations: _mergedAnnotations}
 		identity: [
 			for component in base.identity {
 				if !list.Contains(overlayKeys, component.key) {component}
@@ -2836,6 +2842,7 @@ _semanticSpanRefinements: {
 
 #ResolvedEntity: {
 	#ResolvedSignal
+	annotations?: #EntityPolicyAnnotations
 	type:  string & !=""
 	note?: string
 	identity: [#ResolvedIdentityComponent, ...#ResolvedIdentityComponent]

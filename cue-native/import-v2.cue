@@ -69,6 +69,7 @@ import "list"
 }
 
 #SourceEntity: {
+	annotations?: #EntityPolicyAnnotations
 	deprecated?:        #V2Deprecation
 	type:               string & !=""
 	stability:          "stable" | "development"
