@@ -90,6 +90,16 @@ cat >"$tmp/assert.cue" <<CUE
 package registry
 parity: true &
     (dependencyGraph == {"$top": ["$left", "$right"], "$left": ["$leaf"], "$right": ["$leaf"], "$leaf": []}) &
+    (resolvedRegistry.dependency_symbols.metrics["demo.hits"] == {
+        symbol: {kind: "metric", namespace: "base", id: "demo.hits"},
+        encounters: [
+            {via: "$left", original_owner: "$leaf"},
+            {via: "$right", original_owner: "$leaf"},
+        ],
+        selected_owner: "$leaf",
+    }) &
+    (resolvedRegistry.metrics["demo.hits"].provenance.source ==
+        resolvedRegistry.dependency_symbols.metrics["demo.hits"].selected_owner) &
     (len(materialized.metrics) == 1) &
     (materialized.metrics[0].name == "demo.hits") &
     (materialized.metrics[0].provenance.source == "$leaf") &
@@ -129,6 +139,18 @@ reject_native _metricOwnersAgree --cue-file "$tmp/rival.cue"
 sed 's/brief: *"Hits."/brief: "Changed without changing origin."/' "$tmp/right.cue" >"$tmp/disagrees.cue"
 grep -F "Changed without changing origin." "$tmp/disagrees.cue" >/dev/null
 reject_native _metricPayloadsAgree --cue-file "$tmp/disagrees.cue"
+# These checks must be reachable from the canonical metric projection,
+# not just from the package CLI's whole-module concrete vet.
+reject_projection() {
+    if cue export cue-native/registry.cue "$root" "$tmp/left.cue" "$1" \
+        -e 'resolvedRegistry.metrics["demo.hits"]' >"$tmp/bad-model.json" 2>"$tmp/bad-model-error"; then
+        printf 'Canonical metric projection accepted disagreement: %s\n' "$2" >&2
+        exit 1
+    fi
+    grep -F "$2" "$tmp/bad-model-error" >/dev/null
+}
+reject_projection "$tmp/rival.cue" _metricOwnersAgree
+reject_projection "$tmp/disagrees.cue" _metricPayloadsAgree
 reject_native _importPinMatches
 
 # A stale re-export is not evidence that the exact leaf package still

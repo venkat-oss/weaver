@@ -569,6 +569,55 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 		}
 	}
 }
+
+// Lookup identities are kind-qualified. A named refinement ID can
+// differ from the base name embedded in the effective payload.
+#DependencySymbolKey: {
+	kind:      "attribute" | "attribute_group" | "metric" | "span" | "event" | "entity"
+	namespace: "base" | "refinement"
+	id:        string & !=""
+	if kind == "attribute" || kind == "attribute_group" {namespace: "base"}
+}
+#DependencySymbolEncounter: {
+	via:            #DependencyGraphURL
+	original_owner: #DependencyGraphURL
+}
+#DependencySymbolBinding: {
+	symbol: #DependencySymbolKey
+	encounters: [#DependencySymbolEncounter, ...#DependencySymbolEncounter]
+	selected_owner: #DependencyGraphURL
+}
+
+// Refers to canonical payloads without storing them. A namespace-specific
+// caller must validate payload equality or provide a qualified version map
+// before consuming the selected owner.
+#BindDependencySymbol: {
+	graph: #SelectedDependencyGraph
+	key:   #DependencySymbolKey
+	input: [#DependencySymbolEncounter, ...#DependencySymbolEncounter]
+	let rows = input
+	let lookup = key
+	let ordered = [for via in graph.direct for row in rows if row.via == via {row}]
+	let uniqueVia = [for row in rows {row.via}] & list.UniqueItems()
+	let releases = [
+		for row in ordered {
+			(#ReleaseURL & {url: row.original_owner}).family
+		},
+	]
+	binding: #DependencySymbolBinding & {
+		// Comprehensions over an open list can appear empty in the
+		// abstract definition. Wait until the caller provides a key.
+		if len(lookup.id) > 0 {
+			if len(ordered) != len(rows) {error("symbol encounter must come from a direct package: \(lookup.id)")}
+			if len(ordered) == len(uniqueVia) {
+				symbol:     lookup
+				encounters: ordered
+				for family in releases {selected_owner: graph.selected_by_family[family]}
+			}
+		}
+	}
+}
+
 #ImportedMetricAttribute: {
 	#Attribute
 	type:              #ConcreteAttributeType
@@ -872,7 +921,8 @@ _pinnedMetricDependencySelection: {
 _metricCandidates: [
 	for provider in _metricProviderInputs {
 		{
-			name: provider.name
+			name:            provider.name
+			encountered_via: provider.schema_url
 			allowed_origins: [provider.schema_url, provider.leaf_schema_url]
 			origin: *provider.schema_url | #SchemaURL
 			for k, url in provider if k == "origin_schema_url" {origin: url}
@@ -882,7 +932,7 @@ _metricCandidates: [
 	for _, branch in dependencyInputs.metricCatalogs
 	for metricName, candidate in branch.candidates
 	if list.Contains([for selected, _ in _selectedMetricNames {selected}], metricName) {
-		{name: metricName, origin: candidate.origin, metric: candidate.metric, allowed_origins: [branch.schema_url, branch.leaf_schema_url]}
+		{name: metricName, encountered_via: branch.schema_url, origin: candidate.origin, metric: candidate.metric, allowed_origins: [branch.schema_url, branch.leaf_schema_url]}
 	},
 ]
 // Group by canonical name only after accounting for each selector. Two paths
@@ -905,6 +955,27 @@ _metricPayloadsAgree: {
 	for chosen in _importedMetrics for candidate in _metricCandidates
 	if chosen.name == candidate.name {
 		(chosen.name): true & (chosen.metric == candidate.metric)
+	}
+}
+// The receipt and metric projection use the same selected owner. The
+// exact lane can collapse a diamond only when origin and payload agree.
+_pinnedMetricSymbolBindings: {
+	if _pinnedMetricUsesDependencyKernel {
+		for metric in _importedMetrics {
+			let metricName = metric.name
+			if _importPinMatches && len(json.Marshal(_importChecks)) > 0 && len(json.Marshal(_offlineImportChecks)) > 0 &&
+				_metricOwnersAgree[metricName] && _metricPayloadsAgree[metricName] {
+				(metricName): (#BindDependencySymbol & {
+					graph: _pinnedMetricDependencySelection
+					key: {kind: "metric", namespace: "base", id: metricName}
+					input: [
+						for candidate in _metricCandidates if candidate.name == metricName {
+							{via: candidate.encountered_via, original_owner: candidate.origin}
+						},
+					]
+				}).binding
+			}
+		}
 	}
 }
 _catalogNoLocalCollision: {
@@ -1316,7 +1387,10 @@ _semanticMetrics: {
 	for provider in _effectiveImportedMetrics {
 		(provider.name): {
 			name: provider.name
-			provenance: source: provider.origin
+			if _pinnedMetricUsesDependencyKernel {
+				provenance: source: _pinnedMetricSymbolBindings[provider.name].selected_owner
+			}
+			if !_pinnedMetricUsesDependencyKernel {provenance: source: provider.origin}
 			requirement_level: *"recommended" | #SignalRequirement
 			for k, v in provider.metric if k != "entity_associations" {(k): v}
 			for k, refs in provider.metric if k == "entity_associations" {
@@ -2065,6 +2139,9 @@ publication?: #Publication
 		closure: [...#SchemaURL] & list.UniqueItems()
 		observed: [#SchemaURL]: [...#SchemaURL] & list.UniqueItems()
 	}
+	dependency_symbols?: {
+		metrics: [ID=string]: {#DependencySymbolBinding, symbol: {kind: "metric", namespace: "base", id: ID}}
+	}
 	attributes: {
 		local: [string]: #ResolvedAttributeDefinition
 		visible: [string]: {
@@ -2181,6 +2258,9 @@ resolvedRegistry: #ResolvedRegistry & {
 			closure:  _pinnedMetricDependencySelection.closure
 			observed: _pinnedMetricDependencySelection.observed
 		}
+	}
+	if _pinnedMetricUsesDependencyKernel {
+		dependency_symbols: metrics: _pinnedMetricSymbolBindings
 	}
 	if !_pinnedMetricUsesDependencyKernel {
 		dependencies: {
