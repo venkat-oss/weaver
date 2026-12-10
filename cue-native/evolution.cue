@@ -14,16 +14,24 @@ import "list"
 	baseline:        #SchemaURL
 	head:            #SchemaURL & !=baseline
 } & ({
+	mode: "reversible" | "rollout_only"
 	metric_renames: [#MetricRename, ...#MetricRename]
-	histogram_coarsening?: _|_
+	histogram_coarsening?:   _|_
+	integer_gauge_widening?: _|_
 } | {
-	mode:                 "rollout_only"
-	metric_renames?:      _|_
-	histogram_coarsening: #HistogramCoarsening
+	mode:                    "rollout_only"
+	metric_renames?:         _|_
+	histogram_coarsening:    #HistogramCoarsening
+	integer_gauge_widening?: _|_
+} | {
+	mode:                   "conditionally_reversible"
+	metric_renames?:        _|_
+	histogram_coarsening?:  _|_
+	integer_gauge_widening: #IntegerGaugeWidening
 }) & ({
 	mode: "reversible"
 } | {
-	mode: "rollout_only"
+	mode: "rollout_only" | "conditionally_reversible"
 	rollout: {
 		reason:     string & !=""
 		checkpoint: string & !=""
@@ -31,7 +39,7 @@ import "list"
 })
 
 // Both snapshots must pass resolution separately. This admission model only
-// covers intentional local metric renames and explicit bucket coarsening.
+// covers local metric renames, explicit bucket coarsening and one gauge widening.
 evolutionBaseline: #ResolvedRegistry
 evolutionMapping:  #RegistryEvolution
 _evolutionBaselineDependencies: [] & evolutionBaseline.dependencies.direct
@@ -120,7 +128,7 @@ _rolloutReady: bool
 if evolutionMapping.mode == "reversible" {
 	_rolloutReady: true
 }
-if evolutionMapping.mode == "rollout_only" {
+if evolutionMapping.mode != "reversible" {
 	// Exporting a record must require the concrete rollout metadata too,
 	// not only exporting the plan that displays it.
 	_rolloutReady: (len(evolutionMapping.rollout.reason) > 0) &
@@ -142,7 +150,7 @@ _evolutionReady: _rolloutReady &
 	!list.Contains([for c in _metricRenameChecks {
 		c.sourceExists && c.targetExists && !c.targetIsNew && !c.sourceRemoved &&
 		c.sameDefinition && c.sameRequirementPresence
-	}], false) & _histogramCoarseningReady
+	}], false) & _payloadMappingReady
 
 evolutionPlan: {
 	mapping_version: string
@@ -160,10 +168,17 @@ evolutionPlan: {
 			mapped_metrics:       1
 			histogram_coarsening: evolutionMapping.histogram_coarsening
 		}
+		if evolutionMapping.integer_gauge_widening != _|_ {
+			mapped_metrics:         1
+			integer_gauge_widening: evolutionMapping.integer_gauge_widening
+			inverse_scope:          "only_values_in_int32_range"
+			inverse_domain: {minimum: int32Minimum, maximum: int32Maximum}
+			deployment_rollback_proven: false
+		}
 		if evolutionMapping.mode == "reversible" {
 			reverse: {for change in _metricRenames {(change.to): change.from}}
 		}
-		if evolutionMapping.mode == "rollout_only" {
+		if evolutionMapping.mode != "reversible" {
 			rollout: evolutionMapping.rollout
 		}
 	}
@@ -227,11 +242,32 @@ if evolutionRecord != _|_ && _evolutionReady {
 			payload:    _evolvingMetric.payload
 		}
 	}
+	if evolutionMapping.integer_gauge_widening != _|_ {
+		let change = evolutionMapping.integer_gauge_widening
+		_evolvingMetric: metric: change.metric
+		if evolutionRecord.direction == "forward" {
+			let point = _evolvingMetric.payload & #Int32GaugePoint
+			evolvedMetric: #MetricEnvelope & {
+				schema_url: evolutionPlan.to
+				metric:     change.metric
+				payload:    #Int64GaugePoint & point
+			}
+		}
+		if evolutionRecord.direction == "reverse" {
+			_evolvingMetric: schema_url: evolutionPlan.to
+			let point = _evolvingMetric.payload & #Int64GaugePoint
+			evolvedMetric: #MetricEnvelope & {
+				schema_url: evolutionPlan.from
+				metric:     change.metric
+				payload:    #Int32GaugePoint & point
+			}
+		}
+	}
 }
 
 if evolutionRecord != _|_ {
 	if evolutionRecord.direction == "reverse" {
-		_evolutionRollbackMode: "reversible" & evolutionMapping.mode
+		_evolutionRollbackMode: ("reversible" | "conditionally_reversible") & evolutionMapping.mode
 	}
 }
 
@@ -255,19 +291,48 @@ if evolutionRecord != _|_ {
 	from_bounds: #HistogramBounds & list.MinItems(1)
 	to_bounds:   #HistogramBounds & list.MaxItems(len(from_bounds)-1)
 }
-_histogramCoarseningReady: bool
+_payloadMappingReady: bool
 if len(_metricRenames) > 0 {
-	_histogramCoarseningReady: true
+	_payloadMappingReady: true
 }
 if evolutionMapping.histogram_coarsening != _|_ {
 	let change = evolutionMapping.histogram_coarsening
 	let before = evolutionBaseline.metrics[change.metric]
 	let after = resolvedRegistry.metrics[change.metric]
-	_histogramCoarseningReady: true &
+	_payloadMappingReady: true &
 		(before.instrument == "histogram") & (before == after) &
 		(evolutionBaseline.explicit_requirements.metrics[change.metric] ==
 		resolvedRegistry.explicit_requirements.metrics[change.metric]) &
 		!list.Contains([for bounds in [change.from_bounds, change.to_bounds]
 			for i, bound in bounds if i > 0 {bound > bounds[i-1]}], false) &
 		!list.Contains([for bound in change.to_bounds {list.Contains(change.from_bounds, bound)}], false)
+}
+
+// The semantic registry does not assign value widths to gauges. This is an
+// explicit, narrower payload contract. No OTLP or storage behavior is implied.
+let int32Minimum = -2147483648
+let int32Maximum = 2147483647
+#Int32: #Int64 & >=int32Minimum & <=int32Maximum
+#Int64GaugePoint: {
+	time_unix_nano: #Int64 & >=0
+	attributes: {[string]: string}
+	value: #Int64
+}
+#Int32GaugePoint: {
+	#Int64GaugePoint
+	value: #Int32
+}
+#IntegerGaugeWidening: {
+	metric:    string & !=""
+	from_type: "int32"
+	to_type:   "int64"
+}
+if evolutionMapping.integer_gauge_widening != _|_ {
+	let change = evolutionMapping.integer_gauge_widening
+	let before = evolutionBaseline.metrics[change.metric]
+	let after = resolvedRegistry.metrics[change.metric]
+	_payloadMappingReady: true &
+		(before.instrument == "gauge") & (before == after) &
+		(evolutionBaseline.explicit_requirements.metrics[change.metric] ==
+		resolvedRegistry.explicit_requirements.metrics[change.metric])
 }

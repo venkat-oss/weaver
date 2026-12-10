@@ -139,4 +139,9 @@ record forward '{"schema_url":"https://example.test/schemas/1.1.0","metric":"dem
 reject head reversible evolvedMetric "$tmp/record.cue"
 record forward '{"schema_url":"https://example.test/schemas/1.0.0","metric":"demo.unknown","payload":{}}' "$tmp/record.cue"
 reject head reversible evolvedMetric "$tmp/record.cue"
+# A partial inverse is a property of the gauge operation, not a rename mode.
+sed 's/mode: "rollout_only"/mode: "conditionally_reversible"/' "$tmp/one-way.cue" >"$tmp/conditional-rename.cue"
+reject head conditional-rename evolutionPlan
+record forward '{"schema_url":"https://example.test/schemas/1.0.0","metric":"demo.old","payload":{}}' "$tmp/record.cue"
+reject head conditional-rename evolvedMetric "$tmp/record.cue"
 printf '%s\n' 'CUE evolution: checked metric rename, two round trips, rollout-only admission, and unsafe mapping refusals.'

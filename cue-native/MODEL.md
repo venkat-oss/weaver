@@ -113,7 +113,7 @@ evolutionMapping: {
 ```
 
 The adapter contract emits `evolutionPlan` and, given a mapped record,
-`evolvedMetric`. It projects only metric name and schema URL and copies the
+`evolvedMetric`. For a rename, it projects only metric name and schema URL and copies the
 opaque JSON payload unchanged. Reversible plans derive the inverse and test
 both directions, including representative data written after rollout.
 `rollout_only` requires a stated reason and a checkpoint reference, emits
@@ -139,6 +139,16 @@ Reverse projection rejects both mapped records and valid points written
 after rollout. Restoring a pre-cutover checkpoint would omit those later
 writes; it is recovery, not a lossless rollback. This is not a general
 OTLP converter or registry compatibility checker.
+
+The separate `integer_gauge_widening` value contract applies only to one
+unchanged local signed gauge. The int32-to-int64 forward map is total over
+the old range. The inverse accepts only new values in that explicit
+range. `conditionally_reversible` requires a checkpoint reference, does
+not emit an unconditional inverse, and always sets
+`deployment_rollback_proven: false`. A release rollback additionally
+requires complete, fenced evidence over post-cutover records or enforcing
+the old bounds on all writers until the rollback window closes. This
+pure adapter does not describe OTLP encoding, storage, or deployment.
 
 ## Extending the foundation
 
