@@ -22,6 +22,10 @@ attributes:
     stability: stable
     type: int
     examples: [9007199254740992, 9007199254740993]
+  - key: lab.required
+    brief: Required code family.
+    stability: stable
+    type: string
 events:
   - name: lab.visible
     brief: Visible.
@@ -30,6 +34,8 @@ events:
       - ref: lab.code
         requirement_level:
           conditionally_required: when active
+      - ref: lab.required
+        requirement_level: required
   - name: lab.default
     brief: Explicit default.
     stability: stable
@@ -81,6 +87,32 @@ event_refinements:
     note: Child.
 YAML
 successful consumer child-pkg
+cp "$tmp/consumer/model.yaml" "$tmp/with-child.yaml"
+for case in remove required absent; do
+    case "$case" in
+        remove) key=lab.code ;;
+        required) key=lab.required ;;
+        absent) key=lab.absent ;;
+    esac
+    cp "$tmp/with-child.yaml" "$tmp/consumer/model.yaml"
+    printf '    attributes:\n      - unref: %s\n' "$key" >>"$tmp/consumer/model.yaml"
+    if [ "$case" = remove ]; then
+        successful consumer remove-pkg
+    else
+        if package consumer "$case-pkg"; then
+            printf 'Expected stock to reject event attribute removal: %s\n' "$key" >&2
+            exit 1
+        fi
+        test ! -e "$tmp/$case-pkg/resolved.yaml"
+        test ! -e "$tmp/$case-pkg/manifest.yaml"
+        case "$case" in
+            required) expected='required by `lab.visible`' ;;
+            absent) expected='is not inherited' ;;
+        esac
+        grep -F "$expected" "$tmp/$case-pkg-diagnostics.json" >/dev/null
+    fi
+done
+cp "$tmp/with-child.yaml" "$tmp/consumer/model.yaml"
 cat >>"$tmp/consumer/model.yaml" <<'YAML'
 events:
   - name: lab.visible
@@ -113,7 +145,7 @@ assert [r["id"] for r in source["refinements"]["events"]] == [
     "lab.default", "lab.hidden", "lab.visible", "lab.visible.special"
 ]
 
-for case in ("imports-pkg", "child-pkg"):
+for case in ("imports-pkg", "child-pkg", "remove-pkg"):
     package = read(case)
     default, visible = package["registry"]["events"]
     assert [default["name"], visible["name"]] == ["lab.default", "lab.visible"]
@@ -121,7 +153,10 @@ for case in ("imports-pkg", "child-pkg"):
     assert "requirement_level" not in visible
     assert package["dependencies"] == [provider]
     assert "note" not in visible
-    attr_use, = visible["attributes"]
+    attrs = {package["attribute_catalog"][use["base"]]["key"]: use for use in visible["attributes"]}
+    assert set(attrs) == {"lab.code", "lab.required"}
+    assert attrs["lab.required"]["requirement_level"] == "required"
+    attr_use = attrs["lab.code"]
     assert attr_use["requirement_level"] == {"conditionally_required": "when active"}
     attr = package["attribute_catalog"][attr_use["base"]]
     assert attr["examples"] == [2**53, 2**53+1]
@@ -131,10 +166,16 @@ for case in ("imports-pkg", "child-pkg"):
     refs = {row["id"]: row for row in package["refinements"]["events"]}
     assert refs.pop("lab.default") == {**default, "id": "lab.default"}
     assert refs.pop("lab.visible") == {**visible, "id": "lab.visible"}
-    if case == "child-pkg":
+    if case in ("child-pkg", "remove-pkg"):
         # The child is authored locally, but its attribute binding isn't.
         local = {k: v for k, v in visible.items() if k != "provenance"}
-        assert refs.pop("lab.child") == {**local, "id": "lab.child", "note": "Child."}
+        if case == "remove-pkg":
+            local["attributes"] = [attrs["lab.required"]]
+        child = refs.pop("lab.child")
+        assert child == {**local, "id": "lab.child", "note": "Child."}
+        for use in child["attributes"]:
+            row = package["attribute_catalog"][use["base"]]
+            assert package["dependencies"][row["provenance"]["source"]] == provider
     assert not refs
     misses = [e["UnmatchedImport"] for e in diagnostics(case) if "UnmatchedImport" in e]
     assert misses == [
@@ -214,9 +255,46 @@ sed "s|$provider|https://events.example/wrong/1.0.0|" "$tmp/selection.cue" >"$tm
 native_refuse native-wrong-pin _eventImportChecks "$tmp/wrong-pin.cue"
 cat >"$tmp/refinement.cue" <<'CUE'
 package registry
-registry: event_refinements: "lab.child": {ref: "lab.visible", note: "Outside this lane."}
+registry: event_refinements: "lab.child": {ref: "lab.visible", note: "Child."}
 CUE
-native_refuse native-mixed-refinement noRefinements "$tmp/selection.cue" --cue-file "$tmp/refinement.cue"
+native_package native-child "$tmp/selection.cue" --cue-file "$tmp/refinement.cue"
+cat >"$tmp/remove.cue" <<'CUE'
+package registry
+registry: event_refinements: "lab.child": attributes: [{unref: "lab.code"}]
+CUE
+native_package native-remove "$tmp/selection.cue" --cue-file "$tmp/refinement.cue" --cue-file "$tmp/remove.cue"
+for case in child remove; do
+    for artifact in manifest resolved; do
+        "$cue" import -p registry -l expected: "$tmp/$case-pkg/$artifact.yaml" -o "$tmp/expected.cue" -f
+        "$cue" import -p registry -l actual: "$tmp/native-$case/$artifact.yaml" -o "$tmp/actual.cue" -f
+        "$cue" export cue-native/testdata/package/cli-parity.cue "$tmp/actual.cue" "$tmp/expected.cue" -e parity >/dev/null
+    done
+done
+for case in required absent; do
+    sed "s/lab.code/lab.$case/" "$tmp/remove.cue" >"$tmp/remove-$case.cue"
+    case "$case" in
+        required) expected='required by the parent' ;;
+        absent) expected='is not inherited' ;;
+    esac
+    native_refuse "native-remove-$case" "$expected" "$tmp/selection.cue" \
+        --cue-file "$tmp/refinement.cue" --cue-file "$tmp/remove-$case.cue"
+done
+
+# Named published children and unmatched bases do not become visible
+# for exact lookup through the wildcard binding lane.
+sed 's/lab.visible/lab.visible.special/' "$tmp/refinement.cue" >"$tmp/named-child.cue"
+native_refuse native-refine-named selectedParent "$tmp/selection.cue" --cue-file "$tmp/named-child.cue"
+native_refuse native-refine-unmatched selectedParent "$tmp/misses.cue" --cue-file "$tmp/refinement.cue"
+sed 's/lab.child/lab.another/' "$tmp/refinement.cue" >"$tmp/second-child.cue"
+native_refuse native-refine-twice refinementCount "$tmp/selection.cue" \
+    --cue-file "$tmp/refinement.cue" --cue-file "$tmp/second-child.cue"
+sed 's/unref/ref/' "$tmp/remove.cue" >"$tmp/addition.cue"
+native_refuse native-refine-addition bindingRemovals "$tmp/selection.cue" \
+    --cue-file "$tmp/refinement.cue" --cue-file "$tmp/addition.cue"
+sed 's/Child\.//' "$tmp/refinement.cue" >"$tmp/empty-note.cue"
+native_refuse native-refine-empty-note nonemptyNote "$tmp/selection.cue" --cue-file "$tmp/empty-note.cue"
+sed 's/lab.child/lab.visible/' "$tmp/refinement.cue" >"$tmp/refinement-collision.cue"
+native_refuse native-refine-collision noIDCollision "$tmp/selection.cue" --cue-file "$tmp/refinement-collision.cue"
 cat >"$tmp/rival.cue" <<'CUE'
 package registry
 registry: events: "lab.visible": {brief: "Local rival.", stability: "stable"}

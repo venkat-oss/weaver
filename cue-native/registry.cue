@@ -1178,11 +1178,13 @@ _entityAttributeRefs: {
 	}
 }
 _eventRefinementRefs: {
-	let names = list.Concat([_localEventNames, [for pin in _eventParentPins {pin.event}], [for pin in _namedEventRefinementPins {pin.id}]])
-	for id, ref in registry.event_refinements {
-		(id): {
-			parent:   true & list.Contains(names, ref.ref)
-			distinct: true & !list.Contains(names, id)
+	if !_usesEventSelectors {
+		let names = list.Concat([_localEventNames, [for pin in _eventParentPins {pin.event}], [for pin in _namedEventRefinementPins {pin.id}]])
+		for id, ref in registry.event_refinements {
+			(id): {
+				parent:   true & list.Contains(names, ref.ref)
+				distinct: true & !list.Contains(names, id)
+			}
 		}
 	}
 }
@@ -1751,7 +1753,25 @@ _eventImportChecks: {
 		matches: [for name, _ in _eventNamesSelected {
 			true & list.Contains(_eventSelectorNames, name)
 		}]
-		noRefinements: 0 & len(_localEventRefinementIDs)
+		// This lane permits one local child of a selected base, without
+		// extending wildcard visibility to named or unselected parents.
+		refinementCount: <=1 & len(_localEventRefinementIDs)
+		refinements: {
+			for id, decl in registry.event_refinements {
+				(id): {
+					let selected = [for name, _ in _eventNamesSelected {name}]
+					selectedParent: true & list.Contains(selected, decl.ref)
+					noIDCollision: false & list.Contains(list.Concat([_localEventNames, selected]), id)
+					allowedFields: [for field, _ in decl {field & ("ref" | "note" | "attributes")}]
+					for field, value in decl if field == "note" {
+						nonemptyNote: value & !=""
+					}
+					for field, removals in decl if field == "attributes" {
+						bindingRemovals: removals & [...#AttributeRemoval]
+					}
+				}
+			}
+		}
 		noLocalDuplicates: [for name, _ in _eventNamesSelected {
 			false & list.Contains(_localEventNames, name)
 		}]
@@ -1923,7 +1943,9 @@ _semanticEntityRefinements: {
 	input: #EventRefinement
 	let fields = [for k, _ in input {k}]
 	value: {
-		for k, v in base if !list.Contains(fields, k) {(k): v}
+		// The authored child is locally defined even when inherited
+		// attribute slots still belong to the provider.
+		for k, v in base if k != "provenance" && !list.Contains(fields, k) {(k): v}
 		for k, v in input if list.Contains(["brief", "note", "stability"], k) {(k): v}
 		for k, v in input if k == "deprecated" {
 			deprecated: (#AuthoredEventDeprecation & {
