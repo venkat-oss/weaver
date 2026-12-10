@@ -34,7 +34,15 @@ that packaging neither creates nor changes the destination.
 
 Use `--projection-only` to examine the direct CUE result without adding
 native CLI passes. Use `--require-native` to return exit 3 while the release
-gate is incomplete. The evidence includes native binary, CUE executable, and
+gate is incomplete. Passing requires all 38 actual native outcomes, the
+same executable in both native and legacy lanes, and
+`--require-enum-boundary-evidence`. The duplicate member-ID row uses a
+check-only authored CUE projection to match both stock findings from the
+original YAML. It does not claim identical resolution stages or raw warning
+streams. The same source is still rejected by strict import and canonical
+check and package, even with policies skipped, with no new or clobbered
+artifacts. That separate proof is required, not a substitute for matching
+the findings. The evidence includes native binary, CUE executable, and
 proof-source digests. Mapped cases are not a claim of general stock parity
 or dependency retirement.
 

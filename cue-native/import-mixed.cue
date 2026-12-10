@@ -7,15 +7,41 @@ import (
 	"strings"
 )
 
+// V1 structured attribute deprecations may omit their note. Keep the
+// authored shape in the sidecar and use stock defaults in V2 projections.
+// The old text shorthand emits an unsupported "unspecified" wire reason
+// in stock V1 attribute conversion, so this importer rejects it.
+#LegacyAttributeDeprecation: {
+	reason:     "renamed"
+	renamed_to: string & !=""
+	note?:      string
+} | {
+	reason: "obsoleted" | "uncategorized"
+	note?:  string
+}
+#NormalizeLegacyAttributeDeprecation: {
+	input: #LegacyAttributeDeprecation
+	value: #V2Deprecation & {reason: input.reason}
+	if input.reason == "renamed" {
+		value: renamed_to: input.renamed_to
+	}
+	for k, v in input if k == "note" {value: note: v}
+	if input.reason != "renamed" && input.note == _|_ {
+		let notes = {obsoleted: "Obsoleted.", uncategorized: "Uncategorized."}
+		value: note: notes[input.reason]
+	}
+}
+
 // Scoped local definitions, base signals, and one public group extension.
 // A V1 group identifier is not a published V2 group identifier.
 #LegacyAttribute: {
-	id:        string & !=""
-	type:      #ScalarType | #ArrayType | #EnumType
-	stability: "stable" | "development"
-	brief:     string & !=""
-	note?:     string
-	role?:     #LegacyAttributeRole
+	id:          string & !=""
+	type:        #NamedAttributeType | #EnumType
+	stability:   #V2SignalStability
+	brief:       string & !=""
+	note?:       string
+	deprecated?: #LegacyAttributeDeprecation
+	role?:       #LegacyAttributeRole
 	examples?: (#TypedAttributeExamples & {kind: type}).value
 }
 #LegacyGroupBase: {
@@ -46,6 +72,21 @@ import (
 	note?:              string
 	examples?:          #Examples
 }
+// Reference-only groups with no public visibility are V1 inheritance helpers.
+// Keep their exact raw IDs in the internal group graph. Source-only metadata is
+// retained in the authored sidecar, not turned into a public group declaration.
+#LegacyPrivateHelper: {
+	id: string & !=""
+	type: "attribute_group"
+	brief: string & !=""
+	note?: string
+	stability?: #V2SignalStability
+	extends?: string & !=""
+	attributes: *[] | [...{
+		#MixedGroupAttributeRef
+		brief?: string & !=""
+	}]
+}
 #LegacyPublicGroupHeader: {
 	#LegacyGroupBase
 	type:        "attribute_group"
@@ -64,6 +105,7 @@ import (
 #LegacyPublicAttributeGroup: #LegacyPublicGroupDefinition | #LegacyPublicGroupExtension
 #LegacyMetricGroup: {
 	#LegacyGroupBase
+	extends?: string & !=""
 	type:         "metric"
 	annotations?: #MetricPolicyAnnotations
 	entity_associations?: [...string & !=""]
@@ -71,12 +113,7 @@ import (
 	metric_name: string & !=""
 	instrument:  #Instrument
 	unit:        string & !=""
-	attributes: *[] | [...{
-		ref:               string & !=""
-		requirement_level: #Requirement
-		note?:             string
-		examples?:         #Examples
-	}]
+	attributes: *[] | [...#LegacyAttributeReference]
 }
 #MixedAttributeReference: {
 	ref:               string & !=""
@@ -88,22 +125,37 @@ import (
 	#MixedAttributeReference
 	sampling_relevant?: bool
 }
+
+// V1 permits omission at the use site. Do not default here: an inherited
+// explicit requirement may still apply. The shared binder resolves defaults.
+#LegacyAttributeReference: {
+	ref:                string & !=""
+	requirement_level?: #Requirement
+	note?:              string
+	examples?:          #Examples
+}
+#LegacySpanAttributeReference: {
+	#LegacyAttributeReference
+	sampling_relevant?: bool
+}
 #LegacySpanGroup: {
 	#LegacyGroupBase
+	extends?: string & !=""
 	type:               "span"
 	span_kind:          #SpanKind
 	name?:              string
 	note?:              string
 	requirement_level?: #SignalRequirement
-	attributes: *[] | [...#MixedSpanAttributeReference]
+	attributes: *[] | [...#LegacySpanAttributeReference]
 }
 #LegacyEventGroup: {
 	#LegacyGroupBase
+	extends?: string & !=""
 	type:               "event"
 	name:               string & !=""
 	note?:              string
 	requirement_level?: #SignalRequirement
-	attributes: *[] | [...#MixedAttributeReference]
+	attributes: *[] | [...#LegacyAttributeReference]
 }
 
 // V1 roles, not requirements or attribute names, declare identity. A role
@@ -159,7 +211,7 @@ import (
 	identity: [for binding in bindings if binding.isIdentifying {binding.identityRef}]
 	description: [for binding in bindings if !binding.isIdentifying {binding.projected}]
 }
-#LegacyGroup: *#LegacyAttributeGroup | #LegacyPublicAttributeGroup | #LegacyMetricGroup | #LegacySpanGroup | #LegacyEventGroup | #LegacyEntityGroup
+#LegacyGroup: *#LegacyAttributeGroup | #LegacyPublicAttributeGroup | *#LegacyPrivateHelper | #LegacyMetricGroup | #LegacySpanGroup | #LegacyEventGroup | #LegacyEntityGroup
 #LegacySource: {
 	file_format?: "definition/1"
 	groups: [#LegacyGroup, ...#LegacyGroup]
@@ -289,6 +341,38 @@ _legacyPublicGroups: {
 		(rawGroup.id): input.validated.groups[i] & #LegacyPublicAttributeGroup
 	}
 }
+_legacyPrivateHelpers: {
+	for input in _mixedInputs
+	for field, groups in input.definition if field == "groups"
+	for i, group in groups if group.type == "attribute_group" {
+		let helper = input.validated.groups[i] & #LegacyPrivateHelper
+		if helper != _|_ {
+			(helper.id): helper
+		}
+	}
+}
+if len(_legacyPrivateHelpers) > 0 && !_mixedRetainsAuthoredSources {
+	_mixedPrivateHelperLoss: error("V1 private helper metadata is source-only; rerun with --with-sources")
+}
+#LegacyPrivateGroupInclusion: {
+	rawParent: string
+	if list.Contains([for id, _ in _legacyPrivateHelpers {id}], rawParent) {
+		value: {ref_group: rawParent}
+	}
+	if !list.Contains([for id, _ in _legacyPrivateHelpers {id}], rawParent) {
+		value: error("unresolved V1 private attribute helper \(rawParent)")
+	}
+}
+#LegacyPrivateSignalEntries: {
+	signal: {...}
+	inlineKeys: [for attr in signal.attributes {attr.ref}] & list.UniqueItems()
+	value: list.Concat([
+		[for k, parent in signal if k == "extends" {
+			(#LegacyPrivateGroupInclusion & {rawParent: parent}).value
+		}],
+		[for i, key in inlineKeys if key != "" {signal.attributes[i]}],
+	])
+}
 #LegacyParentGroupInclusion: {
 	children:  _
 	rawParent: string
@@ -316,7 +400,10 @@ _normalizedSources: [
 				for group in file.groups if group.type == "attribute_group"
 				for attribute in group.attributes for field, id in attribute if field == "id" {
 					key: id
-					for k, v in attribute if k != "id" && k != "requirement_level" && k != "role" {(k): v}
+					for k, v in attribute if k != "id" && k != "requirement_level" && k != "role" && k != "deprecated" {(k): v}
+					for k, v in attribute if k == "deprecated" {
+						deprecated: (#NormalizeLegacyAttributeDeprecation & {input: v}).value
+					}
 				},
 			]
 			attribute_groups: list.Concat([[
@@ -337,6 +424,15 @@ _normalizedSources: [
 							for k, _ in attribute if k == "ref" {attribute}
 						}],
 					])
+				},
+			], [
+				for group in file.groups if group.type == "attribute_group"
+				if list.Contains([for id, _ in _legacyPrivateHelpers {id}], group.id) {
+					let helper = _legacyPrivateHelpers[group.id]
+					id: helper.id
+					visibility: "internal"
+					retain_legacy_catalog: true
+					attributes: (#LegacyPrivateSignalEntries & {signal: helper}).value
 				},
 			], [
 				for entity in file.groups if entity.type == "entity"
@@ -364,7 +460,11 @@ _normalizedSources: [
 			metrics: [
 				for group in file.groups if group.type == "metric" {
 					name: group.metric_name
-					for k, v in group if k != "id" && k != "type" && k != "metric_name" {(k): v}
+					for k, v in group if k != "id" && k != "type" && k != "metric_name" && k != "extends" && k != "attributes" {(k): v}
+					if group.extends != _|_ {
+						attributes: (#LegacyPrivateSignalEntries & {signal: group}).value
+					}
+					if group.extends == _|_ {attributes: group.attributes}
 				},
 			]
 			spans: [
@@ -374,13 +474,15 @@ _normalizedSources: [
 					type: strings.TrimPrefix(group.id, "span.")
 					kind: group.span_kind
 					name: {for k, v in group if k == "name" {note: v}}
-					for k, v in group if k != "id" && k != "type" && k != "span_kind" && k != "name" {(k): v}
+					for k, v in group if k != "id" && k != "type" && k != "span_kind" && k != "name" && k != "extends" && k != "attributes" {(k): v}
+					if group.extends == _|_ {attributes: group.attributes}
 				},
 			]
 			events: [
 				for group in file.groups if group.type == "event" {
 					// Event identity is the authored name, never the group ID.
-					for k, v in group if k != "id" && k != "type" {(k): v}
+					for k, v in group if k != "id" && k != "type" && k != "extends" && k != "attributes" {(k): v}
+					if group.extends == _|_ {attributes: group.attributes}
 				},
 			]
 		}
@@ -393,6 +495,25 @@ source: {
 	file_format: "definition/2"
 	for k, _ in #V2Source if k != "file_format" {
 		(k): list.Concat([for entry in _normalizedSources {entry[k]}])
+	}
+}
+
+// The mixed V1 ingress carries ordered inherited bindings into the shared
+// resolver. The ordinary V2 source grammar is not widened by this adapter.
+registry: {
+	for input in _mixedInputs
+	for field, groups in input.definition if field == "groups"
+	for i, original in groups if original.type == "span" || original.type == "event"
+	for k, _ in original if k == "extends" {
+		let originalSignal = input.validated.groups[i]
+		let decl = originalSignal
+		let entries = (#LegacyPrivateSignalEntries & {signal: decl}).value
+		if original.type == "span" {
+			spans: (strings.TrimPrefix(originalSignal.id, "span.")): attribute_entries: entries
+		}
+		if original.type == "event" {
+			events: (originalSignal.name): attribute_entries: entries
+		}
 	}
 }
 

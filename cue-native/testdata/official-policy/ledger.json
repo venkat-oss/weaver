@@ -142,7 +142,7 @@
       "status": 1,
       "findings": 2,
       "diagnostic_rows": 3,
-      "native_mapping": "unported"
+      "native_mapping": "native_authored_enum_id_diagnostics"
     },
     {
       "id": "naming_conventions/enum_member_value_collision",

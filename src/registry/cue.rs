@@ -376,17 +376,7 @@ impl CueRegistry {
         if let Some(policy) = &self.policy {
             let findings: Vec<PolicyFinding> = self.export("packageFindings")?;
             if !findings.is_empty() {
-                return Err(DiagnosticMessages::new(
-                    findings
-                        .into_iter()
-                        .map(|finding| {
-                            DiagnosticMessage::new(weaver_checker::Error::PolicyViolation {
-                                provenance: policy.display().to_string(),
-                                violation: Box::new(finding),
-                            })
-                        })
-                        .collect(),
-                ));
+                return Err(policy_findings(findings, &policy.display().to_string()));
             }
         }
         let UnmatchedDependencySelectors { metrics, events } =
@@ -406,6 +396,111 @@ impl CueRegistry {
                     .collect(),
             )
         }))
+    }
+}
+
+fn policy_findings(findings: Vec<PolicyFinding>, provenance: &str) -> DiagnosticMessages {
+    DiagnosticMessages::new(
+        findings
+            .into_iter()
+            .map(|finding| {
+                DiagnosticMessage::new(weaver_checker::Error::PolicyViolation {
+                    provenance: provenance.to_owned(),
+                    violation: Box::new(finding),
+                })
+            })
+            .collect(),
+    )
+}
+
+/// Check a scoped authored definition, without producing a canonical registry.
+pub(crate) fn check_authored_enum(path: &Path) -> Result<(), DiagnosticMessages> {
+    if !matches!(
+        path.extension().and_then(|ext| ext.to_str()),
+        Some("yaml" | "yml")
+    ) || !fs::symlink_metadata(path).map_err(cue_error)?.is_file()
+    {
+        return Err(cue_error("expected one regular YAML definition file"));
+    }
+    let staging = tempfile::tempdir().map_err(cue_error)?;
+    let source = staging.path().join("definition.yaml");
+    let generated = staging.path().join("source_data.cue");
+    let bytes = fs::read(path).map_err(cue_error)?;
+    // CUE unification permits repeated identical fields. Do not let that
+    // normalize duplicate YAML mapping keys before checking the original.
+    let mut options = serde_saphyr::Options::default();
+    options.duplicate_keys = serde_saphyr::DuplicateKeyPolicy::Error;
+    options.merge_keys = serde_saphyr::MergeKeyPolicy::Error;
+    options.reject_unsupported_tags = true;
+    let envelope: serde_json::Value =
+        serde_saphyr::from_slice_with_options(&bytes, options).map_err(cue_error)?;
+    // Select entire enum-only documents, not an enum subset of a document
+    // whose other definitions we cannot qualify in this mode. CUE validates
+    // all the definition fields from the original YAML below.
+    if !envelope
+        .get("attributes")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|attrs| {
+            !attrs.is_empty()
+                && attrs
+                    .iter()
+                    .all(|attr| attr.get("type").is_some_and(serde_json::Value::is_object))
+        })
+    {
+        return Err(cue_error(
+            "authored enum check requires an enum-only definition",
+        ));
+    }
+    fs::write(&source, bytes).map_err(cue_error)?;
+    // Decode YAML data, never evaluate user-provided CUE in the authoring lane.
+    // --list keeps a multi-document file distinguishable from one definition.
+    let converted = Command::new("cue")
+        .args([
+            "import",
+            "-p",
+            "registry",
+            "--list",
+            "-l",
+            "authoredEnumDocuments:",
+            "yaml:",
+        ])
+        .arg(source)
+        .arg("-o")
+        .arg(&generated)
+        .output()
+        .map_err(cue_error)?;
+    if !converted.status.success() {
+        return Err(cue_error(format!(
+            "could not decode authored enum YAML ({}): {}",
+            converted.status,
+            String::from_utf8_lossy(&converted.stderr).trim()
+        )));
+    }
+    let registry = CueRegistry::snapshot(
+        &[generated],
+        None,
+        &[
+            (
+                "package_policy.cue",
+                include_str!("../../cue-native/package-policy.cue"),
+            ),
+            (
+                "authored_enum_policy.cue",
+                include_str!("../../cue-native/authored-enum-policy.cue"),
+            ),
+        ],
+    )?;
+    // Export the whole result to force concreteness of every declaration.
+    // The validated authoring document remains private, including on failure.
+    #[derive(Deserialize)]
+    struct CheckResult {
+        findings: Vec<PolicyFinding>,
+    }
+    let CheckResult { findings } = registry.export("authoredEnumCheck")?;
+    if findings.is_empty() {
+        Ok(())
+    } else {
+        Err(policy_findings(findings, "cue-authored-enum"))
     }
 }
 

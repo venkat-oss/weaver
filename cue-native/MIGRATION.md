@@ -31,6 +31,15 @@ their semantic-convention decisions to CUE where they actually consume them.
 
 ## Shared model foundation
 
+The official locked policy corpus includes one duplicate enum-ID case.
+`registry check --v2 --cue-authoring-enum-file model.yaml` accepts only an
+enum-only V2 definition and checks the authored member occurrences. It
+does not build or publish a registry. Canonical import, check, and package
+still reject non-unique member IDs before writing; the check-only result
+allows comparison with stock's two late findings without weakening that
+type invariant. External Rego policies and wider default selection are
+separate migration work.
+
 [The resolved CUE contract](MODEL.md) is shared by existing native workflows.
 Extend it for rich attributes, groups, broader dependency graphs, and
 refinements before using those features in downstream commands. Keep telemetry
@@ -68,6 +77,22 @@ error registry refuses the unresolved bindings. The metric-only annotation
 schema preserves authored `code_generation.metric_value_type` of `int`
 or `double` as well as the exclusion bit. It does not erase unresolved
 entity associations to accept a larger input.
+V1 structured attribute deprecations preserve the authored sidecar and
+materialize typed notes, including stock defaults. The old text shorthand
+which stock converts to `unspecified` is refused rather than coerced into
+a different reason. Unmodified Android definitions qualify this path.
+V1 reference-only private attribute groups can supply inherited metric,
+span, and event bindings through the same ordered CUE group resolver.
+The private group itself is never published; its catalog variants retain
+their semantic values even when not referenced by a published signal.
+Unmodified CLI/process/error files qualify real span inheritance. This
+does not implement same-kind span inheritance or public-to-private extends.
+Omitted V1 metric, span, and event binding requirements stay absent in
+the authored input. The shared binder applies inheritance before materializing
+the effective `recommended` default. This is tested against stock on the
+scoped mixed-signal case; the original SignalR model is not qualified for
+native use because the authoring evaluator has not completed within its test
+budget.
 Unsupported legacy constructs fail rather than being dropped. The V2 importer
 recognizes the obsolete entity identity `requirement_level` field, but follows
 stock's effective semantics: an identity is always required, and the public

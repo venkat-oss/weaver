@@ -21,6 +21,7 @@ qualify_association = run_path(str(Path(__file__).with_name("association_resolut
 _enum_boundary = run_path(str(Path(__file__).with_name("enum_id_boundary_evidence.py")))
 qualify_enum_boundary = _enum_boundary["qualify_enum_boundary"]
 ENUM_BOUNDARY_CASE = _enum_boundary["CASE_ID"]
+ENUM_AUTHORING_MAPPING = "native_authored_enum_id_diagnostics"
 
 
 def require(condition, message):
@@ -254,6 +255,51 @@ NATIVE_POLICIES = {
     },
 }
 NATIVE_MAPPINGS = {case: name for name, group in NATIVE_POLICIES.items() for case in group["cases"]}
+NATIVE_MAPPINGS[ENUM_BOUNDARY_CASE] = ENUM_AUTHORING_MAPPING
+
+
+def qualify_authored_enum(row, binary, cue, corpus, fixture, evidence):
+    """Compare findings on untouched source, without requesting a canonical artifact."""
+    require(row["id"] == ENUM_BOUNDARY_CASE and row["stage"] == "policy"
+            and row["status"] == 1 and row["findings"] == 2,
+            "locked authored enum outcome changed")
+    target = evidence / row["id"]
+    tools = target / "bin"
+    tools.mkdir(parents=True)
+    (tools / "cue").symlink_to(cue)
+    model = fixture / "current/model.yaml"
+    input_digest = digest(model)
+    (target / "weaver.toml").write_text("# Deliberately empty; no host configuration.\n")
+    argv = list(map(str, [binary, "--quiet", "--config", "weaver.toml", "registry",
+                         "check", "--v2", "--cue-authoring-enum-file", model,
+                         "--diagnostic-format", "json", "--diagnostic-stdout",
+                         "--diagnostic-template", corpus / "diagnostic_templates"]))
+    env = {key: val for key, val in os.environ.items()
+           if not key.startswith("WEAVER_") and key != "UPDATE_EXPECTED"}
+    env.update(NO_COLOR="1", PATH=str(tools) + os.pathsep + os.environ.get("PATH", os.defpath))
+    result = subprocess.run(argv, cwd=target, env=env, capture_output=True, timeout=60)
+    for name in ("stdout", "stderr"):
+        (target / f"check.{name}").write_bytes(getattr(result, name))
+    (target / "process.json").write_text(json.dumps({
+        "argv": argv, "status": result.returncode, "input_sha256": input_digest,
+    }, indent=2) + "\n")
+    require(result.returncode == 1 and not result.stderr, "authored enum check outcome changed")
+    actual = json.loads(result.stdout)
+    expected = json.loads((fixture / "expected-diagnostic-output.json").read_bytes())
+    require(isinstance(actual, list) and len(actual) == len(expected) == 2,
+            "authored enum must return exactly two findings without extra diagnostics")
+    require(sorted(normalize_policy_origin(r, "cue-authored-enum") for r in actual)
+            == sorted(normalize_policy_origin(r, "current") for r in expected),
+            "authored enum finding payload drift")
+    require(digest(model) == input_digest, "authored enum source was changed")
+    require({p.name for p in target.iterdir()} ==
+            {"bin", "weaver.toml", "check.stdout", "check.stderr", "process.json"},
+            "authored enum check created an unexpected artifact")
+    return {"id": row["id"], "mapping": ENUM_AUTHORING_MAPPING, "status": "pass",
+            "enforcement": "authored_cue_diagnostic", "exit": result.returncode,
+            "findings": len(actual), "locked_input_sha256": input_digest,
+            "stdout_sha256": digest(target / "check.stdout"),
+            "stderr_sha256": digest(target / "check.stderr")}
 
 
 def qualify_native(row, binary, cue, source, corpus, fixture, evidence):
@@ -443,9 +489,10 @@ def main():
     require(Counter(row["stage"] for row in cases) == {"policy": 36, "model-rejection": 2}
             and Counter(row["status"] for row in cases) == {0: 5, 1: 33}
             and sum(row["findings"] for row in cases) == 98, "official policy outcomes changed")
-    require(all(row["native_mapping"] in {"unported", "scoped_only", *NATIVE_POLICIES}
+    exact_mappings = {*NATIVE_POLICIES, ENUM_AUTHORING_MAPPING}
+    require(all(row["native_mapping"] in {"unported", "scoped_only", *exact_mappings}
                 for row in cases), "unknown native fixture mapping")
-    require({r["id"]: r["native_mapping"] for r in cases if r["native_mapping"] in NATIVE_POLICIES}
+    require({r["id"]: r["native_mapping"] for r in cases if r["native_mapping"] in exact_mappings}
             == NATIVE_MAPPINGS, "native fixture mappings must be complete and exact")
 
     stock = executable(options.stock)
@@ -460,7 +507,7 @@ def main():
         name: digest(source / name)
         for name in ("registry.cue", "import-v2.cue", "materialized.cue", "package-policy.cue",
                      "policy-baseline.cue", "association_resolution_evidence.py",
-                     "enum_id_boundary_evidence.py")
+                     "enum_id_boundary_evidence.py", "authored-enum-policy.cue")
     }
     evidence = options.evidence.resolve()
     evidence.mkdir(parents=True)
@@ -501,9 +548,12 @@ def main():
             qualify_association(row, stock, native_binary, native_cue, corpus,
                                 discovered[row["id"]], evidence / "native")
             if native_cue and row["native_mapping"] == "native_typed_association_resolution"
+            else qualify_authored_enum(row, native_binary, native_cue, corpus,
+                                       discovered[row["id"]], evidence / "native")
+            if native_binary and row["native_mapping"] == ENUM_AUTHORING_MAPPING
             else qualify_native(row, native_binary, native_cue, source, corpus,
                                 discovered[row["id"]], evidence / "native")
-            if native_cue and row["id"] in NATIVE_MAPPINGS
+            if native_cue and row["native_mapping"] in NATIVE_POLICIES
             else {"id": row["id"], "mapping": row["native_mapping"], "status": "not_run"}
             for row in cases
         ]
@@ -514,12 +564,15 @@ def main():
             native_case, = [r for r in native if r["id"] == ENUM_BOUNDARY_CASE]
             require(stock_case["stage"] == "policy" and stock_case["exit"] == 1
                     and stock_case["findings"] == 2 and stock_case == legacy_case
-                    and native_case["status"] == "not_run",
-                    "enum ID boundary must remain separate from native policy parity")
+                    and native_case["status"] == "pass"
+                    and native_case["enforcement"] == "authored_cue_diagnostic",
+                    "require both verified authored findings and independent enum boundary proof")
             boundary = qualify_enum_boundary(
                 native_cue, native_binary, source, discovered[ENUM_BOUNDARY_CASE],
                 evidence / "enum-id-boundary", stock_case, legacy_case,
             )
+            require(boundary["locked_input_sha256"] == native_case["locked_input_sha256"],
+                    "strict refusal and authored check must use the same pinned input")
         if native_cue:
             require((not native_binary or digest(native_binary) == native_hash) and digest(native_cue) == cue_hash,
                     "native binary or CUE executable changed during qualification")
@@ -527,6 +580,8 @@ def main():
                     "native CUE proof source changed during qualification")
         require(tree(corpus) == initial, "locked archive files changed or unexpected artifacts were written")
     passed = sum(row["status"] == "pass" for row in native)
+    gate = ("passed" if passed == len(cases) and boundary
+            and matches["current_legacy"]["binary_sha256"] == native_hash else "blocked")
     result = {
         "schema_version": 1, "corpus_commit": ledger["corpus_commit"], "archive_sha256": archive_hash,
         "case_count": len(case_ids), "lanes": matches, "native": native,
@@ -534,7 +589,7 @@ def main():
             "binary_sha256": native_hash, "cue_sha256": cue_hash,
             "source_sha256": proof_source_hashes,
         } if native_cue else None,
-        "native_release_gate": "blocked",
+        "native_release_gate": gate,
     }
     if boundary:
         result["enum_id_boundary"] = boundary
@@ -542,8 +597,9 @@ def main():
     print("Stock policy oracle: 38 cases, 36 policy outcomes, 2 model rejections, 98 findings.")
     if options.projection_only:
         print(f"CUE projection only: {sum(row['status'] == 'projection_only' for row in native)} mapped cases.")
-    print(f"Native gate BLOCKED: {passed} of 38 cases passed natively; scoped slices are not full parity.")
-    return 3 if options.require_native else 0
+    print(f"Official native policy gate {gate.upper()}: {passed} of 38 case outcomes; "
+          "this gate does not attest to general compatibility or engine retirement.")
+    return 3 if options.require_native and gate != "passed" else 0
 
 
 if __name__ == "__main__":

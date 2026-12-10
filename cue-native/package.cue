@@ -67,6 +67,15 @@ _baseRows: {
 }
 
 _groupUseRows: (#SignalCatalogRows & {signals: _publicAttributeGroups}).rows
+_legacyHelperCatalogRows: (#SignalCatalogRows & {
+	signals: {
+		for k, groups in resolvedRegistry if k == "attribute_groups"
+		for groupID, group in groups
+		for field, _ in group.declaration if field == "retain_legacy_catalog" {
+			(groupID): attributes: group.attributes
+		}
+	}
+}).rows
 // Freeze the typed refinement projection before catalog key generation.
 // CUE 0.17.1 can panic when a computed attribute overlay crosses the
 // catalog's nested structural iteration without materialization.
@@ -138,7 +147,7 @@ _entries: {
 	for _, a in _baseRows {((#CatalogKey & {row: a}).key): a}
 	for a in _spanLinkCatalogRows {((#CatalogKey & {row: a}).key): a}
 	for a in _entityRefinementIdentityRows {((#CatalogKey & {row: a}).key): a}
-	for groups in [_useRows, _spanUseRows, _spanRefinementUseRows, _eventUseRows, _eventRefinementUseRows, _entityUseRows, _entityRefinementUseRows, _groupUseRows, _metricRefinementUseRows] for _, rows in groups {
+	for groups in [_useRows, _spanUseRows, _spanRefinementUseRows, _eventUseRows, _eventRefinementUseRows, _entityUseRows, _entityRefinementUseRows, _groupUseRows, _legacyHelperCatalogRows, _metricRefinementUseRows] for _, rows in groups {
 		for _, a in rows {((#CatalogKey & {row: a}).key): a}
 	}
 }

@@ -79,9 +79,9 @@ import (
 	note?:       string
 	deprecated?: #V2Deprecation
 }
-#EnumType: {
-	members: [...#EnumMember]
-	_memberIDs: [for member in members {member.id}] & list.UniqueItems()
+#AuthoredEnumType: {members: [...#EnumMember]}
+#EnumType: Authored=#AuthoredEnumType & {
+	_memberIDs: [for member in Authored.members {member.id}] & list.UniqueItems()
 }
 #AttributeType: #NamedAttributeType | #EnumType
 
@@ -262,6 +262,9 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 #AttributeGroup: {
 	visibility: "internal"
 	attributes: *[] | #GroupEntries
+	// V1 packages retain catalog variants from private inheritance helpers
+	// even when no public signal binds that intermediate projection.
+	retain_legacy_catalog?: true
 } | {
 	visibility: "public"
 	attributes: *[] | #GroupEntries
@@ -402,6 +405,8 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 }
 
 #Span: {
+	attribute_entries?: #SpanGroupEntries
+	if attribute_entries != _|_ {attributes: close({})}
 	deprecated?:  #V2Deprecation
 	annotations?: #SpanPolicyAnnotations
 	#HasAssociations
@@ -416,6 +421,8 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 }
 
 #Event: {
+	attribute_entries?: #GroupEntries
+	if attribute_entries != _|_ {attributes: close({})}
 	deprecated?:  #V2Deprecation
 	annotations?: #EventAnnotations
 	#HasAssociations
@@ -2330,13 +2337,23 @@ _semanticSpans: {
 	for spanType, span in registry.spans {
 		(spanType): {
 			type: spanType
-			for k, v in span if !list.Contains(["name", "attributes", "links", "requirement_level", "entity_associations"], k) {(k): v}
+			for k, v in span if !list.Contains(["name", "attributes", "attribute_entries", "links", "requirement_level", "entity_associations"], k) {(k): v}
 			requirement_level: *"recommended" | #SignalRequirement
 			for k, v in span if k == "requirement_level" {(k): v}
 			for k, refs in span if k == "entity_associations" {
 				entity_associations: (#ResolveAssociations & {input: refs}).value
 			}
 			let bound = {
+				if span.attribute_entries != _|_ {
+					let expansion = (#ExpandEntries & {
+						consumer: "span.\(spanType)"
+						available: _groupsForInclusion
+						public: true
+						selfExcluded: (#IsExcluded & {input: span}).value
+						entries: span.attribute_entries
+					}).result
+					(#BindGroupUse & {references: expansion.rows, consumer: spanType}).value
+				}
 				for attributeKey, use in span.attributes {
 					(attributeKey): {
 						(#ResolveAttribute & {
@@ -2493,7 +2510,7 @@ _semanticEvents: {
 	for eventName, event in registry.events {
 		(eventName): {
 			name: eventName
-			for k, v in event if !list.Contains(["attributes", "requirement_level", "entity_associations", "deprecated"], k) {(k): v}
+			for k, v in event if !list.Contains(["attributes", "attribute_entries", "requirement_level", "entity_associations", "deprecated"], k) {(k): v}
 			for k, v in event if k == "deprecated" {
 				deprecated: (#AuthoredEventDeprecation & {id: eventName, targets: _localEventNames, input: v}).value
 			}
@@ -2503,6 +2520,16 @@ _semanticEvents: {
 				entity_associations: (#ResolveAssociations & {input: refs}).value
 			}
 			attributes: {
+				if event.attribute_entries != _|_ {
+					let expansion = (#ExpandEntries & {
+						consumer: "event.\(eventName)"
+						available: _groupsForInclusion
+						public: true
+						selfExcluded: (#IsExcluded & {input: event}).value
+						entries: event.attribute_entries
+					}).result
+					(#BindGroupUse & {references: expansion.rows, consumer: eventName}).value
+				}
 				for attributeKey, use in event.attributes {
 					(attributeKey): (#ResolveAttribute & {base: _effectiveAttributes[attributeKey], key: attributeKey, ref: use}).value
 				}
@@ -3118,6 +3145,8 @@ publication?: #Publication
 	}
 	external_attribute_groups?: [#SchemaURL]: [string]: [string]: #ResolvedAttributeUse
 	metric_attribute_entries?: [string]: #GroupEntries
+	span_attribute_entries?: [string]: #SpanGroupEntries
+	event_attribute_entries?: [string]: #GroupEntries
 	span_link_declarations?: [string]: [...#SpanLink]
 	selected_event_parent?: {
 		pin:       #EventParentPin
@@ -3345,6 +3374,12 @@ resolvedRegistry: #ResolvedRegistry & {
 			for metricName in _orderedMetricNames {(metricName): registry.metrics[metricName].attribute_entries}
 		}
 	}
+	let orderedSpans = {for name, span in registry.spans
+		for k, v in span if k == "attribute_entries" {(name): v}}
+	if len(orderedSpans) > 0 {span_attribute_entries: orderedSpans}
+	let orderedEvents = {for name, event in registry.events
+		for k, v in event if k == "attribute_entries" {(name): v}}
+	if len(orderedEvents) > 0 {event_attribute_entries: orderedEvents}
 	if len(_groupProviders) > 0 {
 		external_attribute_groups: {
 			for provider in _groupProviders {(provider.schema_url): (provider.group): provider.attributes}

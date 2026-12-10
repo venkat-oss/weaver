@@ -63,14 +63,16 @@ before creating or replacing package files. The two locked missing-rename
 cases likewise match the stock resolver-stage refusal with policy disabled,
 with unchanged preexisting package files. Stock warning streams are kept
 separately from finding parity.
-The untouched duplicate enum member ID case is a deliberate stage difference,
-not an exact native pass. Stock emits two late policy findings. The CUE type
-rejects the duplicate during import and before publication even when policies
-are disabled; a unique-ID control preserves both members. See
-`test-official-enum-id-boundary.sh`. The qualifier can retain the raw CLI
-probes separately using `--require-enum-boundary-evidence` with
-`--current-legacy` and `--native`. Successful structural evidence does not
-advance the native count or unblock the exact corpus gate.
+The untouched duplicate enum member ID case has two independent checks.
+The authored enum checker reproduces both stock finding payloads from the
+original YAML without asserting identical diagnostics or execution stages.
+Strict import and canonical check and package reject the duplicate even
+with policies disabled; a unique-ID control preserves both members. See
+`test-official-enum-id-boundary.sh`. Report the authored finding match and
+the strict refusal separately, and require both with `--require-native
+--require-enum-boundary-evidence` and the same executable supplied for
+`--current-legacy` and `--native`. The official policy gate is distinct
+from compatibility with arbitrary registries, policies and templates.
 The canonical attribute-level contract retains explained requirements.
 Stability exempts both opt-in forms; the pinned compatibility rule distinguishes
 the literal form from explained opt-in. A row counts only
@@ -137,3 +139,18 @@ This keeps the exact input paths and raw native streams in the receipt.
 Typed refusal must produce no CUE output; timeout, process failure, or
 unrelated errors are not accepted as valid refusal. Even successful ingress
 is only a first stage, not whole-tree publication or runtime parity.
+
+`test-locked-stock-graph.sh` records pristine stock package behavior and
+exact same-candidate legacy graph output. It verifies owner readback from
+the selected closure, authored direct edge order, and negative artifact
+behavior. The staged CUE graph test consumes independent package headers
+and verifies the original and selected graph closures; it does not yet
+bind dependency symbols to canonical payloads through the production
+CLI. Keep those results separate.
+
+`qualify-distribution-runtime.py` verifies an explicitly pinned host
+Weaver/CUE pair after staging the binaries in a clean runtime environment.
+It tests publishing with CUE, pre-artifact refusal without CUE, and
+pre-artifact refusal with a deliberately incompatible sentinel. It does
+not claim installer, container image, other architecture, or historical
+CUE-version compatibility.

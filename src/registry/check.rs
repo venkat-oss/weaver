@@ -2,7 +2,7 @@
 
 //! Check a semantic convention registry.
 
-use crate::registry::cue::{cue_error, guard_cue_registry, CueRegistry};
+use crate::registry::cue::{check_authored_enum, cue_error, guard_cue_registry, CueRegistry};
 use crate::registry::{load_config, PolicyArgs, RegistryArgs};
 use crate::weaver::WeaverEngine;
 use crate::{DiagnosticArgs, ExitDirectives};
@@ -33,6 +33,10 @@ pub struct RegistryCheckArgs {
     #[config]
     cue_file: Option<Vec<PathBuf>>,
 
+    /// Check enum member collisions in one authored V2 enum-only YAML definition.
+    #[arg(long, conflicts_with_all = ["registry", "baseline_registry", "cue_file", "cue_policy_file", "cue_baseline_file"])]
+    cue_authoring_enum_file: Option<PathBuf>,
+
     /// Separate baseline CUE registry source for span removal checks.
     #[arg(long, conflicts_with = "baseline_registry")]
     #[config]
@@ -61,6 +65,34 @@ pub(crate) fn command(
     vdir_loader: &VirtualDirectoryLoader,
 ) -> Result<ExitDirectives, DiagnosticMessages> {
     let cmd_config = load_config(args, cfg)?;
+    if let Some(path) = &args.cue_authoring_enum_file {
+        if cmd_config.config.cue_file.is_some()
+            || cmd_config.config.cue_policy_file.is_some()
+            || cmd_config.config.cue_baseline_file.is_some()
+            || cmd_config.registry.follow_symlinks
+            || cmd_config.registry.include_unreferenced
+        {
+            return Err(cue_error(
+                "authored enum check does not accept registry, baseline, or custom policy options",
+            ));
+        }
+        // A fixed built-in policy is active for this lane; validate the same
+        // policy restrictions as the strict CUE registry path.
+        guard_cue_registry(
+            std::slice::from_ref(path),
+            Some(path),
+            cmd_config.registry.v2,
+            &cmd_config.policy,
+            &args.registry,
+            &args.policy,
+            cfg,
+        )?;
+        check_authored_enum(path)?;
+        return Ok(ExitDirectives {
+            exit_code: 0,
+            warnings: None,
+        });
+    }
     if let Some(files) = &cmd_config.config.cue_file {
         if args.baseline_registry.is_some() {
             return Err(cue_error("CUE check does not support baseline comparison"));
@@ -248,6 +280,7 @@ mod tests {
                     },
                     baseline_registry: None,
                     cue_file: None,
+                    cue_authoring_enum_file: None,
                     cue_policy_file: None,
                     cue_baseline_file: None,
                     policy: PolicyArgs {
@@ -282,6 +315,7 @@ mod tests {
                     },
                     baseline_registry: None,
                     cue_file: None,
+                    cue_authoring_enum_file: None,
                     cue_policy_file: None,
                     cue_baseline_file: None,
                     policy: PolicyArgs {
@@ -310,6 +344,7 @@ mod tests {
                 },
                 baseline_registry: None,
                 cue_file: None,
+                cue_authoring_enum_file: None,
                 cue_policy_file: None,
                 cue_baseline_file: None,
                 policy: PolicyArgs {
@@ -350,6 +385,7 @@ mod tests {
                 },
                 baseline_registry: None,
                 cue_file: None,
+                cue_authoring_enum_file: None,
                 cue_policy_file: None,
                 cue_baseline_file: None,
                 policy: PolicyArgs {
@@ -394,6 +430,7 @@ mod tests {
                 },
                 baseline_registry: None,
                 cue_file: None,
+                cue_authoring_enum_file: None,
                 cue_policy_file: None,
                 cue_baseline_file: None,
                 policy: PolicyArgs {
@@ -437,6 +474,7 @@ mod tests {
                     ..Default::default()
                 },
                 cue_file: None,
+                cue_authoring_enum_file: None,
                 cue_policy_file: None,
                 cue_baseline_file: None,
                 baseline_registry: Some(VirtualDirectoryPath::LocalFolder {
@@ -481,6 +519,7 @@ mod tests {
                 },
                 baseline_registry: None,
                 cue_file: None,
+                cue_authoring_enum_file: None,
                 cue_policy_file: None,
                 cue_baseline_file: None,
                 policy: PolicyArgs {
@@ -520,6 +559,7 @@ mod tests {
                 },
                 baseline_registry: None,
                 cue_file: None,
+                    cue_authoring_enum_file: None,
                 cue_policy_file: None,
                     cue_baseline_file: None,
                 policy: PolicyArgs {
