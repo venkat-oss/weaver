@@ -2161,8 +2161,37 @@ _semanticSpanRefinements: {
 	])
 }
 
+// Stock labels only nonempty member sets as enums.
+#PolicyAttributeType: #NamedAttributeType | "enum" | close({members: []})
+#PolicyAttributeTypeTag: {
+	input: #ConcreteAttributeType
+	tag:   #PolicyAttributeType
+	if (input & #NamedAttributeType) != _|_ {tag: input & #NamedAttributeType}
+	if input.members != _|_ {
+		if len(input.members) > 0 {tag: "enum"}
+		if len(input.members) == 0 {tag: {members: []}}
+	}
+}
+
+#PolicyAttributeFacts: [string]: {
+	stability: "stable" | "development"
+	type:      #PolicyAttributeType
+}
+#ProjectPolicyAttributeFacts: {
+	input: [string]: #ResolvedAttributeDefinition
+	value: #PolicyAttributeFacts & close({
+		for key, attr in input {
+			(key): {
+				stability: attr.stability
+				type: (#PolicyAttributeTypeTag & {input: attr.type}).tag
+			}
+		}
+	})
+}
+
 // Export only the effective facts that the supported baseline rules compare.
 #PolicyBaselineFacts: {
+	attributes: #PolicyAttributeFacts
 	span_types: [...string] & list.UniqueItems()
 	metrics: [string]: {
 		stability:  "stable" | "development"

@@ -11,7 +11,7 @@ their semantic-convention decisions to CUE where they actually consume them.
 | --- | --- | --- |
 | `weaver` | Rust host | Keep CLI parsing and configuration plumbing; audit defaults and diagnostics after cutover. |
 | `weaver registry` | Rust host | Keep dispatch; remove alternate execution paths only once their workflows have replacements. |
-| `weaver registry check` | Partial | CUE v2 check and scoped policy, including span removals and previously stable metric unit/instrument and non-opt-in binding additions against a separate CUE baseline. Broader comparisons and policy coverage remain. |
+| `weaver registry check` | Partial | CUE v2 check and scoped policy, including span removals and previously stable metric unit/instrument, non-opt-in binding additions, and stable local attribute type changes against a separate CUE baseline. Broader comparisons and policy coverage remain. |
 | `weaver registry generate` | Partial | CUE registry index, metric/attribute namespace pages, and a bounded stock-compatible span page tree match pinned fixtures. Richer namespace pages, examples, external generators, and template compatibility remain. |
 | `weaver registry resolve` | Legacy deprecated | Decide the retirement or compatibility path with an explicit diagnostic and package replacement. |
 | `weaver registry search` | Legacy deprecated | Decide its retirement or route it to the CUE-resolved model; do not silently drop it. |

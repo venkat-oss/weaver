@@ -5,6 +5,7 @@ package registry
 import "list"
 
 policyBaselineFacts: #PolicyBaselineFacts & {
+	attributes: (#ProjectPolicyAttributeFacts & {input: resolvedRegistry.attributes.local}).value
 	span_types: list.SortStrings([for name, _ in resolvedRegistry.spans {name}])
 	metrics: close({
 		for name, metric in resolvedRegistry.metrics {

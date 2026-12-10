@@ -226,6 +226,14 @@ bindings on a same-name, previously stable metric. This includes
 opt-in promotion and inherited or conditional additions; it is not a
 metric binding removal check.
 
+`packagePolicy: attribute_type_changes: true` reports type changes on
+same-key local attributes that were stable in the baseline. It compares
+scalar, array, any, and template tags, and transitions into or out of a
+nonempty enum. An empty enum keeps its stock diagnostic type
+`{members: []}`. Changes within a nonempty enum, removed attributes, and
+stability changes are separate compatibility rules, not covered by this
+switch. Run `test-attribute-type-baseline.sh` for stock finding parity.
+
 ## Generate and update stock-compatible span documentation
 
 Use the `cue-otel-span-markdown` target with `registry generate` to write a

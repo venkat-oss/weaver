@@ -26,6 +26,7 @@ packagePolicy: close({
 	span_removals:            *false | bool
 	metric_shape_changes:     *false | bool
 	metric_binding_additions: *false | bool
+	attribute_type_changes:   *false | bool
 	exclude: *[] | [...#MetricFindingException]
 })
 
@@ -63,6 +64,7 @@ requiredPolicyBaselineRules: [
 	if packagePolicy.span_removals {"span_removals"},
 	if packagePolicy.metric_shape_changes {"metric_shape_changes"},
 	if packagePolicy.metric_binding_additions {"metric_binding_additions"},
+	if packagePolicy.attribute_type_changes {"attribute_type_changes"},
 ]
 policyPreflight: {
 	glob_input:              policyNameGlobInput
@@ -159,6 +161,36 @@ _metricBindingAdditionFindings: [
 	},
 ]
 
+#PolicyAttributeTypeDisplay: {
+	input: #PolicyAttributeType
+	text:  string
+	if (input & string) != _|_ {text: input & string}
+	if input.members != _|_ {text: #"{"members": []}"#}
+}
+
+_attributeTypeFindings: [
+	if packagePolicy.attribute_type_changes
+	let current = (#ProjectPolicyAttributeFacts & {input: resolvedRegistry.attributes.local}).value
+	for key in list.SortStrings([for name, _ in _policyBaselineFacts.attributes {name}])
+	let prior = _policyBaselineFacts.attributes[key]
+	if prior.stability == "stable"
+	if current[key] != _|_
+	let after = current[key]
+	if json.Marshal(prior.type) != json.Marshal(after.type) {
+		let from = (#PolicyAttributeTypeDisplay & {input: prior.type}).text
+		let to = (#PolicyAttributeTypeDisplay & {input: after.type}).text
+		id:    "compatibility_stable_attribute_changed_type"
+		level: "violation"
+		context: {
+			attribute_key:           key
+			previous_attribute_type: prior.type
+			attribute_type:          after.type
+		}
+		if from == "enum" {message: "Attribute '\(key)' was enum, but has new type '\(to)'"}
+		if from != "enum" {message: "Attribute '\(key)' was '\(from)', but has new type '\(to)'"}
+	},
+]
+
 packageFindings: {
 	if _policyNameGlobReady && _policyNameGlobBound && _policy_requires_CUE_baseline {
 		list.Concat([[
@@ -181,6 +213,6 @@ packageFindings: {
 				]
 				if len(matches) != 0 {true}
 			]) == 0 {f},
-		], _spanRemovalFindings, _metricShapeFindings, _metricBindingAdditionFindings])
+		], _spanRemovalFindings, _metricShapeFindings, _metricBindingAdditionFindings, _attributeTypeFindings])
 	}
 }
