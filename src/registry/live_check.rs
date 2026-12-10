@@ -119,13 +119,17 @@ pub struct RegistryLiveCheckArgs {
     #[arg(
         long,
         requires = "cue_file",
-        conflicts_with = "cue_illegal_namespace_advice"
+        conflicts_with_all = ["cue_illegal_namespace_advice", "cue_invalid_attribute_format_advice"]
     )]
     cue_skip_live_advice: bool,
 
-    /// Enable only CUE illegal-namespace advice during replay; omit other Rego advice.
+    /// Enable CUE illegal-namespace advice during replay; do not invoke Rego.
     #[arg(long, requires = "cue_file")]
     cue_illegal_namespace_advice: bool,
+
+    /// Enable CUE invalid attribute name formatting advice for local scalar span replay.
+    #[arg(long, requires = "cue_file")]
+    cue_invalid_attribute_format_advice: bool,
 
     /// Policy parameters
     #[command(flatten)]
@@ -435,9 +439,12 @@ fn cue_replay_registry(
     let Some(files) = &args.cue_file else {
         return Ok(None);
     };
-    if !args.cue_skip_live_advice && !args.cue_illegal_namespace_advice {
+    if !args.cue_skip_live_advice
+        && !args.cue_illegal_namespace_advice
+        && !args.cue_invalid_attribute_format_advice
+    {
         return Err(cue_error(
-            "CUE replay requires --cue-skip-live-advice or --cue-illegal-namespace-advice",
+            "CUE replay requires --cue-skip-live-advice or explicit CUE advice via --cue-illegal-namespace-advice or --cue-invalid-attribute-format-advice",
         ));
     }
     guard_cue_registry(
@@ -527,10 +534,16 @@ fn cue_replay_registry(
         "live_check.cue",
         include_str!("../../cue-native/live-check.cue"),
     )];
-    if args.cue_illegal_namespace_advice {
+    if args.cue_illegal_namespace_advice || args.cue_invalid_attribute_format_advice {
         projections.push((
             "live_advice.cue",
             include_str!("../../cue-native/live-advice.cue"),
+        ));
+    }
+    if args.cue_invalid_attribute_format_advice {
+        projections.push((
+            "live_advice_format.cue",
+            include_str!("../../cue-native/live-advice-format.cue"),
         ));
     }
     let registry = CueRegistry::snapshot(files, None, &projections)?;
@@ -628,7 +641,7 @@ pub(crate) fn command(
     let mut diag_msgs = DiagnosticMessages::empty();
     let mut cue_advice_snapshot = None;
     let registry = if let Some((registry, snapshot)) = cue_registry {
-        if args.cue_illegal_namespace_advice {
+        if args.cue_illegal_namespace_advice || args.cue_invalid_attribute_format_advice {
             cue_advice_snapshot = Some(snapshot);
         }
         VersionedRegistry::V2(Box::new(registry))
@@ -751,14 +764,24 @@ pub(crate) fn command(
                 .map(|attribute| (attribute.name.as_str(), true))
                 .collect();
             snapshot.attach_live_advice_keys(&keys)?;
-            let findings: BTreeMap<String, Vec<PolicyFinding>> =
-                snapshot.export("liveAdviceByAttribute")?;
-            if !findings.keys().map(String::as_str).eq(keys.keys().copied()) {
-                return Err(cue_error(
-                    "live advice did not cover the exact replay attribute keys",
-                ));
+            for (selected, projection) in [
+                (args.cue_illegal_namespace_advice, "liveAdviceByAttribute"),
+                (
+                    args.cue_invalid_attribute_format_advice,
+                    "liveAttributeFormatAdviceByAttribute",
+                ),
+            ] {
+                if !selected {
+                    continue;
+                }
+                let findings: BTreeMap<String, Vec<PolicyFinding>> = snapshot.export(projection)?;
+                if !findings.keys().map(String::as_str).eq(keys.keys().copied()) {
+                    return Err(cue_error(
+                        "live advice did not cover the exact replay attribute keys",
+                    ));
+                }
+                live_checker.add_advisor(Box::new(CueReplayAdvisor(findings)));
             }
-            live_checker.add_advisor(Box::new(CueReplayAdvisor(findings)));
         }
         Box::new(samples.into_iter())
     } else {
