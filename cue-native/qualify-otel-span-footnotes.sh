@@ -48,10 +48,18 @@ done
     --v2 --skip-policies --cue-file "$tmp/registry.cue"
 diff -u "$tmp/stock-pages/myapp/spans.md" "$tmp/native-pages/myapp/spans.md"
 mkdir "$tmp/native-snippets"
-cp "$fixture/markdown/jobs.md" "$tmp/native-snippets/"
+# Feed only the stock span directive to the span-only target. The fixture
+# also has metric directives, which this target deliberately refuses.
+awk '/^<!-- weaver .*registry[.]spans/ {span=1}
+     span {print}
+     span && /^<!-- endweaver -->/ {exit}' "$fixture/markdown/jobs.md" > "$tmp/native-snippets/jobs.md"
+# Use a separate exact extraction for stock output, preserving interior blanks.
+awk '/^<!-- weaver .*registry[.]spans/ {span=1}
+     span {print}
+     span && /^<!-- endweaver -->/ {exit}' "$tmp/stock-snippets/jobs.md" > "$tmp/expected-span.md"
 "$native" --quiet registry update-markdown --v2 --target cue-otel-span-markdown \
     --cue-file "$tmp/registry.cue" "$tmp/native-snippets"
-diff -u "$tmp/stock-snippets/jobs.md" "$tmp/native-snippets/jobs.md"
+diff -u "$tmp/expected-span.md" "$tmp/native-snippets/jobs.md"
 
 python3 - "$tmp" <<'PYTHON'
 import json
