@@ -1,0 +1,58 @@
+# Weaver release qualification design
+
+Seed: Weaver b31ac5b, historical stock 0.29.0 (6a5ce735), official packages
+40f160908195fe8042daeaddfdc6e7e2036aa986. A CUE flag bypass is not removal.
+
+Run three lanes: pinned stock, same-candidate retained legacy, CUE.
+Bind binary digest and lockfile to tested source/features/target/CUE version.
+Replay original fixture data through native source loading, never substitute
+a stock-resolved output for native resolution. Scoped subsets, stock-only
+tests, and intentionally retired modes are separately classified, never
+counted as parity. After cutover replay retained default workflows with no
+opt-in. Compare statuses and streams, full artifact file sets and hashes,
+structured output/provenance, no-write or no-change behavior; assert nonempty
+expected comparisons. Normalize only named inherent nondeterminism (port,
+timestamp, relocated root, catalog indices with verified owner/readback).
+Record explicit contract decisions for accepted divergences (e.g. generated
+current deprecation schema, checked against same-binary legacy mode).
+Never drop a valid legacy case from the denominator.
+
+| ID | Reusable acceptance seed and unresolved full gate |
+|---|---|
+| AUTHOR | tests/v2_forge, v2_forge_dep, resolver data registry-test-v2-1-everything through -5-published, -3-extends, -10-prefix-refs. Original V1/V2/mixed/multifile ingress, exact authored/absent/defaulted values, conflicting/invalid inputs, independent stock wire readback, repeated native import round trip. |
+| GRAPH | Resolver data compatible-version-conflict{,-published}, diamond-{conflict,resolved-test}, circular-registry-test, entity-assoc-imports, entity-identity-inheritance, registry-test-dep-exclusion, transitive-provenance. Complete native mixed provider graph, observed manifest vs selected wire edges, every defining/selected owner and ordered warnings, named versus wildcard; reject unavailable/cyclic/conflicting input without artifacts. |
+| PACKAGE | tests/package/valid_registry, tests/published_v2_registry. Both files and links/readback, existing/conflicting destination, failed writes, policy rejection no new/truncated artifacts, mixed metadata/refinements/precision and owners. |
+| POLICY | Exact official 38 cases: 10 compatibility, 2 entity associations, 13 naming, 13 stability; upstream tests/v2_check_{baseline,before_resolution,entities}. Match stage order, rule identity, typed context, severity, exit, filters, diagnostics and no artifacts on failure. The two associations cases have empty findings; add an association violation control. Qualify local/archive/custom policies, coverage, timeout and invalid input; explicit external Rego contract required. |
+| DOC | Full official locked nine generation and four snippet trees, cross-surface bytes and rerun no-change, dry-run/error before first write. Use tests/registry_generate.rs to qualify actual custom Jinja target, params/acronym/text precedence, jq modules from package AND TOML, invalid module, evaluator when/filter; explicit retirement/migration decisions, not silently skipping old valid templates. |
+| VIEW | tests/{registry_stats,registry_resolve,registry_search,registry_diff}.rs, tests/{diff,v2_forge_dep}; compare dependency-backed counts and detailed group/refinement/deprecation differences, supported formats, lineage/future and old custom formats, schema against current contract with explicit intentional deltas. |
+| LIVE | tests/registry_live_check.rs, tests/live_check_{v2,coverage}, tests/registry_emit.rs; loopback OTLP gRPC AND HTTP, stdin/file, log/span/metric/resource, exact typed values, samples/orders/stats/delivery/threshold/exit, filters; CEL startup/sample failures, builtin/custom advice, preprocessors and data archives. Infer proposal vs default YAML, empty/mixed/invalid input and writes, no clobber. No real endpoints or deployments. |
+| API | tests/serve_ui.rs and test-{serve-cli,mcp-cli}.sh; exact HTTP statuses, content types, lookup/search/stats/schema/OpenAPI, loopback/CORS, jq route explicit semantics; MCP message framing, tool list, errors, live checking and registry switch or explicit replacement/refusal, no engine fallback. |
+| HOST | tests/completion_check.rs, test-diagnostic-{ansi,json}.sh + help/config snapshots; CLI/TOML/env effective defaults, complex ANSI/custom formats/init assets and stdout/stderr, generated completion and help, explicitly tested retired flags. |
+| EVOLVE | test-{evolution,evolution-unmapped,histogram-evolution,int-gauge-evolution}.sh + cohort; separate new typed invariant acceptance, not stock parity. Actual round trip both widths, one-way/partial cases, losslessness, post-rollout evidence versus world completeness. |
+| REACH | Locked release artifact inverse graph independently for MiniJinja, jaq_core, Regorus under default and every retained opt-in. Save target/config/digests. Exercise default no-engine artifact through all retained gates; document intentionally retained optional features separately. Cargo.lock presence, code grep and PATH stubs alone do not prove embedded engines absent. |
+
+Case manifest fields: case ID/family/source pin/tree digest, original or
+derived scope, workflow, lane, argv/env/CWD, output type/exit/no-write contract,
+exact named normalizer and expected assertion count, status/skip reason and
+raw evidence digests, approved divergence ID. Gate zero unexpected skips,
+scope reductions or missing rows; count each case once, not every success line.
+
+## Executed policy pilot
+
+Archived locked source, unset UPDATE_EXPECTED, ran official stock script:
+38 starts, 36 JSON comparisons, two expected model rejections, zero skips or
+failures. Official runner filters/sorts findings and does not check policy
+invocation exit. Independent read-only capture-policy.py explicitly recorded
+statuses and raw streams: 31 denies exit 1, five passes exit 0, two model
+rejections exit 1. 98 observed findings = 49 compatibility, 39 naming,
+10 stability; two superseded model-error fixtures explain checked-in 100.
+Also ran same direct capture on a snapshot of the available current legacy
+binary SHA256 80b33aaad979c436f6979d161d51806bde64498eb05016cd5c6b7cd26ccf5b50:
+exact statuses and raw stdout/stderr digests for all 38 matched stock.
+This tests legacy parity only, not native, and identifies the current binary
+by digest rather than claiming it tied to a Git source SHA.
+
+Start by making a hard-count wrapper around official archived fixtures
+recording every outcome and classification, with native mapping coverage as
+an explicit red gate. Feed failing rows back into bounded slices. Do not let
+unported external-language checkers or custom templates silently become green.

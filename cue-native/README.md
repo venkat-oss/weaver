@@ -153,7 +153,9 @@ refused, not silently redirected to the legacy resolver.
 
 Replace `--cue-skip-live-advice` with `--cue-illegal-namespace-advice`
 to evaluate the single built-in namespace collision rule in CUE. This
-does not enable other built-in or custom advice. CUE evaluates the
+does not enable other built-in or custom advice. Use
+`--cue-invalid-attribute-format-advice` to enable the scalar formatting rule,
+alone or alongside namespace advice. CUE evaluates the
 observed keys once in the same validated registry snapshot; Rust
 retains replay, finding filters, and exit thresholds.
 
@@ -252,6 +254,15 @@ exact stock span selectors of the form
 Both use the same CUE span body. Optional `otelSpanMarkdown` title and
 acronym settings can humanize headings with matching links. Unsupported annotations and directives
 are refused before output. This is not a general jq or template replacement.
+
+## Generate and update active event documentation
+
+The `cue-otel-event-markdown` target writes scoped namespace `events.md`
+pages or updates the exact stock marker
+`<!-- weaver .registry.events[] | select(.name == "myapp.job.completed") -->`.
+Default generation omits deprecated events without deleting them from the
+model. Exact deprecated snippets are not supported by this target and
+refuse before editing files.
 
 ## Generate metric documentation without templates
 
