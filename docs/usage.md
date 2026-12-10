@@ -519,12 +519,13 @@ Includes: Flexible input ingestion, configurable assessment, and template-based 
 
   Possible values: `true`, `false`
 
-* `--cue-file <CUE_FILE>` — Standalone CUE source for local JSON span replay (repeat for multiple files)
+* `--cue-file <CUE_FILE>` — Standalone CUE source for local JSON replay (repeat for multiple files)
 * `--cue-skip-live-advice` — Acknowledge that CUE replay omits bundled and custom Rego live advice
 * `--cue-otlp-spans` — Admit a bounded loopback OTLP stream of scalar spans with optional context against a frozen CUE model
 * `--cue-illegal-namespace-advice` — Enable CUE illegal-namespace advice for span attributes in replay or loopback OTLP; no Rego
 * `--cue-invalid-attribute-format-advice` — Enable CUE invalid attribute name formatting advice for scalar span replay or loopback OTLP
 * `--cue-namespace-shape-advice` — Enable CUE missing and extended namespace advice for local scalar span replay
+* `--cue-invalid-metric-format-advice` — Replay standalone metrics without data points and scalar attributes with CUE format advice
 * `-p`, `--policy <POLICIES>` — Optional list of policy files or directories to check against the files of the semantic convention registry.  If a directory is provided all `.rego` files in the directory will be loaded
 * `--skip-policies <SKIP_POLICIES>` — Skip the policy checks. A bare `--skip-policies` means `true`; use the `=` form (e.g. `--skip-policies=false`) to override a `.weaver.toml` value from the CLI. [default: false]
 

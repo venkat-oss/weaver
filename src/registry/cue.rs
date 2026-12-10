@@ -299,6 +299,28 @@ impl CueRegistry {
         Ok(())
     }
 
+    pub(crate) fn attach_metric_replay_observations(
+        &mut self,
+        names: &BTreeMap<&str, bool>,
+        attribute_keys: &BTreeMap<&str, bool>,
+    ) -> Result<(), DiagnosticMessages> {
+        let names = serde_json::to_string(names).map_err(cue_error)?;
+        let keys = serde_json::to_string(attribute_keys).map_err(cue_error)?;
+        let path = self
+            .staging
+            .path()
+            .join("live_metric_replay_observations.cue");
+        fs::write(
+            &path,
+            format!(
+                "package registry\n_liveMetricReplayNames: close({names})\n_liveMetricReplayAttributeKeys: close({keys})\n",
+            ),
+        )
+        .map_err(cue_error)?;
+        self.paths.push(path);
+        Ok(())
+    }
+
     pub(crate) fn attach_span_event_lookups(
         &mut self,
         spans: &[serde_json::Value],

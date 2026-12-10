@@ -11,6 +11,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parent.parent
 PINNED_PACKAGES = "40f160908195fe8042daeaddfdc6e7e2036aa986"
@@ -60,7 +61,7 @@ def main():
     env = {key: value for key, value in os.environ.items() if not key.startswith("WEAVER_")}
     env.update(
         CUE=str(args.cue), WEAVER=str(args.stock), WEAVER_CLI=str(args.candidate),
-        WEAVER_PACKAGES=str(args.packages), WEAVER_DIAMOND_NATIVE_TEST="1",
+        WEAVER_DIAMOND_NATIVE_TEST="1",
         PATH=f"{args.cue.parent}{os.pathsep}{env.get('PATH', os.defpath)}",
     )
     cases = sorted((ROOT / "cue-native").glob("test*.sh"))
@@ -100,14 +101,32 @@ def main():
             "status": status, "logSha256": sha(log),
         }
 
-    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        rows = list(pool.map(invoke, cases))
+    # Some scenarios consume files from the package checkout directly, while
+    # others use git archive/show. Resolve both against the same clean pinned
+    # tree, not the caller's (possibly modified) working directory.
+    with TemporaryDirectory(prefix="weaver-package-oracle-") as directory:
+        snapshot = Path(directory) / "packages"
+        run("git", "-c", "core.hooksPath=/dev/null", "clone", "--quiet", "--local",
+            "--no-hardlinks", "--no-checkout", str(args.packages), str(snapshot))
+        run("git", "-C", snapshot, "-c", "core.hooksPath=/dev/null",
+            "checkout", "--quiet", "--detach", PINNED_PACKAGES)
+        manifest["packagesTree"] = run("git", "-C", snapshot, "rev-parse", "HEAD^{tree}")
+        env["WEAVER_PACKAGES"] = str(snapshot)
+        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+            rows = list(pool.map(invoke, cases))
+        package_drift = (
+            run("git", "-C", snapshot, "rev-parse", "HEAD") != PINNED_PACKAGES
+            or bool(run("git", "-C", snapshot, "status", "--porcelain",
+                        "--untracked-files=all", "--ignored=matching"))
+        )
     if run("git", "rev-parse", "HEAD") != manifest["source"] or run(
         "git", "status", "--porcelain"
     ) != before_status:
         drift = ["source revision or status"]
     else:
         drift = []
+    if package_drift:
+        drift.append("packages snapshot")
     for key, path in (("stockSha256", args.stock), ("candidateSha256", args.candidate), ("cueSha256", args.cue)):
         if not path.is_file() or sha(path) != manifest[key]:
             drift.append(key)

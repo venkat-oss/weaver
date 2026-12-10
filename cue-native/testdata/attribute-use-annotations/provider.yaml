@@ -1,0 +1,24 @@
+file_format: definition/2
+attributes:
+  - key: lab.external
+    type: string
+    stability: stable
+    brief: Dependency-owned definition.
+    annotations:
+      code_generation: {exclude: true}
+      value: {unbounded_size: true}
+  - key: lab.hidden
+    type: string
+    stability: stable
+    brief: Dependency-private definition.
+    annotations:
+      dependency_resolution: {exclude: true}
+attribute_groups:
+  - id: lab.external_group
+    visibility: public
+    brief: Externally defined group.
+    stability: stable
+    attributes:
+      - ref: lab.external
+        note: Provider binding.
+        requirement_level: opt_in

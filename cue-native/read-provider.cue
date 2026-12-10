@@ -4,7 +4,8 @@ package registry
 
 import "list"
 
-requested: string & !="" @tag(attribute)
+requested:    string & !=""       @tag(attribute)
+providerMode: *"single" | "multi" @tag(provider_mode)
 providerManifest: {
 	file_format:           "manifest/2.0"
 	schema_url:            #SchemaURL
@@ -30,11 +31,13 @@ _exportedDefinitions: [for i in providerResolved.registry.attributes {providerRe
 _selected: [for row in _exportedDefinitions if row.key == requested && !(#IsExcluded & {input: row}).value {row}]
 _selected: [{#Attribute, key: requested, type: #ConcreteAttributeType}]
 
-providerProjection: {
-	dependencyInputs: attributeProvider: {
-		schema_url: providerManifest.schema_url
-		attributes: (requested): {
-			for k, v in _selected[0] if k != "key" {(k): v}
-		}
+let provider = {
+	schema_url: providerManifest.schema_url
+	attributes: (requested): {
+		for k, v in _selected[0] if k != "key" {(k): v}
 	}
+}
+providerProjection: {
+	if providerMode == "single" {dependencyInputs: attributeProvider: provider}
+	if providerMode == "multi" {dependencyInputs: attributeProviders: (providerManifest.schema_url): provider}
 }

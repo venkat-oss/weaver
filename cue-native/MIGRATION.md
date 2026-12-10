@@ -12,7 +12,7 @@ their semantic-convention decisions to CUE where they actually consume them.
 | `weaver` | Rust host | Keep CLI parsing and configuration plumbing; audit defaults and diagnostics after cutover. |
 | `weaver registry` | Rust host | Keep dispatch; remove alternate execution paths only once their workflows have replacements. |
 | `weaver registry check` | Partial | CUE v2 check and scoped policy, including span removals and retained stable span compatibility, scoped metric naming, and previously stable metric unit/instrument, non-opt-in binding additions, stable local attribute type changes, and event binding/disappearance/stability checks against a separate CUE baseline. Broader comparisons and policy coverage remain. |
-| `weaver registry generate` | Partial | CUE registry index, metric/attribute namespace pages, and bounded stock-compatible attribute, span, active-event, and entity pages match pinned fixtures, including the complete `signals`, `footnotes`, `titles`, and six-file `entity-associations` trees under `cue-otel-signals-markdown`. Associations accept local entities and one verified direct provider with owner-qualified leaves; arbitrary dependency graphs, richer namespace pages, examples, external generators, and template compatibility remain. |
+| `weaver registry generate` | Partial | CUE registry index and bounded stock-compatible pages cover pinned `signals`, `footnotes`, `titles`, `entity-associations`, and `multi-upstream` trees. The latter preserves three exact direct attribute owner pins. `cue-local-attributes` lets a standalone local CUE package select and render one optional Markdown artifact. Arbitrary dependency graphs, richer namespace pages, examples, and general template compatibility remain. |
 | `weaver registry resolve` | Deprecated; scoped CUE compatibility | Materialized v2 browse/export view for a dependency-free CUE registry, using built-in YAML, JSON, JSONL, or mute. Reports policy failures before writing. The engine-free profile keeps stock structured V1/V2 stdout and files and rejects other formats before registry discovery; it does not discover or invoke templates. Prefer `registry package` for distribution. |
 | `weaver registry search` | Deprecated; scoped CUE compatibility | Literal case-sensitive search of sorted unique local attribute keys from the canonical CUE registry. The v1 interactive path remains; dependency catalog and full signal search are out of scope. |
 | `weaver registry stats` | Partial | CUE v2 metric, span, and event fixtures across output formats. Engine-free legacy V1/V2 still supports built-in JSON, YAML, JSONL and mute; legacy text and custom overrides refuse before resolution or writes. Re-audit on a complete real registry. |
@@ -20,11 +20,11 @@ their semantic-convention decisions to CUE where they actually consume them.
 | `weaver registry json-schema` | Rust schema output | Preserve diagnostic/config/registry schema output and verify it against the new authoritative CUE contract. |
 | `weaver registry diff` | Partial | Local v2 JSON and built-in Markdown, ANSI, and ANSI summary reports cover add/remove/deprecation with deterministic ordering. Local public group identities use the same subject projection. Versioned mappings can also check the inverse domain of a declared rollback cohort without attesting to external fences or authorizing deployment rollback. Bounded reversible metric rename batches preserve record identity, order, and decoded payload in both directions. Dependency-backed inputs, deeper group comparisons and custom formats remain. |
 | `weaver registry emit` | Partial; Rust transport | Opt-in CUE input reaches the existing SDK. Stock stdout parity covers event, histogram, and span examples. Local gRPC validates exact log attributes and no output on invalid input. Broader transport paths remain. |
-| `weaver registry live-check` | Partial; Rust effects | CUE-backed local JSON replay matches stock span findings and scoped filtering. Namespace collision, namespace shape, and scalar attribute-name format advice are opt-in CUE. Namespace shape replay admits bounded nested scalar span events and records the actual binding lookup per occurrence. Explicit loopback OTLP admits one scalar span per request, optionally with bounded resource and instrumentation scope context, against a frozen CUE registry, with optional native illegal-namespace and attribute-name-format advice on span attributes. Broader OTLP shapes and native advice, real remote ingress, and custom formats remain. |
+| `weaver registry live-check` | Partial; Rust effects | CUE-backed JSON replay matches stock spans and standalone metrics without data points, with scoped filtering and advice. Namespace shape replay records actual binding lookup per bounded scalar span-event occurrence. Explicit loopback OTLP admits one scalar span per request, optionally with bounded resource and scope context, and supports opt-in native naming advice on span attributes. Broader OTLP shapes and advice, real remote ingress, and custom formats remain. |
 | `weaver registry mcp` | Partial; Rust protocol | Local CUE package backs read-only stdio browse/search; registry switching and live checking stay out of this lane. |
 | `weaver registry infer` | Partial; Rust sample collection | Explicit CUE output validates the exact inferred proposal before writing, distinct from authoritative definitions. Default YAML is unchanged; wider telemetry shapes remain. |
 | `weaver registry package` | Partial | Pinned CUE v2 dependency, signal, override, provenance, and exact published event-parent fixtures. General graphs, other imports, rich attributes, and full policy gate remain. |
-| `weaver diagnostic` | Partial | Bundled lowercase JSON and common ANSI diagnostics use typed host serialization. Custom templates, complex ANSI policy context, and other formats remain. |
+| `weaver diagnostic` | Partial | Bundled lowercase JSON and ANSI for object-valued policy context use typed host serialization. Non-object ANSI policy context, custom templates, and other formats remain. |
 | `weaver diagnostic init` | Rust host, optional legacy assets | Stock and default extract identical legacy assets. The Jinja-free profile omits the assets and refuses extraction without writing; bundled ANSI and JSON stay available. |
 | `weaver completion` | Rust host | Regenerate and verify against the final command surface. |
 | `weaver serve` | Partial; Rust HTTP | Opt-in CUE dependency-free snapshot for read-only loopback browse/search and statistics. The jq route is disabled and removed from OpenAPI in this mode; custom and broader workflows remain. |
@@ -138,8 +138,9 @@ Run `WEAVER_NO_JINJA_CLI=/absolute/no-jinja WEAVER_LEGACY_CLI=/absolute/default 
 to check the dependency graphs and representative CLI cases.
 In this profile, diagnostic formats other than bundled ANSI and JSON,
 as well as template overrides for either, fail before a command writes
-anything. If an ANSI policy context contains structured values, the
-profile uses JSON on the requested stream to preserve the finding.
+anything. ANSI handles object-valued context, including nested fields and
+arrays. If the context itself is a scalar or array, the restricted profile
+uses JSON on the requested stream to preserve the finding.
 Run `cue-native/qualify-diagnostic-no-jinja.sh` with the same profile to
 check these boundaries.
 
@@ -161,6 +162,25 @@ legacy live advice and its MCP mode before startup. Explicit CUE check,
 package, replay, and read-only MCP paths remain available. Full stock policy
 and advice parity, all-feature-profile unit coverage, and default engine
 retirement are separate gates.
+
+### Local CUE attribute generator
+
+`registry generate --v2 --skip-policies --cue-file MODEL -t DIRECTORY
+cue-local-attributes OUTPUT` evaluates a standalone `generator.cue` in a
+separate package. It receives sorted, public-to-code-generation local
+attribute names from the canonical snapshot and accepts the optional Boolean
+`-D generate_public_attributes=false`. That value prohibits any output.
+The generator can emit only `attributes.md`, and never replaces an existing
+destination. This is not an adapter for arbitrary Jinja or jq packages.
+
+### Scoped metric replay
+
+`registry live-check --v2 --skip-policies --cue-file MODEL
+--cue-invalid-metric-format-advice --input-source SAMPLES --input-format json
+--format json` checks standalone metrics without data points and standalone
+scalar attributes. It retains ordinary registry-derived matching and applies
+native format advice even for unmatched names. It does not cover OTLP metric
+reception, mixed signal samples, or custom matchers.
 
 ### Scoped native OTLP span reception
 

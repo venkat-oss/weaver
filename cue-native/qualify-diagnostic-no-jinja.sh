@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 
 binary = os.environ["WEAVER_NO_JINJA_CLI"]
+stock = os.environ.get("WEAVER", "weaver")
 with tempfile.TemporaryDirectory(prefix="weaver-no-jinja-diag-") as tmp:
     root = Path(tmp)
     source = root / "source"
@@ -35,9 +36,9 @@ with tempfile.TemporaryDirectory(prefix="weaver-no-jinja-diag-") as tmp:
     sentinel = b"preserve this previous artifact\n"
     untouched.write_bytes(sentinel)
 
-    def run(command, *args):
+    def run(command, *args, renderer=binary):
         return subprocess.run(
-            [binary, "--quiet", "--config", conf, "registry", command,
+            [renderer, "--quiet", "--config", conf, "registry", command,
              "--v2", "-r", source, *args], capture_output=True, timeout=25,
         )
 
@@ -59,14 +60,29 @@ with tempfile.TemporaryDirectory(prefix="weaver-no-jinja-diag-") as tmp:
         'deny contains {"id":"complex","message":"test","level":"violation",'
         '"context":{"nested":{"id":3},"list":["a",true]}}\n'
     )
-    fallback = run("check", "-p", rego, "--diagnostic-format", "ansi",
-                   "--diagnostic-template", root / "no-overrides")
+    args = ("-p", rego, "--diagnostic-format", "ansi",
+            "--diagnostic-template", root / "no-overrides")
+    expected = run("check", *args, renderer=stock)
+    observed = run("check", *args)
+    assert expected.returncode == observed.returncode == 1, (expected, observed)
+    assert not expected.stderr and not observed.stderr, (expected, observed)
+    assert observed.stdout == expected.stdout, (expected, observed)
+    assert b'{"id": 3}' in observed.stdout and b'["a", true]' in observed.stdout
+
+    # A scalar is not the stock ANSI template's iterable context. Preserve
+    # evidence as JSON only for the unavailable legacy-renderer case.
+    rego.write_text(
+        'package after_resolution\nimport rego.v1\n'
+        'deny contains {"id":"scalar","message":"test","level":"violation",'
+        '"context":17}\n'
+    )
+    fallback = run("check", *args)
     assert fallback.returncode == 1 and not fallback.stderr, fallback
     rows = json.loads(fallback.stdout)
     violations = [row["error"]["violation"] for row in rows
                   if row["error"].get("type") == "policy_violation"]
-    assert len(violations) == 1 and violations[0]["id"] == "complex", violations
-    assert violations[0]["context"] == {"nested": {"id": 3}, "list": ["a", True]}
+    assert len(violations) == 1 and violations[0]["id"] == "scalar", violations
+    assert violations[0]["context"] == 17
 
-print("No-Jinja diagnostics: invalid effective renderer refused before writes; nested findings preserved.")
+print("No-Jinja diagnostics: renderer refusals before writes; stock ANSI object contexts; scalar evidence preserved.")
 PY

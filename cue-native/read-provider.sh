@@ -2,8 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 
 set -eu
+mode=single
+if [ "${1:-}" = --multi ]; then
+    mode=multi
+    shift
+fi
 if [ "$#" -ne 2 ]; then
-    printf 'Usage: %s PACKAGE_DIR ATTRIBUTE_KEY\n' "$0" >&2
+    printf 'Usage: %s [--multi] PACKAGE_DIR ATTRIBUTE_KEY\n' "$0" >&2
     exit 2
 fi
 module=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
@@ -22,6 +27,6 @@ done
 projection=$(
     "$cue" export "$module/registry.cue" "$module/read-provider.cue" \
         "$tmp/manifest.cue" "$tmp/resolved.cue" \
-        -t "attribute=$2" -e providerProjection --out cue
+        -t "attribute=$2" -t "provider_mode=$mode" -e providerProjection --out cue
 )
 printf 'package registry\n\n%s\n' "$projection"

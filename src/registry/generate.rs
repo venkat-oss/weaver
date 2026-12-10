@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use clap::Args;
 use log::info;
@@ -132,6 +133,7 @@ const CUE_OTEL_ATTRIBUTE_MARKDOWN: &str = "cue-otel-attribute-markdown";
 const CUE_OTEL_METRIC_MARKDOWN: &str = "cue-otel-metric-markdown";
 pub(crate) const CUE_OTEL_SIGNALS_MARKDOWN: &str = "cue-otel-signals-markdown";
 const CUE_GROUPED_ATTRIBUTES: &str = "cue-grouped-attributes";
+const CUE_LOCAL_ATTRIBUTES: &str = "cue-local-attributes";
 
 pub(crate) fn cue_otel_event_projections() -> Vec<(&'static str, &'static str)> {
     // The shared table/title helpers live with the span body. Do not add span
@@ -458,6 +460,145 @@ fn generate_cue_grouped_attributes(
     })
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LocalAttributeOutput {
+    attributes_md: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct LocalAttributeEvaluation {
+    #[serde(rename = "generatorOutput")]
+    output: LocalAttributeOutput,
+}
+
+/// Run a standalone, caller-supplied CUE projection against concrete names
+/// from a validated registry. The separate package cannot add constraints to
+/// the registry. Only this fixed, optional artifact crosses the output seam.
+#[expect(
+    clippy::create_dir,
+    reason = "reserve fresh output without overwriting"
+)]
+fn generate_cue_local_attributes(
+    files: &[PathBuf],
+    policy: Option<&Path>,
+    output: &Path,
+    templates: &str,
+    parameters: Option<&[(String, Value)]>,
+) -> Result<ExitDirectives, DiagnosticMessages> {
+    let VirtualDirectoryPath::LocalFolder { path } = templates
+        .parse::<VirtualDirectoryPath>()
+        .map_err(cue_error)?
+    else {
+        return Err(cue_error(
+            "cue-local-attributes requires a local directory with generator.cue",
+        ));
+    };
+    let generator = Path::new(&path).join("generator.cue");
+    let malformed_package =
+        |e: std::io::Error| cue_error(format!("could not read {}: {e}", generator.display()));
+    if !fs::metadata(&generator)
+        .map_err(malformed_package)?
+        .is_file()
+    {
+        return Err(cue_error(format!(
+            "expected a regular CUE file: {}",
+            generator.display()
+        )));
+    }
+    let generator = fs::read_to_string(&generator).map_err(malformed_package)?;
+
+    let mut params = BTreeMap::new();
+    for (key, value) in parameters.into_iter().flatten() {
+        if params.insert(key, value).is_some() {
+            return Err(cue_error(format!(
+                "duplicate CUE generator parameter {key}"
+            )));
+        }
+    }
+    let params = serde_json::to_string(&params).map_err(cue_error)?;
+
+    let cue = CueRegistry::snapshot(
+        files,
+        policy,
+        &[
+            (
+                "grouped_attributes.cue",
+                include_str!("../../cue-native/grouped-attributes.cue"),
+            ),
+            (
+                "generator_attribute_names.cue",
+                "package registry
+groupedAttributeOptions: ignore_code_generation_annotations: false
+generatorAttributeNames: _groupedAttributeKeys
+",
+            ),
+        ],
+    )?;
+    let warnings = cue.validate()?;
+    let names: Vec<String> = cue.export("generatorAttributeNames")?;
+    let names = serde_json::to_string(&names).map_err(cue_error)?;
+    let staging = tempfile::tempdir().map_err(cue_error)?;
+    let package = staging.path().join("generator.cue");
+    fs::write(&package, generator).map_err(cue_error)?;
+    let arguments = staging.path().join("contract.cue");
+    fs::write(
+        &arguments,
+        format!(
+            r#"package generator
+generatorInput: close({{
+    attribute_names: [...string] & {names}
+}})
+generatorParameters: close({{
+    generate_public_attributes: *true | bool
+}}) & {params}
+generatorOutput: close({{
+    attributes_md?: string
+    if !generatorParameters.generate_public_attributes {{ attributes_md?: _|_ }}
+}})
+"#
+        ),
+    )
+    .map_err(cue_error)?;
+    let rendered = Command::new("cue")
+        .current_dir(staging.path())
+        .env("CUE_REGISTRY", "none")
+        .args(["export", "--out", "json"])
+        .args([package, arguments])
+        .output()
+        .map_err(|e| cue_error(format!("could not run cue on PATH: {e}")))?;
+    if !rendered.status.success() {
+        return Err(cue_error(format!(
+            "CUE generator failed ({}): {}",
+            rendered.status,
+            String::from_utf8_lossy(&rendered.stderr).trim()
+        )));
+    }
+    // Export the complete package to validate the parameter and input seam
+    // even when the package does not refer to them in its output expression.
+    let LocalAttributeEvaluation { output: rendered } =
+        serde_json::from_slice(&rendered.stdout).map_err(cue_error)?;
+    if let Some(content) = rendered.attributes_md {
+        let write_error = |path: &Path, error: std::io::Error| Error::OutputWrite {
+            path: path.to_path_buf(),
+            error: error.to_string(),
+        };
+        if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+            fs::create_dir_all(parent).map_err(|e| write_error(parent, e))?;
+        }
+        fs::create_dir(output).map_err(|e| write_error(output, e))?;
+        let artifact = output.join("attributes.md");
+        fs::File::create_new(&artifact)
+            .and_then(|mut file| file.write_all(content.as_bytes()))
+            .map_err(|e| write_error(&artifact, e))?;
+        log_success(format!("Generated {}", artifact.display()));
+    }
+    Ok(ExitDirectives {
+        exit_code: 0,
+        warnings,
+    })
+}
+
 /// Generate artifacts from a semantic convention registry.
 pub(crate) fn command(
     args: &RegistryGenerateArgs,
@@ -466,6 +607,7 @@ pub(crate) fn command(
 ) -> Result<ExitDirectives, DiagnosticMessages> {
     let cmd_config = load_config(args, cfg)?;
     let config = &cmd_config.config;
+    let local_attributes = config.target == CUE_LOCAL_ATTRIBUTES;
     if matches!(
         config.target.as_str(),
         "cue-metric-markdown"
@@ -477,21 +619,26 @@ pub(crate) fn command(
             | CUE_OTEL_METRIC_MARKDOWN
             | CUE_OTEL_SIGNALS_MARKDOWN
             | CUE_GROUPED_ATTRIBUTES
+            | CUE_LOCAL_ATTRIBUTES
     ) {
         let Some(files) = &config.cue_file else {
             return Err(cue_error(format!("{} requires --cue-file", config.target)));
         };
-        if config.templates != "templates"
-            || args.templates.is_some()
+        if (!local_attributes
+            && (config.templates != "templates"
+                || args.templates.is_some()
+                || args.param.is_some()))
             || args.template_config.is_some()
-            || args.param.is_some()
             || args.params.is_some()
             || args.future
             || cfg.is_some_and(|c| c.template != Default::default())
         {
-            return Err(cue_error(
-                "CUE Markdown targets do not accept Jinja templates, parameters, or --future",
-            ));
+            let message = if local_attributes {
+                "CUE local generators do not accept legacy template settings, parameter files, or --future"
+            } else {
+                "CUE Markdown targets do not accept Jinja templates, parameters, or --future"
+            };
+            return Err(cue_error(message));
         }
         let cue_policy = config.cue_policy_file.as_deref();
         guard_cue_registry(
@@ -503,6 +650,15 @@ pub(crate) fn command(
             &args.policy,
             cfg,
         )?;
+        if local_attributes {
+            return generate_cue_local_attributes(
+                files,
+                cue_policy,
+                &config.output,
+                &config.templates,
+                args.param.as_deref(),
+            );
+        }
         if config.target == CUE_GROUPED_ATTRIBUTES {
             return generate_cue_grouped_attributes(files, cue_policy, &config.output);
         }
@@ -510,8 +666,14 @@ pub(crate) fn command(
     }
     if config.cue_file.is_some() || config.cue_policy_file.is_some() {
         return Err(cue_error(
-            "CUE inputs require cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, cue-otel-event-markdown, cue-otel-entity-markdown, cue-otel-attribute-markdown, cue-otel-metric-markdown, cue-otel-signals-markdown, or cue-grouped-attributes",
+            "CUE inputs require cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, cue-otel-event-markdown, cue-otel-entity-markdown, cue-otel-attribute-markdown, cue-otel-metric-markdown, cue-otel-signals-markdown, cue-grouped-attributes, or cue-local-attributes",
         ));
+    }
+    if !cfg!(feature = "legacy-jinja") {
+        return Err(Error::Config {
+            error: "Jinja templates are unavailable in this build; select a supported CUE generation target".to_owned(),
+        }
+        .into());
     }
     info!(
         "Generating artifacts for the registry `{}`",

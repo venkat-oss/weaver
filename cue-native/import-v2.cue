@@ -30,6 +30,7 @@ import "list"
 }
 
 #SourceSpanAttribute: {
+	annotations?:       #AttributeUseAnnotations
 	ref:                string & !=""
 	requirement_level:  *"recommended" | #Requirement
 	note?:              string
@@ -61,6 +62,7 @@ import "list"
 	note?:              string
 	requirement_level?: #SignalRequirement
 	attributes: *[] | [...{
+		annotations?:      #AttributeUseAnnotations
 		ref:               string & !=""
 		requirement_level: *"recommended" | #Requirement
 		note?:             string
@@ -69,7 +71,7 @@ import "list"
 }
 
 #SourceEntity: {
-	annotations?: #EntityPolicyAnnotations
+	annotations?:       #EntityPolicyAnnotations
 	deprecated?:        #V2Deprecation
 	type:               string & !=""
 	stability:          "stable" | "development"
@@ -81,6 +83,7 @@ import "list"
 	#IdentityRef: {ref: string & !="", requirement_level?: #Requirement}
 	identity: [#IdentityRef, ...#IdentityRef]
 	description: *[] | [...{
+		annotations?:      #AttributeUseAnnotations
 		ref:               string & !=""
 		requirement_level: *"recommended" | #Requirement
 		note?:             string

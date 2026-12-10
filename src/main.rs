@@ -288,12 +288,71 @@ struct AnsiPolicyFinding {
     id: String,
     level: String,
     message: String,
-    context: Option<std::collections::BTreeMap<String, String>>,
+    context: Option<std::collections::BTreeMap<String, serde_json::Value>>,
 }
 
-/// Render plain diagnostics and simple policy findings natively. Arbitrary
-/// Rego context values retain the old formatter's rendering and errors until
-/// their display semantics are migrated as a separate compatibility slice.
+/// Diagnostic values use the stock display convention: bare scalar strings at
+/// the context level, quoted strings inside structured values, and `none` for
+/// JSON null. This does not affect the machine-readable JSON output.
+struct AnsiContextValue<'a>(&'a serde_json::Value);
+
+impl std::fmt::Debug for AnsiContextValue<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use serde_json::Value;
+        match self.0 {
+            Value::Null => f.write_str("none"),
+            Value::Bool(value) => std::fmt::Debug::fmt(value, f),
+            Value::Number(value) => {
+                if let Some(value) = value.as_i64() {
+                    std::fmt::Debug::fmt(&value, f)
+                } else if let Some(value) = value.as_u64() {
+                    std::fmt::Debug::fmt(&value, f)
+                } else if let Some(value) = value.as_f64() {
+                    std::fmt::Debug::fmt(&value, f)
+                } else {
+                    std::fmt::Display::fmt(value, f)
+                }
+            }
+            Value::String(value) => std::fmt::Debug::fmt(value, f),
+            Value::Array(items) => f
+                .debug_list()
+                .entries(items.iter().map(AnsiContextValue))
+                .finish(),
+            Value::Object(items) => {
+                // Sort explicitly, independent of serde_json's map features.
+                let ordered = items.iter().collect::<std::collections::BTreeMap<_, _>>();
+                f.debug_map()
+                    .entries(
+                        ordered
+                            .into_iter()
+                            .map(|(key, value)| (key, AnsiContextValue(value))),
+                    )
+                    .finish()
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for AnsiContextValue<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0 {
+            serde_json::Value::String(value) => f.write_str(value),
+            serde_json::Value::Number(value) if value.is_f64() => {
+                let number = value.as_f64().expect("JSON float").to_string();
+                f.write_str(&number)?;
+                if !number.contains('.') {
+                    f.write_str(".0")?;
+                }
+                Ok(())
+            }
+            _ => std::fmt::Debug::fmt(self, f),
+        }
+    }
+}
+
+/// Render plain diagnostics and policy findings with object-valued contexts.
+/// Non-object policy contexts retain the legacy formatter's behavior, or
+/// preserve all evidence as bundled JSON when that formatter is absent.
 #[allow(clippy::print_stderr)]
 fn print_bundled_ansi_diagnostics(
     stdout: bool,
@@ -333,8 +392,12 @@ fn print_bundled_ansi_diagnostics(
         output.push_str("  - Context   : ");
         if let Some(context) = finding.context {
             for (key, value) in context {
-                write!(output, "\n    - {key} : {}", cyan(&value))
-                    .expect("writing to a String cannot fail");
+                write!(
+                    output,
+                    "\n    - {key} : {}",
+                    cyan(&AnsiContextValue(&value).to_string())
+                )
+                .expect("writing to a String cannot fail");
             }
         }
         writeln!(output, "\n  - Provenance: {}", cyan(&policy.provenance))
@@ -367,7 +430,7 @@ fn print_diagnostics(
     }
     #[cfg(not(feature = "legacy-jinja"))]
     {
-        // ANSI's scoped renderer declines non-string policy contexts. Keep
+        // ANSI's scoped renderer declines non-object policy contexts. Keep
         // all structured evidence using the bundled JSON serializer instead.
         print_bundled_json_diagnostics(diagnostics.diagnostic_stdout, diagnostic_messages)
     }

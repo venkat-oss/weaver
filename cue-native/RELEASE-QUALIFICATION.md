@@ -67,8 +67,10 @@ The untouched duplicate enum member ID case is a deliberate stage difference,
 not an exact native pass. Stock emits two late policy findings. The CUE type
 rejects the duplicate during import and before publication even when policies
 are disabled; a unique-ID control preserves both members. See
-`test-official-enum-id-boundary.sh`. This case continues to block the exact
-native corpus gate.
+`test-official-enum-id-boundary.sh`. The qualifier can retain the raw CLI
+probes separately using `--require-enum-boundary-evidence` with
+`--current-legacy` and `--native`. Successful structural evidence does not
+advance the native count or unblock the exact corpus gate.
 The canonical attribute-level contract retains explained requirements.
 Stability exempts both opt-in forms; the pinned compatibility rule distinguishes
 the literal form from explained opt-in. A row counts only
@@ -100,7 +102,8 @@ For the checked-in shell scenarios, run `cue-native/qualify-shell-scenarios.py`
 with the built candidate, locked stock binary, CUE, and packages checkout.
 It requires both pinned tool versions, reruns all executable scenarios
 without inherited projection-only flags, explicitly enables the native
-diamond test, and records per-test output, exit status, and input/output
-digests in a new evidence directory. It records a result for every scenario
+diamond test, and tests with a fresh checkout of the locked package tree.
+It records per-test output, exit status, and input/output digests in a new
+evidence directory; drift invalidates the receipt. It records a result for every scenario
 even if one fails. This is an executable regression suite, not an override
 of the full release gates above.

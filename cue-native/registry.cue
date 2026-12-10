@@ -120,12 +120,33 @@ import (
 	value?: {unbounded_size?: bool}
 }
 
+// Use-site code generation controls cannot change which owner definitions
+// are exported to dependents. Other definition-owned metadata is inherited.
+#AttributeUseAnnotations: {code_generation?: #CodeGenerationExclusion}
+
+// The typed annotation namespaces have scalar leaves. Take the last authored
+// leaf, not the last namespace, so {} is inheritance, not deletion.
+#MergeAttributeUseAnnotations: {
+	layers: [...#AttributeAnnotations]
+	value: #AttributeAnnotations & {
+		for ns, _ in {for layer in layers for name, _ in layer {(name): true}} {
+			(ns): {
+				let values = [for layer in layers for name, body in layer if name == ns {body}]
+				for leaf, _ in {for body in values for key, _ in body {(key): true}} {
+					let candidates = [for body in values for key, v in body if key == leaf {v}]
+					(leaf): candidates[len(candidates)-1]
+				}
+			}
+		}
+	}
+}
+
 #Attribute: {
 	annotations?: #AttributeAnnotations
-	type:      #AttributeType
-	stability: #V2SignalStability
-	brief:     string & !=""
-	note?:     string
+	type:         #AttributeType
+	stability:    #V2SignalStability
+	brief:        string & !=""
+	note?:        string
 	examples?: (#TypedAttributeExamples & {kind: type}).value
 }
 
@@ -148,6 +169,7 @@ import (
 }
 
 #Reference: {
+	annotations?:      #AttributeUseAnnotations
 	requirement_level: #Requirement
 	brief?:            string & !=""
 	note?:             string
@@ -200,6 +222,7 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 
 #GroupRef: {ref_group: string & !=""}
 #GroupAttributeRef: {
+	annotations?:       #AttributeUseAnnotations
 	ref:                string & !=""
 	requirement_level?: #Requirement
 	brief?:             string & !=""
@@ -289,11 +312,11 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 }
 
 #SpanRefinement: {
-	brief?:       string
-	note?:        string
-	stability?:   #V2SignalStability
+	brief?:     string
+	note?:      string
+	stability?: #V2SignalStability
 	// Renamed-to refinement targets require their own kind-aware resolver.
-	deprecated?:  #V2Deprecation & {reason: "obsoleted" | "uncategorized"}
+	deprecated?: #V2Deprecation & {reason: "obsoleted" | "uncategorized"}
 	ref:          string & !=""
 	name?:        #SpanName
 	attributes?:  #SpanRefinementEntries
@@ -403,7 +426,7 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 #EntityPolicyAnnotations: #SignalPolicyAnnotations & {dependency_resolution?: _|_}
 
 #Entity: {
-	annotations?: #EntityPolicyAnnotations
+	annotations?:       #EntityPolicyAnnotations
 	deprecated?:        #V2Deprecation
 	stability:          "stable" | "development"
 	brief:              string & !=""
@@ -414,14 +437,15 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 }
 
 #EntityIdentityPatch: {
-	ref:       string & !=""
-	brief?:    string & !=""
-	note?:     string
-	examples?: #Examples
+	annotations?: #AttributeUseAnnotations
+	ref:          string & !=""
+	brief?:       string & !=""
+	note?:        string
+	examples?:    #Examples
 }
 #EntityRefinement: {
 	annotations?: #EntityPolicyAnnotations
-	ref: string & !=""
+	ref:          string & !=""
 	identity?: [...#EntityIdentityPatch]
 	description?: [...(#GroupAttributeRef | #AttributeRemoval)]
 	brief?:      string & !=""
@@ -953,7 +977,7 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 		noSupersession: list.SortStrings(distinctNodes) & selectedGraph.closure
 		if sharedLeaf {
 			twoOppositeRelays: 2 & len(branches)
-			oneLeaf: 1 & len(leafURLs)
+			oneLeaf:           1 & len(leafURLs)
 			sharedAttributeDefinitions: [
 				for i, first in uses for j, second in uses if i < j && first.key == second.key {
 					true & (first.definition == second.definition)
@@ -1124,9 +1148,12 @@ registry: close({
 	entities: {[string & !=""]: #Entity}
 	entity_refinements: [string & !=""]: #EntityRefinement
 	event_refinements: {[string & !=""]: #EventRefinement}
-	event_parent?:             #EventParentPin
-	event_refinement_parent?:  #NamedEventRefinementPin
-	attribute_dependency?:     #SchemaURL
+	event_parent?:            #EventParentPin
+	event_refinement_parent?: #NamedEventRefinementPin
+	attribute_dependency?:    #SchemaURL
+	// Exact direct pins for independent, dependency-free attribute providers.
+	// No remote discovery or compatible-version choice is implied.
+	attribute_dependencies?: [#SchemaURL, #SchemaURL, ...#SchemaURL] & list.UniqueItems()
 	group_dependency?:         #GroupDependency
 	group_attribute_upgrade?:  #SchemaURL
 	metric_attribute_upgrade?: #SchemaURL
@@ -1153,14 +1180,17 @@ registry: close({
 
 // Provider facts are supplied by the local readers; this path does not
 // discover remote dependencies or choose compatible versions.
+#AttributeProvider: {
+	schema_url: #SchemaURL
+	attributes: struct.MinFields(1) & {[string & !=""]: #Attribute & {
+		annotations?: {dependency_resolution?: {exclude: false}}
+	}}
+}
+
 dependencyInputs: close({
 	associationProvider?: #AssociationProvider
-	attributeProvider?: close({
-		schema_url: #SchemaURL
-		attributes: struct.MinFields(1) & {[string & !=""]: #Attribute & {
-			annotations?: {dependency_resolution?: {exclude: false}}
-		}}
-	})
+	attributeProvider?:   #AttributeProvider
+	attributeProviders: [Owner=#SchemaURL]: #AttributeProvider & {schema_url: Owner}
 	groupProvider?:  #GroupProvider
 	metricProvider?: #MetricProvider
 	metricPeer?:     #MetricProvider
@@ -1174,7 +1204,10 @@ dependencyInputs: close({
 	eventRefinementSnapshot?: #PublishedEventRefinementSnapshot
 	eventParentUpgrade?:      #EventParentUpgrade
 })
-_providerInputs: [for k, provider in dependencyInputs if k == "attributeProvider" {provider}]
+_providerInputs: [
+	for k, provider in dependencyInputs if k == "attributeProvider" {provider},
+	for _, provider in dependencyInputs.attributeProviders {provider},
+]
 _metricProviderInputs: [
 	for k, provider in dependencyInputs
 	if k == "metricProvider" || k == "metricPeer" {provider},
@@ -1566,9 +1599,24 @@ _metricSourceRequirements: {
 		(provider.name): {for k, v in provider.metric if k == "requirement_level" {(k): v}}
 	}
 }
-_expectedProviders: [for k, url in registry if k == "attribute_dependency" {url}]
-_providerURLs: [for provider in _providerInputs {provider.schema_url}]
-_providerMatches: true & (_expectedProviders == _providerURLs)
+_expectedProviders: [
+	for k, url in registry if k == "attribute_dependency" {url},
+	for k, urls in registry if k == "attribute_dependencies" for url in urls {url},
+]
+_providerURLs: [for provider in _providerInputs {provider.schema_url}] & list.UniqueItems()
+_providerMatches: list.SortStrings(_expectedProviders) & list.SortStrings(_providerURLs)
+_attributeProviderMode: {
+	if registry.attribute_dependencies != _|_ {
+		legacyPin:   false & (registry.attribute_dependency != _|_)
+		legacyInput: false & (dependencyInputs.attributeProvider != _|_)
+		for owner, _ in dependencyInputs.attributeProviders if sourcePublication != _|_ {
+			(owner): true & (owner != sourcePublication.schema_url)
+		}
+	}
+	if registry.attribute_dependencies == _|_ {
+		multipleInputs: 0 & len(dependencyInputs.attributeProviders)
+	}
+}
 
 // A provider or baseline can contain only attribute definitions. Reject
 // wholly empty declarations, not valid attribute-only registries.
@@ -1666,7 +1714,13 @@ _eventRefinementRefs: {
 			provenance: source: _attributeOrigins[key]
 		}
 		requirement_level: ref.requirement_level
-		for k, v in base if k == "deprecated" || k == "annotations" {(k): v}
+		for k, v in base if k == "deprecated" || (k == "annotations" && ref.annotations == _|_) {(k): v}
+		if ref.annotations != _|_ {
+			let mergedAnnotations = (#MergeAttributeUseAnnotations & {
+				layers: [for layer in [base, ref] for k, v in layer if k == "annotations" {v}]
+			}).value
+			if len(mergedAnnotations) > 0 || base.annotations != _|_ {annotations: mergedAnnotations}
+		}
 		if ref.note != _|_ {note: ref.note}
 		if ref.note == _|_ && base.note != _|_ {note: base.note}
 		if ref.examples != _|_ {examples: ref.examples}
@@ -1700,6 +1754,7 @@ _availableGroupIDs: list.Concat([_declaredGroupIDs, [for id, _ in _externalGroup
 		for key, setting in annotation if key == "dependency_resolution"
 		if setting.exclude {true}]) > 0
 }
+
 // Validate authored renames once against definitions of the same kind. An
 // excluded local target still shadows an external target. An excluded source
 // can use an excluded local definition, but external exports must be visible.
@@ -1795,9 +1850,18 @@ _renameExternalMetrics: {
 				let patches = [for ref in allRefs if ref.ref == k {ref}]
 				#ExpandedGroupAttribute & {
 					ref: k
-					for field, _ in {for patch in patches for field, _ in patch if field != "ref" {(field): true}} {
+					for field, _ in {for patch in patches for field, _ in patch if field != "ref" && field != "annotations" {(field): true}} {
 						let values = [for patch in patches for k, val in patch if k == field {val}]
 						(field): values[len(values)-1]
+					}
+					let authoredAnnotations = [for patch in patches for field, val in patch if field == "annotations" {val}]
+
+					// Avoid evaluating the leaf merge on the annotation-free path.
+					if len(authoredAnnotations) > 0 {
+						let mergedAnnotations = (#MergeAttributeUseAnnotations & {
+							layers: authoredAnnotations
+						}).value
+						if len(mergedAnnotations) > 0 {annotations: mergedAnnotations}
 					}
 				}
 			},
@@ -1976,7 +2040,13 @@ _semanticMetrics: {
 		for field, val in original if !list.Contains([for key, _ in patch {key}], field) {
 			(field): val
 		}
-		for field, val in patch if field != "ref" && field != "provider_base" {(field): val}
+		for field, val in patch if field != "ref" && field != "provider_base" && field != "annotations" {(field): val}
+		if patch.annotations != _|_ {
+			let mergedAnnotations = (#MergeAttributeUseAnnotations & {
+				layers: [for layer in [original, patch] for k, v in layer if k == "annotations" {v}]
+			}).value
+			if len(mergedAnnotations) > 0 || original.annotations != _|_ {annotations: mergedAnnotations}
+		}
 		examples?: (#TypedAttributeExamples & {kind: original.type}).value
 	}
 }
@@ -2417,7 +2487,13 @@ _semanticEntities: {
 				for change in overlays if change.ref == component.key {
 					let supplied = [for field, _ in change {field}]
 					for field, val in component if !list.Contains(supplied, field) {(field): val}
-					for field, val in change if field != "ref" {(field): val}
+					for field, val in change if field != "ref" && field != "annotations" {(field): val}
+					if change.annotations != _|_ {
+						let mergedAnnotations = (#MergeAttributeUseAnnotations & {
+							layers: [for layer in [component, change] for k, v in layer if k == "annotations" {v}]
+						}).value
+						if len(mergedAnnotations) > 0 || component.annotations != _|_ {annotations: mergedAnnotations}
+					}
 					examples?: (#TypedAttributeExamples & {kind: component.type}).value
 				}
 			},
@@ -2819,11 +2895,11 @@ _semanticSpanRefinements: {
 
 // Export only the effective facts that the supported baseline rules compare.
 #PolicyBaselineFacts: {
-	entities: #PolicyEntityFacts
+	entities:         #PolicyEntityFacts
 	attribute_groups: #PolicyAttributeGroupFacts
-	events:     #PolicyEventFacts
-	attributes: #PolicyAttributeFacts
-	spans:      #PolicySpanFacts
+	events:           #PolicyEventFacts
+	attributes:       #PolicyAttributeFacts
+	spans:            #PolicySpanFacts
 	span_types: [...string] & list.UniqueItems()
 	metrics: [string]: {
 		stability:  #V2SignalStability
@@ -2933,8 +3009,8 @@ _semanticSpanRefinements: {
 #ResolvedEntity: {
 	#ResolvedSignal
 	annotations?: #EntityPolicyAnnotations
-	type:  string & !=""
-	note?: string
+	type:         string & !=""
+	note?:        string
 	identity: [#ResolvedIdentityComponent, ...#ResolvedIdentityComponent]
 	description: [string]: #ResolvedAttributeUse
 }

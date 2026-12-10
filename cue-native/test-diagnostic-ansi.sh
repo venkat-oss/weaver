@@ -44,7 +44,9 @@ package after_resolution
 import rego.v1
 
 deny contains {"id": "complex", "message": "Nested context supplied.", "level": "violation",
-               "context": {"object": {"b": null, "a": 7}, "array": ["text", true], "mixed": 1.25}}
+               "context": {"object": {"b": null, "a": 7}, "array": ["text", true, 0.00000001],
+                           "mixed": 1.25, "small": 0.00000001, "null": null,
+                           "text": "single line", "nested_text": {"key": "é\n\"quoted\""}}}
 REGO
 
 cat >"$tmp/scalar.rego" <<'REGO'
@@ -108,7 +110,11 @@ assert "\x1b[32m\x1b[1msemconv_attribute" in read("policy")
 assert "  - Context   : \n    - attr : \x1b[36mmy.attr" in read("policy")
 assert "  - Context   : \n  - Provenance:" in read("empty-context")
 assert '{"a": 7, "b": none}' in read("complex-context")
-assert '["text", true]' in read("complex-context")
+assert '["text", true, 1e-8]' in read("complex-context")
+assert "small : \x1b[36m0.00000001" in read("complex-context")
+assert "null : \x1b[36mnone" in read("complex-context")
+assert "text : \x1b[36msingle line" in read("complex-context")
+assert r'{"key": "é\n\"quoted\""}' in read("complex-context")
 PY
 
 for side in stock native; do

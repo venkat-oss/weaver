@@ -29,6 +29,7 @@ use weaver_config::live_check::{LiveCheckConfig, LiveCheckOtlpConfig, MatcherSam
 use weaver_config::{CommandConfig, FailOnLevel, WeaverConfig};
 use weaver_emit::DEFAULT_OTLP_ENDPOINT;
 use weaver_forge::v2::attribute::Attribute;
+use weaver_forge::v2::metric::{Metric, MetricRefinement};
 use weaver_forge::v2::registry::{ForgeResolvedRegistry, Refinements, Registry};
 use weaver_forge::v2::span::{Span, SpanAttribute, SpanRefinement};
 use weaver_forge::{OutputProcessor, OutputTarget};
@@ -121,7 +122,7 @@ pub struct RegistryLiveCheckArgs {
     #[shared(registry)]
     registry: RegistryArgs,
 
-    /// Standalone CUE source for local JSON span replay (repeat for multiple files).
+    /// Standalone CUE source for local JSON replay (repeat for multiple files).
     #[arg(long, conflicts_with = "registry")]
     cue_file: Option<Vec<PathBuf>>,
 
@@ -133,6 +134,7 @@ pub struct RegistryLiveCheckArgs {
             "cue_illegal_namespace_advice",
             "cue_invalid_attribute_format_advice",
             "cue_namespace_shape_advice",
+            "cue_invalid_metric_format_advice",
         ]
     )]
     cue_skip_live_advice: bool,
@@ -152,6 +154,19 @@ pub struct RegistryLiveCheckArgs {
     /// Enable CUE missing and extended namespace advice for local scalar span replay.
     #[arg(long, requires = "cue_file")]
     cue_namespace_shape_advice: bool,
+
+    /// Replay standalone metrics without data points and scalar attributes with CUE format advice.
+    #[arg(
+        long,
+        requires = "cue_file",
+        conflicts_with_all = [
+            "cue_otlp_spans",
+            "cue_illegal_namespace_advice",
+            "cue_invalid_attribute_format_advice",
+            "cue_namespace_shape_advice",
+        ]
+    )]
+    cue_invalid_metric_format_advice: bool,
 
     /// Policy parameters
     #[command(flatten)]
@@ -388,6 +403,8 @@ struct CueReplayRegistry {
     schema_url: SchemaUrl,
     attributes: Vec<Attribute>,
     spans: Vec<CueReplaySpan>,
+    #[serde(default)]
+    metrics: Vec<Metric>,
 }
 
 #[derive(Deserialize)]
@@ -429,18 +446,26 @@ impl From<CueReplayRegistry> for ForgeResolvedRegistry {
                 (span, alias)
             })
             .unzip();
+        let metric_aliases = input
+            .metrics
+            .iter()
+            .map(|metric| MetricRefinement {
+                id: metric.name.clone(),
+                metric: metric.clone(),
+            })
+            .collect();
         ForgeResolvedRegistry {
             schema_url: input.schema_url.clone(),
             registry: Registry {
                 attributes: input.attributes,
                 attribute_groups: Vec::new(),
-                metrics: Vec::new(),
+                metrics: input.metrics,
                 spans,
                 events: Vec::new(),
                 entities: Vec::new(),
             },
             refinements: Refinements {
-                metrics: Vec::new(),
+                metrics: metric_aliases,
                 spans: aliases,
                 events: Vec::new(),
                 entities: Vec::new(),
@@ -456,6 +481,7 @@ impl RegistryLiveCheckArgs {
         self.cue_illegal_namespace_advice
             || self.cue_invalid_attribute_format_advice
             || self.cue_namespace_shape_advice
+            || self.cue_invalid_metric_format_advice
     }
 }
 
@@ -471,7 +497,7 @@ fn cue_replay_registry(
     };
     if !args.cue_skip_live_advice && !args.has_cue_live_advice() {
         return Err(cue_error(
-            "CUE replay requires --cue-skip-live-advice or explicit CUE advice via --cue-illegal-namespace-advice, --cue-invalid-attribute-format-advice, or --cue-namespace-shape-advice",
+            "CUE replay requires --cue-skip-live-advice or explicit CUE advice via --cue-illegal-namespace-advice, --cue-invalid-attribute-format-advice, --cue-namespace-shape-advice, or --cue-invalid-metric-format-advice",
         ));
     }
     guard_cue_registry(
@@ -542,6 +568,11 @@ fn cue_replay_registry(
             "CUE replay requires built-in JSON on stdout without templates",
         ));
     }
+    if args.cue_invalid_metric_format_advice && !config.matchers.is_empty() {
+        return Err(cue_error(
+            "CUE metric replay does not accept custom matchers",
+        ));
+    }
     if config
         .matchers
         .iter()
@@ -583,6 +614,19 @@ fn cue_replay_registry(
         {
             return Err(cue_error("CUE replay requires a regular JSON sample file"));
         }
+    }
+    if args.cue_invalid_metric_format_advice {
+        let registry = CueRegistry::snapshot(
+            files,
+            None,
+            &[(
+                "live_metric_replay.cue",
+                include_str!("../../cue-native/live-metric-replay.cue"),
+            )],
+        )?;
+        let _ = registry.validate()?;
+        let input: CueReplayRegistry = registry.export("liveMetricReplayRegistry")?;
+        return Ok(Some((input.into(), registry)));
     }
     let mut projections = vec![(
         "live_check.cue",
@@ -664,13 +708,77 @@ struct CueNamespaceShapeAdvice {
     unbound_extensions: Vec<PolicyFinding>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CueMetricReplayAdvisor {
+    metrics: CueFindingsByKey,
+    attributes: CueFindingsByKey,
+}
+
+impl Advisor for CueMetricReplayAdvisor {
+    fn advise(
+        &mut self,
+        sample: SampleRef<'_>,
+        signal: &Sample,
+        _registry_attribute: Option<Rc<VersionedAttribute>>,
+        _registry_group: Option<Rc<VersionedSignal>>,
+        _otlp_emitter: Option<Rc<OtlpEmitter>>,
+    ) -> Result<Vec<PolicyFinding>, Error> {
+        let (by_key, name) = match sample {
+            SampleRef::Metric(metric) => (&self.metrics, &metric.name),
+            SampleRef::Attribute(attribute) => (&self.attributes, &attribute.name),
+            _ => return Ok(Vec::new()),
+        };
+        let mut findings = by_key
+            .get(name)
+            .ok_or_else(|| Error::AdviceError {
+                error: format!("Missing CUE metric replay advice evaluation for '{name}'"),
+            })?
+            .clone();
+        for finding in &mut findings {
+            finding.signal_type = signal.signal_type();
+            finding.signal_name = signal.signal_name();
+        }
+        Ok(findings)
+    }
+}
+
+fn prepare_metric_replay(
+    snapshot: &mut CueRegistry,
+    ingester: impl Iterator<Item = Sample>,
+) -> Result<(Vec<Sample>, CueMetricReplayAdvisor), DiagnosticMessages> {
+    let samples: Vec<_> = ingester.collect();
+    let mut metrics = BTreeMap::new();
+    let mut attributes = BTreeMap::new();
+    for sample in &samples {
+        match sample {
+            Sample::Metric(metric) if metric.data_points.is_none() => {
+                let _ = metrics.insert(metric.name.as_str(), true);
+            }
+            Sample::Attribute(attribute) if !non_scalar_attribute(attribute) => {
+                let _ = attributes.insert(attribute.name.as_str(), true);
+            }
+            _ => {
+                return Err(cue_error(
+                    "CUE metric replay supports only standalone metrics without data points and standalone scalar attributes",
+                ));
+            }
+        }
+    }
+    snapshot.attach_metric_replay_observations(&metrics, &attributes)?;
+    let advisor: CueMetricReplayAdvisor = snapshot.export("liveMetricReplayAdvice")?;
+    replay_key_coverage(&advisor.metrics, &metrics)?;
+    replay_key_coverage(&advisor.attributes, &attributes)?;
+    Ok((samples, advisor))
+}
+
 fn replay_key_coverage<T>(
     findings: &BTreeMap<String, T>,
     keys: &BTreeMap<&str, bool>,
 ) -> Result<(), DiagnosticMessages> {
     if !findings.keys().map(String::as_str).eq(keys.keys().copied()) {
         return Err(cue_error(
-            "live advice did not cover the exact replay attribute keys",
+            "live advice did not cover the exact replay observation keys",
         ));
     }
     Ok(())
@@ -1018,7 +1126,14 @@ pub(crate) fn command(
     };
 
     let mut occurrence_evidence = None;
-    let ingester: Box<dyn Iterator<Item = Sample>> = if cue_replay && !args.cue_otlp_spans {
+    let ingester: Box<dyn Iterator<Item = Sample>> = if args.cue_invalid_metric_format_advice {
+        let snapshot = cue_advice_snapshot
+            .as_mut()
+            .ok_or_else(|| cue_error("CUE metric replay requires a validated registry snapshot"))?;
+        let (samples, advisor) = prepare_metric_replay(snapshot, ingester)?;
+        live_checker.add_advisor(Box::new(advisor));
+        Box::new(samples.into_iter())
+    } else if cue_replay && !args.cue_otlp_spans {
         let mut samples = Vec::new();
         let mut has_events = false;
         for sample in ingester {

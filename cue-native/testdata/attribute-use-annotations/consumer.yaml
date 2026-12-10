@@ -1,0 +1,97 @@
+file_format: definition/2
+attributes:
+  - key: lab.same
+    type: string
+    stability: stable
+    brief: Local base definition.
+    annotations:
+      code_generation: {exclude: true}
+      value: {unbounded_size: true}
+  - key: lab.bare
+    type: string
+    stability: stable
+    brief: No definition annotations.
+attribute_groups:
+  - id: lab.local_group
+    visibility: public
+    brief: Base local group.
+    stability: stable
+    attributes:
+      - ref: lab.same
+        annotations: {code_generation: {exclude: false}}
+metrics:
+  - name: lab.direct
+    instrument: counter
+    unit: "1"
+    stability: stable
+    brief: Direct binding overrides.
+    attributes:
+      - ref: lab.same
+        annotations: {code_generation: {exclude: false}}
+      - ref: lab.bare
+        annotations: {code_generation: {}}
+  - name: lab.local_group_use
+    instrument: counter
+    unit: "1"
+    stability: stable
+    brief: Empty override preserves prior group leaf.
+    attributes:
+      - ref_group: lab.local_group
+      - ref: lab.same
+        annotations: {code_generation: {}}
+  - name: lab.external_group_use
+    instrument: counter
+    unit: "1"
+    stability: stable
+    brief: External group with inline leaf override.
+    attributes:
+      - ref_group: lab.external_group
+      - ref: lab.external
+        annotations: {code_generation: {exclude: false}}
+  - name: lab.omitted
+    instrument: counter
+    unit: "1"
+    stability: stable
+    brief: Omitted overrides preserve each base.
+    attributes:
+      - ref: lab.same
+      - ref: lab.bare
+metric_refinements:
+  - id: lab.override
+    ref: lab.direct
+    attributes:
+      - ref: lab.same
+        annotations: {code_generation: {exclude: true}}
+      - ref: lab.bare
+        annotations: {code_generation: {}}
+spans:
+  - type: lab.operation
+    kind: internal
+    name: {note: Operation span.}
+    stability: stable
+    brief: Span binding override.
+    attributes:
+      - ref: lab.same
+        annotations: {code_generation: {exclude: false}}
+events:
+  - name: lab.occurred
+    stability: stable
+    brief: Event binding override.
+    attributes:
+      - ref: lab.same
+        annotations: {code_generation: {exclude: false}}
+entities:
+  - type: lab.sample
+    stability: stable
+    brief: Entity binding override.
+    identity:
+      - ref: lab.same
+    description:
+      - ref: lab.bare
+        annotations: {code_generation: {}}
+entity_refinements:
+  - id: entity.lab.sample.detail
+    ref: entity.lab.sample
+    identity:
+      - ref: lab.same
+        annotations: {code_generation: {exclude: false}}

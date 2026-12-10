@@ -18,6 +18,10 @@ qualify_association = run_path(str(Path(__file__).with_name("association_resolut
     "qualify_association"
 ]
 
+_enum_boundary = run_path(str(Path(__file__).with_name("enum_id_boundary_evidence.py")))
+qualify_enum_boundary = _enum_boundary["qualify_enum_boundary"]
+ENUM_BOUNDARY_CASE = _enum_boundary["CASE_ID"]
+
 
 def require(condition, message):
     if not condition:
@@ -425,7 +429,11 @@ def main():
     parser.add_argument("--cue", default=os.environ.get("CUE", "cue"))
     parser.add_argument("--require-native", action="store_true",
                         help="fail until every pinned case has an executed native mapping")
+    parser.add_argument("--require-enum-boundary-evidence", action="store_true",
+                        help="record the structural enum ID refusal separately; requires native and legacy binaries")
     options = parser.parse_args()
+    if options.require_enum_boundary_evidence and not (options.native and options.current_legacy):
+        parser.error("--require-enum-boundary-evidence requires --native and --current-legacy")
     ledger = json.loads((Path(__file__).parent / "testdata/official-policy/ledger.json").read_bytes())
     cases = ledger["cases"]
     case_ids = [row["id"] for row in cases]
@@ -451,7 +459,8 @@ def main():
     proof_source_hashes = {
         name: digest(source / name)
         for name in ("registry.cue", "import-v2.cue", "materialized.cue", "package-policy.cue",
-                     "policy-baseline.cue", "association_resolution_evidence.py")
+                     "policy-baseline.cue", "association_resolution_evidence.py",
+                     "enum_id_boundary_evidence.py")
     }
     evidence = options.evidence.resolve()
     evidence.mkdir(parents=True)
@@ -498,6 +507,19 @@ def main():
             else {"id": row["id"], "mapping": row["native_mapping"], "status": "not_run"}
             for row in cases
         ]
+        boundary = None
+        if options.require_enum_boundary_evidence:
+            stock_case, = [r for r in matches["stock"]["cases"] if r["id"] == ENUM_BOUNDARY_CASE]
+            legacy_case, = [r for r in matches["current_legacy"]["cases"] if r["id"] == ENUM_BOUNDARY_CASE]
+            native_case, = [r for r in native if r["id"] == ENUM_BOUNDARY_CASE]
+            require(stock_case["stage"] == "policy" and stock_case["exit"] == 1
+                    and stock_case["findings"] == 2 and stock_case == legacy_case
+                    and native_case["status"] == "not_run",
+                    "enum ID boundary must remain separate from native policy parity")
+            boundary = qualify_enum_boundary(
+                native_cue, native_binary, source, discovered[ENUM_BOUNDARY_CASE],
+                evidence / "enum-id-boundary", stock_case, legacy_case,
+            )
         if native_cue:
             require((not native_binary or digest(native_binary) == native_hash) and digest(native_cue) == cue_hash,
                     "native binary or CUE executable changed during qualification")
@@ -514,6 +536,8 @@ def main():
         } if native_cue else None,
         "native_release_gate": "blocked",
     }
+    if boundary:
+        result["enum_id_boundary"] = boundary
     (evidence / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     print("Stock policy oracle: 38 cases, 36 policy outcomes, 2 model rejections, 98 findings.")
     if options.projection_only:

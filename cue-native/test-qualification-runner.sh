@@ -8,6 +8,10 @@ cue=$(realpath "$(command -v "${CUE:-cue}")")
 packages=$(realpath "${WEAVER_PACKAGES:?the pinned packages checkout is required}")
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+git clone -q --local --no-hardlinks "$packages" "$tmp/packages-source"
+pin=40f160908195fe8042daeaddfdc6e7e2036aa986
+git -C "$tmp/packages-source" checkout -q --detach "$pin"
+printf 'not pinned\n' >"$tmp/packages-source/README.md"
 repo="$tmp/repo"
 mkdir -p "$repo/cue-native"
 git -C "$repo" init -q
@@ -23,6 +27,7 @@ set -eu
 test -z "${WEAVER_ADVICE_ORACLE_ONLY+x}"
 test "$WEAVER_DIAMOND_NATIVE_TEST" = 1
 test "$("$WEAVER_CLI" --version)" = 'weaver 0.29.0'
+git -C "$WEAVER_PACKAGES" show HEAD:README.md | cmp - "$WEAVER_PACKAGES/README.md"
 printf 'later test executed\n'
 END
 chmod +x "$repo/cue-native/"*.sh
@@ -30,7 +35,10 @@ git -C "$repo" add cue-native
 git -C "$repo" -c user.name=Tests -c user.email=tests@example.invalid     commit -qm fixture
 receipt="$tmp/evidence"
 verify() {
-    WEAVER_ADVICE_ORACLE_ONLY=1 WEAVER_DIAMOND_NATIVE_TEST=0         python3 "$repo/cue-native/qualify-shell-scenarios.py"         --stock "$stock" --candidate "$stock" --cue "$cue" --packages "$packages"         --jobs 1 "$receipt"
+    WEAVER_ADVICE_ORACLE_ONLY=1 WEAVER_DIAMOND_NATIVE_TEST=0 \
+        python3 "$repo/cue-native/qualify-shell-scenarios.py" \
+        --stock "$stock" --candidate "$stock" --cue "$cue" --packages "$tmp/packages-source" \
+        --jobs 1 "$receipt"
 }
 status=0
 verify >"$tmp/stdout" 2>"$tmp/stderr" || status=$?
@@ -43,7 +51,7 @@ if verify >"$tmp/stdout" 2>"$tmp/stderr"; then
     exit 1
 fi
 cmp "$receipt/result.json" "$tmp/original.json"
-python3 - "$receipt" <<'PY'
+python3 - "$receipt" "$(git -C "$tmp/packages-source" rev-parse "$pin^{tree}")" <<'PY'
 import hashlib
 import json
 from pathlib import Path
@@ -52,6 +60,7 @@ import sys
 p = Path(sys.argv[1])
 result = json.loads((p / "result.json").read_text())
 assert result["dirty"] is False and result["nativeDiamond"] is True
+assert result["packagesTree"] == sys.argv[2] and result["inputDrift"] == []
 assert result["verifiedScenarioCount"] == 1
 assert result["stockSha256"] == result["candidateSha256"]
 rows = result["cases"]
@@ -62,4 +71,23 @@ for row in rows:
     assert hashlib.sha256((p / (row["scenario"] + ".log")).read_bytes()).hexdigest() == row["logSha256"]
 assert (p / "test-z-still-runs.sh.log").read_text() == "later test executed\n"
 PY
-printf '%s\n' 'Qualification runner: isolated inputs, complete failed-run evidence, and no overwrite.'
+test "$(cat "$tmp/packages-source/README.md")" = 'not pinned'
+cat >>"$repo/cue-native/test-z-still-runs.sh" <<'END'
+printf 'untracked drift\n' >"$WEAVER_PACKAGES/qualifier-drift"
+END
+receipt="$tmp/drift"
+status=0
+verify >"$tmp/stdout" 2>"$tmp/stderr" || status=$?
+test "$status" -eq 2
+grep -F 'Evidence invalidated by input drift: packages snapshot' "$tmp/stderr" >/dev/null
+python3 - "$receipt/result.json" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1]) as stream:
+    result = json.load(stream)
+assert result["inputDrift"] == ["packages snapshot"]
+assert result["verifiedScenarioCount"] == 0
+PY
+test ! -e "$tmp/packages-source/qualifier-drift"
+printf '%s\n' 'Qualification runner: isolated pinned inputs, drift refusal, complete failed-run evidence, and no overwrite.'
