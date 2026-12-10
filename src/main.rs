@@ -514,4 +514,49 @@ mod tests {
         let loader = resolve_vdir_loader(&cli_override, Some(&cfg));
         assert_eq!(loader.limits(), overridden);
     }
+
+    #[cfg(not(feature = "legacy-jinja"))]
+    #[test]
+    fn unavailable_diagnostic_renderer_refuses_package_before_create_or_clobber() {
+        use clap::Parser;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let output = dir.path().join("out");
+        let config = dir.path().join("weaver.toml");
+        std::fs::write(&config, "").expect("write empty config");
+        let package = |format| {
+            let cli = Cli::try_parse_from([
+                "weaver",
+                "--quiet",
+                "--config",
+                config.to_str().unwrap(),
+                "registry",
+                "package",
+                "--v2",
+                "--skip-policies",
+                "-r",
+                "tests/package/valid_registry",
+                "--resolved-registry-uri",
+                "https://test/semconv/1.0.0/resolved.yaml",
+                "--diagnostic-format",
+                format,
+                "--output",
+                output.to_str().unwrap(),
+            ])
+            .expect("parse package command");
+            run_command(&cli).exit_code
+        };
+
+        assert_eq!(package("unsupported-template"), 1);
+        assert!(!output.exists());
+        assert_eq!(package("json"), 0);
+        assert!(output.join("manifest.yaml").is_file());
+        std::fs::write(output.join("resolved.yaml"), b"previous contents")
+            .expect("write previous output");
+        assert_eq!(package("unsupported-template"), 1);
+        assert_eq!(
+            std::fs::read(output.join("resolved.yaml")).expect("read previous output"),
+            b"previous contents"
+        );
+    }
 }

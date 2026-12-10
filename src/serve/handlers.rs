@@ -365,7 +365,7 @@ pub async fn filter_registry(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-jq"))]
 mod tests {
     use weaver_forge::v2::registry::ForgeResolvedRegistry;
     use weaver_search::SearchContext;

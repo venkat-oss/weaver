@@ -1155,6 +1155,143 @@ mod tests {
         }
     }
 
+    #[test]
+    fn indexed_span_advice_observes_real_matches_per_attribute_position() {
+        use crate::advice::SpanAttributePosition;
+        use std::cell::RefCell;
+        use weaver_config::live_check::MatcherSampleType;
+        use weaver_forge::v2::attribute_group::AttributeGroupAttribute;
+
+        type Lookup = (SpanAttributePosition, String, Option<AttributeType>);
+        struct Observer(Rc<RefCell<Vec<Lookup>>>);
+        impl Advisor for Observer {
+            fn advise(
+                &mut self,
+                _sample: crate::SampleRef<'_>,
+                _signal: &Sample,
+                _attribute: Option<Rc<VersionedAttribute>>,
+                _group: Option<Rc<VersionedSignal>>,
+                _otlp_emitter: Option<Rc<OtlpEmitter>>,
+            ) -> Result<Vec<PolicyFinding>, Error> {
+                Ok(Vec::new())
+            }
+
+            fn advise_span_attribute(
+                &mut self,
+                position: SpanAttributePosition,
+                attribute: &SampleAttribute,
+                signal: &Sample,
+                definition: Option<Rc<VersionedAttribute>>,
+                _group: Option<Rc<VersionedSignal>>,
+                _otlp_emitter: Option<Rc<OtlpEmitter>>,
+            ) -> Result<Vec<PolicyFinding>, Error> {
+                assert_eq!(signal.signal_name().as_deref(), Some("parent"));
+                self.0.borrow_mut().push((
+                    position,
+                    attribute.name.clone(),
+                    definition.map(|attribute| attribute.r#type().into_owned()),
+                ));
+                Ok(Vec::new())
+            }
+        }
+
+        let VersionedRegistry::V2(mut registry) = make_registry(true) else {
+            panic!("expected v2 registry");
+        };
+        let mut member = registry.registry.attributes[0].clone();
+        let common = member.common.clone();
+        // Keep the same key but distinguish the group's resolved definition.
+        member.r#type = V2AttributeType::PrimitiveOrArray(V2PrimitiveOrArrayTypeSpec::Int);
+        registry.registry.attribute_groups.push(AttributeGroup {
+            id: SignalId::from("test.group"),
+            attributes: vec![AttributeGroupAttribute {
+                base: member,
+                requirement_level: V2RequirementLevel::Basic(
+                    V2BasicRequirementLevelSpec::Recommended,
+                ),
+            }],
+            common,
+            provenance: Default::default(),
+        });
+
+        let registry = Arc::new(VersionedRegistry::V2(registry));
+        let observations = Rc::new(RefCell::new(Vec::new()));
+        let make_checker = || {
+            let mut checker = LiveChecker::new(
+                Arc::clone(&registry),
+                vec![Box::new(Observer(Rc::clone(&observations)))],
+            );
+            checker
+                .set_matchers(&[MatcherConfig {
+                    id: "test.span_event".into(),
+                    sample_type: MatcherSampleType::SpanEvent,
+                    when: Some("name == 'matched'".into()),
+                    signal: None,
+                    attribute_groups: vec!["test.group".into()],
+                    strict_attribute_groups: vec![],
+                }])
+                .expect("compile span event group matcher");
+            checker
+        };
+
+        let source: SampleSpan = serde_json::from_value(json!({
+            "name": "parent",
+            "kind": "internal",
+            "attributes": [{"name": "test.string", "value": "span-only"}],
+            "span_events": [
+                {"name": "matched", "attributes": [
+                    {"name": "test.string", "value": 3},
+                    {"name": "test.string", "value": 5}
+                ]},
+                {"name": "unmatched", "attributes": [
+                    {"name": "test.string", "value": "unbound-in-this-event"}
+                ]}
+            ]
+        }))
+        .expect("span fixture");
+        let parent = Sample::Span(source.clone());
+        let mut checked_span = source.clone();
+        let mut plain_span = source;
+        let mut indexed = make_checker();
+        let mut plain = make_checker();
+        let mut indexed_stats =
+            LiveCheckStatistics::Cumulative(CumulativeStatistics::new(&registry));
+        let mut plain_stats = LiveCheckStatistics::Cumulative(CumulativeStatistics::new(&registry));
+
+        checked_span
+            .run_live_check_indexed(&mut indexed, &mut indexed_stats, &parent, 7)
+            .expect("indexed check");
+        plain_span
+            .run_live_check(&mut plain, &mut plain_stats, None, &parent)
+            .expect("ordinary check");
+        let lookup = |event_index, attribute_index, r#type| {
+            (
+                SpanAttributePosition {
+                    span_index: 7,
+                    event_index,
+                    attribute_index,
+                },
+                "test.string".to_owned(),
+                r#type,
+            )
+        };
+        let int = AttributeType::PrimitiveOrArray(PrimitiveOrArrayTypeSpec::Int);
+        assert_eq!(
+            observations.borrow().as_slice(),
+            &[
+                lookup(None, 0, None),
+                lookup(Some(0), 0, Some(int.clone())),
+                lookup(Some(0), 1, Some(int)),
+                lookup(Some(1), 0, None),
+            ]
+        );
+        assert_eq!(checked_span, plain_span);
+        assert_eq!(
+            serde_json::to_value(&indexed_stats).unwrap(),
+            serde_json::to_value(&plain_stats).unwrap(),
+        );
+    }
+
     fn make_registry(use_v2: bool) -> VersionedRegistry {
         if use_v2 {
             VersionedRegistry::V2(Box::new(ForgeResolvedRegistry {

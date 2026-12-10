@@ -316,4 +316,17 @@ mod tests {
             "Provenance.source (SchemaUrl) should be typed as nullable string: {provenance_json}",
         );
     }
+
+    #[cfg(not(feature = "legacy-jq"))]
+    #[tokio::test]
+    async fn unavailable_jq_route_reports_unimplemented_and_is_omitted_from_openapi() {
+        use axum::response::IntoResponse;
+
+        let response = build_filter_unavailable().await.into_response();
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+
+        let Json(spec) = cue_openapi_spec().await;
+        assert!(!spec.paths.paths.contains_key("/api/v1/registry/filter"));
+        assert!(spec.paths.paths.contains_key("/api/v1/registry/search"));
+    }
 }

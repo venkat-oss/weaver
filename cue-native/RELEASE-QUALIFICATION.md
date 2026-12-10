@@ -55,11 +55,23 @@ by digest rather than claiming it tied to a Git source SHA.
 `qualify-official-policy.py` now locks the exact fixture IDs and records raw
 streams and outcomes per lane. See `testdata/official-policy/README.md`.
 `--require-native` deliberately fails until the complete corpus is mapped.
-The native lane can check five untouched fixture pairs: two event cases, two
-metric cases, and the span refinement exception case. A row counts only
+The native lane maps eight untouched cases: two event, two metric and two
+span compatibility cases, plus two no-baseline metric naming cases. A row counts only
 after the candidate CLI matches every finding field with verified
 policy-origin normalization, independently of the stock/legacy diagnostic
 envelopes. The direct CUE projection lane is useful for testing without a
 candidate binary but never credits a native row. Other scoped comparisons
 are separate evidence, not a substitute for an original corpus row. Do not let
 unported external-language checkers or custom templates silently become green.
+
+## Engine reachability evidence
+
+Run `cue-native/qualify-engine-reachability.py` from a clean tested checkout.
+It checks the target's locked normal/build dependency graph for the default,
+no-jq, no-Jinja/no-jq, no-Regorus, and all-three-off CLI profiles. The JSON
+binds the observed packages and exact feature sets to a checkout revision
+and dirty flag, Cargo.lock digest, toolchain, and target. The gate deliberately
+requires the three engines to remain reachable in the current default
+profile. Change that expectation only with a separate, tested cutover.
+This is dependency evidence; each profile's supported entry points still
+need separate executable evidence.

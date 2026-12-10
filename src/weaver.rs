@@ -1022,4 +1022,42 @@ dependencies:
             "published V2 root should load its dependencies into ForgeResolvedRegistry"
         );
     }
+
+    #[cfg(not(feature = "legacy-rego"))]
+    #[test]
+    fn default_legacy_policy_fails_before_opening_registry_without_rego() {
+        let base = tempfile::tempdir().expect("tempdir");
+        let missing = base.path().join("missing");
+        let registry = EffectiveRegistryConfig {
+            registry: VirtualDirectoryPath::LocalFolder {
+                path: missing.to_string_lossy().into_owned(),
+            },
+            v2: true,
+            follow_symlinks: false,
+            include_unreferenced: false,
+        };
+        let loader = VirtualDirectoryLoader::default();
+        let resolve = EffectiveResolveConfig::default();
+        let policy = EffectivePolicyConfig::default();
+        let engine = WeaverEngine::new(&registry, &policy, &resolve, &loader);
+        assert!(matches!(
+            engine.load_and_resolve_main(&mut DiagnosticMessages::empty()),
+            Err(super::Error::Checker(
+                weaver_checker::Error::RegoUnavailable
+            ))
+        ));
+        assert!(!missing.exists());
+
+        let skipped = EffectivePolicyConfig::skip_all();
+        let engine = WeaverEngine::new(&registry, &skipped, &resolve, &loader);
+        assert!(engine.preflight_policy().is_ok());
+        let err = engine
+            .load_and_resolve_main(&mut DiagnosticMessages::empty())
+            .err()
+            .expect("missing source should fail after explicit policy skip");
+        assert!(!matches!(
+            err,
+            super::Error::Checker(weaver_checker::Error::RegoUnavailable)
+        ));
+    }
 }

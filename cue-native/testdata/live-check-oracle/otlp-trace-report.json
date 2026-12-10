@@ -1,0 +1,97 @@
+{
+  "samples": [
+    {
+      "span": {
+        "name": "checkout-http",
+        "kind": "internal",
+        "status": null,
+        "attributes": [
+          {
+            "name": "demo.checkout.id",
+            "value": 9007199254740993,
+            "type": "int",
+            "live_check_result": {
+              "all_advice": [
+                {
+                  "type": "PolicyFinding",
+                  "id": "type_mismatch",
+                  "context": {
+                    "attribute_key": "demo.checkout.id",
+                    "attribute_type": "int",
+                    "expected": "string"
+                  },
+                  "message": "Attribute 'demo.checkout.id' has type 'int'. Type should be 'string'.",
+                  "level": "violation",
+                  "signal_type": "span",
+                  "signal_name": "checkout-http"
+                }
+              ],
+              "highest_advice_level": "violation"
+            }
+          }
+        ],
+        "span_events": [],
+        "span_links": [],
+        "live_check_result": {
+          "all_advice": [],
+          "highest_advice_level": null,
+          "match_info": {
+            "signal": "demo.checkout",
+            "signal_matcher": "demo.named_checkout",
+            "entries": [
+              {
+                "matcher": "demo.named_checkout",
+                "signal": "demo.checkout"
+              }
+            ],
+            "unmatched": false,
+            "signal_expected": true
+          }
+        },
+        "trace_id": "000102030405060708090a0b0c0d0e0f",
+        "span_id": "0001020304050607"
+      }
+    }
+  ],
+  "statistics": {
+    "total_entities": 2,
+    "total_entities_by_type": {
+      "span": 1,
+      "attribute": 1
+    },
+    "total_advisories": 1,
+    "advice_level_counts": {
+      "violation": 1
+    },
+    "highest_advice_level_counts": {
+      "violation": 1
+    },
+    "no_advice_count": 1,
+    "advice_type_counts": {
+      "type_mismatch": 1
+    },
+    "advice_message_counts": {
+      "Attribute 'demo.checkout.id' has type 'int'. Type should be 'string'.": 1
+    },
+    "seen_registry_attributes": {
+      "demo.checkout.id": 1
+    },
+    "seen_non_registry_attributes": {},
+    "seen_registry_metrics": {},
+    "seen_non_registry_metrics": {},
+    "seen_registry_events": {},
+    "seen_non_registry_events": {},
+    "seen_registry_spans": {
+      "demo.checkout": 1
+    },
+    "registry_coverage": 1.0,
+    "matchers": [
+      {
+        "id": "demo.named_checkout",
+        "matched": 1,
+        "errors": 0,
+        "first_error": null
+      }
+    ]
+  }
+}

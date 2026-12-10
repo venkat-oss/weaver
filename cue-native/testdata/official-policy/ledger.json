@@ -86,7 +86,7 @@
       "status": 1,
       "findings": 4,
       "diagnostic_rows": 7,
-      "native_mapping": "unported"
+      "native_mapping": "native_span_policy"
     },
     {
       "id": "entity_associations/nested_entity_association",
@@ -158,7 +158,7 @@
       "status": 1,
       "findings": 1,
       "diagnostic_rows": 3,
-      "native_mapping": "unported"
+      "native_mapping": "native_metric_brief_period_policy"
     },
     {
       "id": "naming_conventions/metric_constant_collision",
@@ -174,7 +174,7 @@
       "status": 1,
       "findings": 1,
       "diagnostic_rows": 6,
-      "native_mapping": "unported"
+      "native_mapping": "native_metric_namespace_policy"
     },
     {
       "id": "naming_conventions/names_violations",

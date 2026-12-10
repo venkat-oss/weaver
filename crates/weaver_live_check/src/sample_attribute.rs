@@ -11,8 +11,10 @@ use weaver_checker::FindingLevel;
 use weaver_semconv::v1::attribute::{AttributeType, PrimitiveOrArrayTypeSpec};
 
 use crate::{
-    advice::FindingBuilder, live_checker::LiveChecker, matcher::SampleMatch, Error, FindingId,
-    LiveCheckResult, LiveCheckRunner, LiveCheckStatistics, Sample, SampleRef,
+    advice::{FindingBuilder, SpanAttributePosition},
+    live_checker::LiveChecker,
+    matcher::SampleMatch,
+    Error, FindingId, LiveCheckResult, LiveCheckRunner, LiveCheckStatistics, Sample, SampleRef,
     ATTRIBUTE_KEY_ADVICE_CONTEXT_KEY,
 };
 
@@ -177,6 +179,19 @@ impl LiveCheckRunner for SampleAttribute {
         parent: Option<Rc<SampleMatch>>,
         parent_signal: &Sample,
     ) -> Result<(), Error> {
+        self.run_with_position(live_checker, stats, parent, parent_signal, None)
+    }
+}
+
+impl SampleAttribute {
+    pub(crate) fn run_with_position(
+        &mut self,
+        live_checker: &mut LiveChecker,
+        stats: &mut LiveCheckStatistics,
+        parent: Option<Rc<SampleMatch>>,
+        parent_signal: &Sample,
+        position: Option<SpanAttributePosition>,
+    ) -> Result<(), Error> {
         let mut result = LiveCheckResult::new();
         // A v1 registry is always searched in full. A v2 registry only when asked.
         let search_registry = live_checker.is_searching_all_attributes() || !live_checker.is_v2();
@@ -243,13 +258,24 @@ impl LiveCheckRunner for SampleAttribute {
         // run advisors on the attribute
         for advisor in live_checker.advisors.iter_mut() {
             let sample_ref = SampleRef::Attribute(self);
-            let advice_list = advisor.advise(
-                sample_ref.clone(),
-                parent_signal,
-                semconv_attribute.clone(),
-                parent.as_ref().and_then(|c| c.signal.clone()),
-                live_checker.otlp_emitter.clone(),
-            )?;
+            let registry_group = parent.as_ref().and_then(|c| c.signal.clone());
+            let advice_list = match position {
+                Some(position) => advisor.advise_span_attribute(
+                    position,
+                    self,
+                    parent_signal,
+                    semconv_attribute.clone(),
+                    registry_group,
+                    live_checker.otlp_emitter.clone(),
+                ),
+                None => advisor.advise(
+                    sample_ref.clone(),
+                    parent_signal,
+                    semconv_attribute.clone(),
+                    registry_group,
+                    live_checker.otlp_emitter.clone(),
+                ),
+            }?;
             result.add_advice_list(
                 advice_list,
                 live_checker.finding_modifier.as_ref(),

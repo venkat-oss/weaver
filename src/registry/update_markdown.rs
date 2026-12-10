@@ -5,9 +5,9 @@
 
 use crate::registry::cue::{cue_error, guard_cue_inputs, CueRegistry};
 use crate::registry::generate::{
-    cue_markdown_projections, cue_otel_event_projections, cue_otel_span_projections,
-    generate_params_shared, resolve_templates_root, CUE_OTEL_EVENT_MARKDOWN,
-    CUE_OTEL_SPAN_MARKDOWN,
+    cue_markdown_projections, cue_otel_entity_projections, cue_otel_event_projections,
+    cue_otel_span_projections, generate_params_shared, resolve_templates_root,
+    CUE_OTEL_ENTITY_MARKDOWN, CUE_OTEL_EVENT_MARKDOWN, CUE_OTEL_SPAN_MARKDOWN,
 };
 use crate::registry::{load_config, RegistryArgs};
 use crate::weaver::WeaverEngine;
@@ -30,8 +30,9 @@ use weaver_forge::file_loader::FileSystemFileLoader;
 use weaver_forge::{OutputProcessor, OutputTarget};
 use weaver_macros::weaver_command;
 use weaver_semconv_gen::{
-    replace_static_otel_event_snippets, replace_static_otel_span_snippets, replace_static_snippets,
-    MarkdownSnippetGenerator, SnipperGeneratorV2, SnippetGenerator,
+    replace_static_otel_entity_snippets, replace_static_otel_event_snippets,
+    replace_static_otel_span_snippets, replace_static_snippets, MarkdownSnippetGenerator,
+    SnipperGeneratorV2, SnippetGenerator,
 };
 
 #[derive(thiserror::Error, Debug, serde::Serialize, Diagnostic)]
@@ -123,6 +124,13 @@ fn update_cue_markdown(
         projections
     } else if target == CUE_OTEL_EVENT_MARKDOWN {
         cue_otel_event_projections()
+    } else if target == CUE_OTEL_ENTITY_MARKDOWN {
+        let mut projections = cue_otel_entity_projections();
+        projections.push((
+            "otel_entity_snippets.cue",
+            include_str!("../../cue-native/otel-entity-snippets.cue"),
+        ));
+        projections
     } else {
         cue_markdown_projections(target != "cue-metric-markdown")
     };
@@ -131,6 +139,7 @@ fn update_cue_markdown(
     let expression = match target {
         CUE_OTEL_SPAN_MARKDOWN => "otelSpanSnippets",
         CUE_OTEL_EVENT_MARKDOWN => "otelEventSnippets",
+        CUE_OTEL_ENTITY_MARKDOWN => "otelEntitySnippets",
         "cue-registry-markdown" => "registrySnippets",
         _ => "metricSnippets",
     };
@@ -168,6 +177,8 @@ fn update_cue_markdown(
             replace_static_otel_span_snippets(&original, &snippets)
         } else if target == CUE_OTEL_EVENT_MARKDOWN {
             replace_static_otel_event_snippets(&original, &snippets, &deprecated_events)
+        } else if target == CUE_OTEL_ENTITY_MARKDOWN {
+            replace_static_otel_entity_snippets(&original, &snippets)
         } else {
             replace_static_snippets(&original, &snippets)
         }
@@ -245,11 +256,12 @@ pub(crate) fn command(
             target @ ("cue-metric-markdown"
             | "cue-registry-markdown"
             | CUE_OTEL_SPAN_MARKDOWN
-            | CUE_OTEL_EVENT_MARKDOWN),
+            | CUE_OTEL_EVENT_MARKDOWN
+            | CUE_OTEL_ENTITY_MARKDOWN),
         ) = config.target.as_deref()
         else {
             return Err(cue_error(
-                "--cue-file requires --target cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, or cue-otel-event-markdown",
+                "--cue-file requires --target cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, cue-otel-event-markdown, or cue-otel-entity-markdown",
             ));
         };
         guard_cue_inputs(files, cmd_config.registry.v2, &args.registry, cfg)?;
@@ -274,7 +286,8 @@ pub(crate) fn command(
         target @ ("cue-metric-markdown"
         | "cue-registry-markdown"
         | CUE_OTEL_SPAN_MARKDOWN
-        | CUE_OTEL_EVENT_MARKDOWN),
+        | CUE_OTEL_EVENT_MARKDOWN
+        | CUE_OTEL_ENTITY_MARKDOWN),
     ) = config.target.as_deref()
     {
         return Err(cue_error(format!("{target} requires --cue-file")));
@@ -395,11 +408,17 @@ impl From<UpdateMarkdownError> for DiagnosticMessages {
 mod tests {
     use crate::cli::{Cli, Commands};
     use crate::registry::update_markdown::RegistryUpdateMarkdownArgs;
-    use crate::registry::{RegistryArgs, RegistryCommand, RegistrySubCommand};
+    use crate::registry::RegistrySubCommand;
+    #[cfg(all(feature = "legacy-jinja", feature = "legacy-jq"))]
+    use crate::registry::{RegistryArgs, RegistryCommand};
+    #[cfg(all(feature = "legacy-jinja", feature = "legacy-jq"))]
     use crate::run_command;
     use clap::Parser;
+    #[cfg(all(feature = "legacy-jinja", feature = "legacy-jq"))]
     use std::io::Write;
+    #[cfg(all(feature = "legacy-jinja", feature = "legacy-jq"))]
     use weaver_common::vdir::VirtualDirectoryPath;
+    #[cfg(all(feature = "legacy-jinja", feature = "legacy-jq"))]
     use zip::write::FileOptions;
 
     #[test]
@@ -408,6 +427,7 @@ mod tests {
         assert_config_cli_consistency::<RegistryUpdateMarkdownArgs>();
     }
 
+    #[cfg(all(feature = "legacy-jinja", feature = "legacy-jq"))]
     #[test]
     fn test_registry_update_markdown() {
         let cli = Cli {
@@ -444,6 +464,7 @@ mod tests {
         assert_eq!(exit_directive.exit_code, 0);
     }
 
+    #[cfg(all(feature = "legacy-jinja", feature = "legacy-jq"))]
     #[test]
     fn test_registry_update_markdown_templates_without_registry_subdir() {
         // Build a templates directory that has NO `registry` subdirectory and holds
@@ -497,6 +518,7 @@ mod tests {
         assert_eq!(exit_directive.exit_code, 0);
     }
 
+    #[cfg(all(feature = "legacy-jinja", feature = "legacy-jq"))]
     #[test]
     fn test_registry_update_markdown_dryrun() {
         let markdown_dir = "tests/markdown_update_dryrun/current_output";
@@ -539,6 +561,7 @@ mod tests {
     // Helper that will construct a zip file from a directory.
     // This means we can test zip-file extraction and lifetimes but don't need to check in
     // a binary zip file into git, which is hard to inspect the contents of.
+    #[cfg(all(feature = "legacy-jinja", feature = "legacy-jq"))]
     fn create_zip_from_dir(src_dir: &str, zip_path: &std::path::Path) {
         let file = std::fs::File::create(zip_path).expect("failed to create zip file");
         let mut zip = zip::ZipWriter::new(file);
@@ -559,6 +582,7 @@ mod tests {
         let _ = zip.finish().expect("failed to finish zip file");
     }
 
+    #[cfg(all(feature = "legacy-jinja", feature = "legacy-jq"))]
     #[test]
     fn test_registry_update_markdown_zip_templates() {
         let schema_dir = "tests/markdown_update_dryrun/model";

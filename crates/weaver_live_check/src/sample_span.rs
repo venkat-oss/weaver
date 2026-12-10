@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use weaver_semconv::v1::group::SpanKindSpec;
 
 use crate::{
-    advice::add_entity_association_findings,
+    advice::{add_entity_association_findings, SpanAttributePosition},
     cel::{attribute_map, bind_signal_context, Matchable},
     live_checker::LiveChecker,
     matcher::SampleMatch,
@@ -110,6 +110,37 @@ impl LiveCheckRunner for SampleSpan {
         _parent: Option<Rc<SampleMatch>>,
         parent_signal: &Sample,
     ) -> Result<(), Error> {
+        self.run_with_index(live_checker, stats, parent_signal, None)
+    }
+}
+
+impl SampleSpan {
+    /// Run the standard live check with stable positions for the span's direct
+    /// attributes and its events' attributes. Links, scopes, and resources are
+    /// not indexed by this entry point.
+    ///
+    /// `span_index` indexes the caller's batch, not registry or trace identity.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error encountered during the normal live check or by an advisor.
+    pub fn run_live_check_indexed(
+        &mut self,
+        live_checker: &mut LiveChecker,
+        stats: &mut LiveCheckStatistics,
+        parent_signal: &Sample,
+        span_index: usize,
+    ) -> Result<(), Error> {
+        self.run_with_index(live_checker, stats, parent_signal, Some(span_index))
+    }
+
+    fn run_with_index(
+        &mut self,
+        live_checker: &mut LiveChecker,
+        stats: &mut LiveCheckStatistics,
+        parent_signal: &Sample,
+        span_index: Option<usize>,
+    ) -> Result<(), Error> {
         // A span has no parent sample, so it always matches on its own.
         let sample_match = Rc::new(live_checker.match_for(self, None));
         live_checker.record_match(&sample_match);
@@ -138,12 +169,19 @@ impl LiveCheckRunner for SampleSpan {
         if let Some(VersionedSignal::Span(span)) = sample_match.signal.as_deref() {
             stats.add_span_type_to_coverage(&span.r#type);
         }
-        self.attributes.run_live_check(
-            live_checker,
-            stats,
-            Some(Rc::clone(&sample_match)),
-            parent_signal,
-        )?;
+        for (attribute_index, attribute) in self.attributes.iter_mut().enumerate() {
+            attribute.run_with_position(
+                live_checker,
+                stats,
+                Some(Rc::clone(&sample_match)),
+                parent_signal,
+                span_index.map(|span_index| SpanAttributePosition {
+                    span_index,
+                    event_index: None,
+                    attribute_index,
+                }),
+            )?;
+        }
         // A span event and a span link match on their own, so they do not get
         // the span's match. They do get its resource and scope, which only the
         // span holds.
@@ -161,8 +199,14 @@ impl LiveCheckRunner for SampleSpan {
                 .instrumentation_scope
                 .clone_from(&instrumentation_scope);
         }
-        self.span_events
-            .run_live_check(live_checker, stats, None, parent_signal)?;
+        for (event_index, event) in self.span_events.iter_mut().enumerate() {
+            event.run_with_index(
+                live_checker,
+                stats,
+                parent_signal,
+                span_index.map(|span_index| (span_index, event_index)),
+            )?;
+        }
         self.span_links
             .run_live_check(live_checker, stats, None, parent_signal)?;
         Ok(())
@@ -208,6 +252,18 @@ impl LiveCheckRunner for SampleSpanEvent {
         _parent: Option<Rc<SampleMatch>>,
         parent_signal: &Sample,
     ) -> Result<(), Error> {
+        self.run_with_index(live_checker, stats, parent_signal, None)
+    }
+}
+
+impl SampleSpanEvent {
+    fn run_with_index(
+        &mut self,
+        live_checker: &mut LiveChecker,
+        stats: &mut LiveCheckStatistics,
+        parent_signal: &Sample,
+        position: Option<(usize, usize)>,
+    ) -> Result<(), Error> {
         let sample_match = Rc::new(live_checker.match_for(self, None));
         live_checker.record_match(&sample_match);
         let mut result = self.run_advisors(
@@ -225,8 +281,20 @@ impl LiveCheckRunner for SampleSpanEvent {
         );
         self.live_check_result = Some(result);
         stats.maybe_add_live_check_result(self.live_check_result.as_ref());
-        self.attributes
-            .run_live_check(live_checker, stats, Some(sample_match), parent_signal)
+        for (attribute_index, attribute) in self.attributes.iter_mut().enumerate() {
+            attribute.run_with_position(
+                live_checker,
+                stats,
+                Some(Rc::clone(&sample_match)),
+                parent_signal,
+                position.map(|(span_index, event_index)| SpanAttributePosition {
+                    span_index,
+                    event_index: Some(event_index),
+                    attribute_index,
+                }),
+            )?;
+        }
+        Ok(())
     }
 }
 

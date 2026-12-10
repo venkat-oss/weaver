@@ -223,4 +223,30 @@ mod tests {
         use crate::registry::tests::assert_config_cli_consistency;
         assert_config_cli_consistency::<RegistryMcpArgs>();
     }
+
+    #[cfg(not(feature = "legacy-rego"))]
+    #[test]
+    fn mcp_without_rego_refuses_legacy_mode_before_reading_source() {
+        use crate::cli::{Cli, Commands};
+        use crate::registry::{RegistryCommand, RegistrySubCommand};
+        use clap::Parser;
+        use weaver_common::vdir::VirtualDirectoryLoader;
+
+        let cli = Cli::try_parse_from(["weaver", "registry", "mcp", "-r", "/path/does/not/exist"])
+            .expect("parse legacy MCP");
+        let Some(Commands::Registry(RegistryCommand {
+            command: RegistrySubCommand::Mcp(args),
+        })) = cli.command
+        else {
+            panic!("expected MCP command");
+        };
+        let diag = super::command(&args, None, &VirtualDirectoryLoader::new())
+            .err()
+            .expect("legacy MCP should fail before opening source or starting the server");
+        let rendered = format!("{diag:?}");
+        assert!(
+            rendered.contains("Legacy MCP live-check advice requires the legacy-rego"),
+            "{rendered}"
+        );
+    }
 }

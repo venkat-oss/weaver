@@ -23,15 +23,18 @@ import (
 
 packagePolicy: close({
 	forbidden_required_metric_attributes: {[string]: true}
-	span_removals:            *false | bool
-	metric_shape_changes:     *false | bool
-	metric_removals:          *false | bool
-	metric_stability_changes: *false | bool
-	metric_binding_additions: *false | bool
-	event_binding_removals:   *false | bool
-	event_removals:           *false | bool
-	event_stability_changes:  *false | bool
-	attribute_type_changes:   *false | bool
+	span_retained_compatibility: *false | bool
+	metric_brief_period:         *false | bool
+	metric_namespace_collisions: *false | bool
+	span_removals:               *false | bool
+	metric_shape_changes:        *false | bool
+	metric_removals:             *false | bool
+	metric_stability_changes:    *false | bool
+	metric_binding_additions:    *false | bool
+	event_binding_removals:      *false | bool
+	event_removals:              *false | bool
+	event_stability_changes:     *false | bool
+	attribute_type_changes:      *false | bool
 	exclude: *[] | [...#MetricFindingException]
 })
 
@@ -67,6 +70,7 @@ _policyNameGlobBound: true & (len([
 _policyBaselineFacts?: #PolicyBaselineFacts
 requiredPolicyBaselineRules: [
 	if packagePolicy.span_removals {"span_removals"},
+	if packagePolicy.span_retained_compatibility {"span_retained_compatibility"},
 	if packagePolicy.metric_shape_changes {"metric_shape_changes"},
 	if packagePolicy.metric_removals {"metric_removals"},
 	if packagePolicy.metric_stability_changes {"metric_stability_changes"},
@@ -80,9 +84,10 @@ policyPreflight: {
 	glob_input:              policyNameGlobInput
 	required_baseline_rules: requiredPolicyBaselineRules
 }
-_hasAttributeRestrictions:                               len(packagePolicy.forbidden_required_metric_attributes) > 0
-_forbidden_required_metric_attributes_or_baseline_rules: true & (_hasAttributeRestrictions || len(requiredPolicyBaselineRules) != 0)
-_policy_requires_CUE_baseline:                           true & (len(requiredPolicyBaselineRules) == 0 || _policyBaselineFacts != _|_)
+_policy_has_enabled_rules: true & (len(packagePolicy.forbidden_required_metric_attributes) > 0 ||
+	len(requiredPolicyBaselineRules) != 0 ||
+				packagePolicy.metric_brief_period || packagePolicy.metric_namespace_collisions)
+_policy_requires_CUE_baseline: true & (len(requiredPolicyBaselineRules) == 0 || _policyBaselineFacts != _|_)
 
 _rawPackageFindings: [
 	for m in materialized.metrics
@@ -118,6 +123,45 @@ _spanRemovalFindings: [
 		signal_name: span
 	},
 ]
+
+_spanRetainedCompatibilityFindings: list.Concat([
+	if packagePolicy.span_retained_compatibility
+	let current = (#ProjectPolicySpanFacts & {input: resolvedRegistry.spans}).value
+	for name in list.SortStrings([for key, _ in _policyBaselineFacts.spans {key}])
+	let prior = _policyBaselineFacts.spans[name]
+	if prior.stability == "stable"
+	if current[name] != _|_
+	let after = current[name]
+	let missing = [for key in prior.binding_keys if !list.Contains(after.binding_keys, key) {key}] {
+		[
+			if after.kind != prior.kind {
+				id: "compatibility_span_changed_kind"
+				context: {previous: prior.kind, current: after.kind}
+				message:     "Span '\(name)' cannot change kind (was '\(prior.kind)', now '\(after.kind)')."
+				level:       "violation"
+				signal_type: "span"
+				signal_name: name
+			},
+			if after.stability != "stable" {
+				id: "compatibility_span_changed_stability"
+				context: {}
+				message:     "Span '\(name)' cannot change from stable"
+				level:       "violation"
+				signal_type: "span"
+				signal_name: name
+			},
+			if len(missing) > 0 {
+				let formatted = strings.Join([for key in missing {json.Marshal(key)}], ", ")
+				id: "compatibility_span_dropped_attributes"
+				context: missing_attributes: missing
+				message:     "Span '\(name)' cannot remove stable attributes (missing '{\(formatted)}')"
+				level:       "violation"
+				signal_type: "span"
+				signal_name: name
+			},
+		]
+	},
+])
 
 #MetricRemovalException: {
 	input: #ResolvedMetric
@@ -309,6 +353,57 @@ _eventBindingRemovalFindings: [
 	},
 ]
 
+// Stock trims ASCII spaces and newlines, not arbitrary whitespace.
+_metricBriefPeriodFindings: [
+	if packagePolicy.metric_brief_period
+	for name in list.SortStrings(_currentMetricNames)
+	let trimmed = strings.Trim(resolvedRegistry.metrics[name].brief, " \n")
+	if trimmed != ""
+	if !strings.HasSuffix(trimmed, ".") {
+		id: "naming_convention_metric_brief_period"
+		context: brief: trimmed
+		message:     "Non-empty metric brief '\(trimmed)' must end with a period (.)."
+		level:       "violation"
+		signal_type: "metric"
+		signal_name: name
+	},
+]
+
+#MetricNamespaceException: {
+	input: #ResolvedMetric
+	value: len([
+		for field, annotations in input if field == "annotations"
+		for namespace, body in annotations if namespace == "naming_conventions"
+		for key, entries in body if key == "policy_exceptions"
+		if list.Contains(entries, "metric_namespace_collision") {true},
+	]) > 0
+}
+_metricNamespaceCollisionFindings: [
+	if packagePolicy.metric_namespace_collisions
+	let metrics = resolvedRegistry.metrics
+	for descendant in list.SortStrings(_currentMetricNames)
+	let child = metrics[descendant]
+	if child.deprecated == _|_
+	if !(#MetricNamespaceException & {input: child}).value
+	let parts = strings.Split(descendant, ".")
+	// Check only literal dot-boundary prefixes rather than all metric pairs.
+	for i, _ in parts
+	if i > 0
+	let name = strings.Join(list.Take(parts, i), ".")
+	if name != ""
+	if metrics[name] != _|_
+	let ancestor = metrics[name]
+	if ancestor.deprecated == _|_
+	if !(#MetricNamespaceException & {input: ancestor}).value {
+		id: "naming_convention_metric_namespace_collision"
+		context: colliding_metric_name: descendant
+		message:     "Metric with name '\(name)' is used as a namespace in the following metric '\(descendant)'."
+		level:       "violation"
+		signal_type: "metric"
+		signal_name: name
+	},
+]
+
 packageFindings: {
 	if _policyNameGlobReady && _policyNameGlobBound && _policy_requires_CUE_baseline {
 		list.Concat([[
@@ -331,6 +426,6 @@ packageFindings: {
 				]
 				if len(matches) != 0 {true}
 			]) == 0 {f},
-		], _spanRemovalFindings, _metricShapeFindings, _metricBindingAdditionFindings, _attributeTypeFindings, _eventBindingRemovalFindings, _eventRemovalFindings, _eventStabilityFindings, _metricRemovalFindings, _metricStabilityFindings])
+		], _spanRemovalFindings, _spanRetainedCompatibilityFindings, _metricShapeFindings, _metricBindingAdditionFindings, _attributeTypeFindings, _eventBindingRemovalFindings, _eventRemovalFindings, _eventStabilityFindings, _metricRemovalFindings, _metricStabilityFindings, _metricBriefPeriodFindings, _metricNamespaceCollisionFindings])
 	}
 }

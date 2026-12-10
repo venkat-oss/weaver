@@ -281,6 +281,30 @@ impl CueRegistry {
         Ok(())
     }
 
+    pub(crate) fn attach_span_event_lookups(
+        &mut self,
+        spans: &[serde_json::Value],
+        lookups: &BTreeMap<String, serde_json::Value>,
+    ) -> Result<(), DiagnosticMessages> {
+        let projection = self.staging.path().join("live_span_event_observations.cue");
+        fs::write(
+            &projection,
+            include_str!("../../cue-native/live-span-event-observations.cue"),
+        )
+        .map_err(cue_error)?;
+        self.paths.push(projection);
+        let spans = serde_json::to_string(spans).map_err(cue_error)?;
+        let lookups = serde_json::to_string(lookups).map_err(cue_error)?;
+        let path = self.staging.path().join("span_event_lookups.cue");
+        fs::write(
+            &path,
+            format!("package registry\n_replayKeySpans: {spans}\n_replayOccurrenceLookups: close({lookups})\n"),
+        )
+        .map_err(cue_error)?;
+        self.paths.push(path);
+        Ok(())
+    }
+
     pub(crate) fn attach_policy_baseline(
         &mut self,
         baseline: &Self,

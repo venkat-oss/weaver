@@ -42,7 +42,7 @@ import "list"
 	type:               string & !=""
 	kind:               #SpanKind
 	name:               #SpanName
-	stability:          "stable" | "development"
+	stability:          #V2SignalStability
 	brief:              string & !=""
 	note?:              string
 	requirement_level?: #SignalRequirement

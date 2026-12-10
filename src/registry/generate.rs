@@ -126,7 +126,7 @@ pub(crate) const CUE_OTEL_SPAN_MARKDOWN: &str = "cue-otel-span-markdown";
 
 pub(crate) const CUE_OTEL_EVENT_MARKDOWN: &str = "cue-otel-event-markdown";
 
-const CUE_OTEL_ENTITY_MARKDOWN: &str = "cue-otel-entity-markdown";
+pub(crate) const CUE_OTEL_ENTITY_MARKDOWN: &str = "cue-otel-entity-markdown";
 
 pub(crate) fn cue_otel_event_projections() -> Vec<(&'static str, &'static str)> {
     // The shared table/title helpers live with the span body. Do not add span
@@ -135,6 +135,15 @@ pub(crate) fn cue_otel_event_projections() -> Vec<(&'static str, &'static str)> 
     projections.push((
         "otel_event_markdown.cue",
         include_str!("../../cue-native/otel-event-markdown.cue"),
+    ));
+    projections
+}
+
+pub(crate) fn cue_otel_entity_projections() -> Vec<(&'static str, &'static str)> {
+    let mut projections = cue_otel_span_projections();
+    projections.push((
+        "otel_entity_markdown.cue",
+        include_str!("../../cue-native/otel-entity-markdown.cue"),
     ));
     projections
 }
@@ -278,12 +287,7 @@ fn generate_cue_markdown(
     } else if target == CUE_OTEL_EVENT_MARKDOWN {
         cue_otel_event_projections()
     } else if target == CUE_OTEL_ENTITY_MARKDOWN {
-        let mut projections = cue_otel_span_projections();
-        projections.push((
-            "otel_entity_markdown.cue",
-            include_str!("../../cue-native/otel-entity-markdown.cue"),
-        ));
-        projections
+        cue_otel_entity_projections()
     } else {
         cue_markdown_projections(include_index)
     };
@@ -381,7 +385,7 @@ pub(crate) fn command(
     }
     if config.cue_file.is_some() || config.cue_policy_file.is_some() {
         return Err(cue_error(
-            "CUE inputs require cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, or cue-otel-event-markdown",
+            "CUE inputs require cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, cue-otel-event-markdown, or cue-otel-entity-markdown",
         ));
     }
     info!(
@@ -502,15 +506,22 @@ pub(crate) fn generate_params_shared(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(all(feature = "legacy-jinja", feature = "legacy-jq"))]
     use std::path::{Path, PathBuf};
 
+    #[cfg(all(feature = "legacy-jinja", feature = "legacy-jq"))]
     use tempfile::TempDir;
+    #[cfg(all(feature = "legacy-jinja", feature = "legacy-jq"))]
     use weaver_diff::diff_dir;
 
+    #[cfg(all(feature = "legacy-jinja", feature = "legacy-jq"))]
     use crate::cli::{Cli, Commands};
     use crate::registry::generate::RegistryGenerateArgs;
+    #[cfg(all(feature = "legacy-jinja", feature = "legacy-jq"))]
     use crate::registry::{PolicyArgs, RegistryArgs, RegistryCommand, RegistrySubCommand};
+    #[cfg(all(feature = "legacy-jinja", feature = "legacy-jq"))]
     use crate::run_command;
+    #[cfg(all(feature = "legacy-jinja", feature = "legacy-jq"))]
     use weaver_common::vdir::VirtualDirectoryPath;
 
     #[test]
@@ -519,6 +530,7 @@ mod tests {
         assert_config_cli_consistency::<RegistryGenerateArgs>();
     }
 
+    #[cfg(all(feature = "legacy-jinja", feature = "legacy-jq"))]
     #[test]
     fn test_registry_generate() {
         let temp_output = tempfile::Builder::new()
@@ -644,6 +656,7 @@ mod tests {
         assert_eq!(exit_directive.exit_code, 1);
     }
 
+    #[cfg(all(feature = "legacy-jinja", feature = "legacy-jq"))]
     #[test]
     fn test_registry_generate_with_config() {
         let temp_output = TempDir::new()
@@ -733,6 +746,7 @@ mod tests {
         assert_eq!(rust_files, expected_rust_files);
     }
 
+    #[cfg(all(feature = "legacy-jinja", feature = "legacy-jq"))]
     #[test]
     fn test_registry_generate_with_symbolic_link_cases() {
         env_logger::builder().is_test(true).init();
@@ -837,6 +851,7 @@ mod tests {
         }
     }
 
+    #[cfg(all(feature = "legacy-jinja", feature = "legacy-jq"))]
     #[test]
     fn test_registry_generate_v2() {
         let temp_output = Path::new("tests/v2_forge/observed_output");

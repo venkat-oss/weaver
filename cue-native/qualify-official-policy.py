@@ -131,6 +131,20 @@ NATIVE_POLICIES = {
         "cases": {"backwards-compatibility/metrics", "backwards-compatibility/metric_refinement_exceptions"},
         "rules": ["metric_binding_additions", "metric_removals", "metric_shape_changes", "metric_stability_changes"],
     },
+    "native_metric_brief_period_policy": {
+        "cases": {"naming_conventions/metric_brief_period"},
+        "rules": ["metric_brief_period"],
+        "baseline": False,
+    },
+    "native_metric_namespace_policy": {
+        "cases": {"naming_conventions/metric_namespace_collision"},
+        "rules": ["metric_namespace_collisions"],
+        "baseline": False,
+    },
+    "native_span_policy": {
+        "cases": {"backwards-compatibility/spans"},
+        "rules": ["span_retained_compatibility", "span_removals"],
+    },
     "native_span_removal_policy": {
         "cases": {"backwards-compatibility/span_refinement_exceptions"},
         "rules": ["span_removals"],
@@ -140,7 +154,7 @@ NATIVE_MAPPINGS = {case: name for name, group in NATIVE_POLICIES.items() for cas
 
 
 def qualify_native(row, binary, cue, source, corpus, fixture, evidence):
-    """Apply the reviewed compatibility rules to the unmodified V2 fixture."""
+    """Apply the reviewed CUE policy rules to the unmodified V2 fixture."""
     case_id = row["id"]
     target = evidence / case_id
     target.mkdir(parents=True)
@@ -166,7 +180,10 @@ def qualify_native(row, binary, cue, source, corpus, fixture, evidence):
         require(not result.stderr, f"{case_id}: {label} unexpected stderr")
         return result.stdout
 
-    for side in ("base", "current"):
+    mapping = NATIVE_POLICIES[row["native_mapping"]]
+    needs_baseline = mapping.get("baseline", True)
+    require(needs_baseline == (fixture / "base").is_dir(), f"{case_id}: mapped baseline scope drift")
+    for side in (("base", "current") if needs_baseline else ("current",)):
         models = sorted((fixture / side).iterdir())
         require([f.name for f in models] == ["model.yaml"],
                 f"{case_id}: {side} mapping requires exactly one authored model")
@@ -177,16 +194,18 @@ def qualify_native(row, binary, cue, source, corpus, fixture, evidence):
         run([cue, "import", "-p", "registry", "-l", "registry:", imported,
              "-o", side + ".cue"], side + "-format")
         run([cue, "vet", "-c", source / "registry.cue", side + ".cue"], side + "-validate")
-    rules = NATIVE_POLICIES[row["native_mapping"]]["rules"]
+    rules = mapping["rules"]
     (target / "policy.cue").write_text("package registry\npackagePolicy: {\n" +
                                      "".join(f"    {rule}: true\n" for rule in rules) + "}\n")
     (target / "weaver.toml").write_text("# Deliberately empty; no host configuration.\n")
     check_args = [
         binary, "--quiet", "--config", "weaver.toml", "registry", "check", "--v2",
-        "--cue-file", "current.cue", "--cue-baseline-file", "base.cue",
+        "--cue-file", "current.cue",
         "--cue-policy-file", "policy.cue", "--diagnostic-format", "json", "--diagnostic-stdout",
         "--diagnostic-template", corpus / "diagnostic_templates",
     ]
+    if needs_baseline:
+        check_args += ["--cue-baseline-file", "base.cue"]
     if binary:
         actual = json.loads(run(check_args, "check", row["status"]))
         require(isinstance(actual, list) and len(actual) == row["findings"],
@@ -201,13 +220,16 @@ def qualify_native(row, binary, cue, source, corpus, fixture, evidence):
             "stderr_sha256": digest(target / "check.stderr"),
         }
 
-    facts = run([cue, "export", source / "registry.cue", source / "policy-baseline.cue",
-                 "base.cue", "-e", "policyBaselineFacts"], "baseline-projection")
-    (target / "facts.cue").write_bytes(b"package registry\n_policyBaselineFacts: close(" +
-                                        facts.strip() + b")\n")
+    facts_args = []
+    if needs_baseline:
+        facts = run([cue, "export", source / "registry.cue", source / "policy-baseline.cue",
+                     "base.cue", "-e", "policyBaselineFacts"], "baseline-projection")
+        (target / "facts.cue").write_bytes(b"package registry\n_policyBaselineFacts: close(" +
+                                            facts.strip() + b")\n")
+        facts_args.append("facts.cue")
     projection = json.loads(run([
         cue, "export", source / "registry.cue", source / "materialized.cue", source / "package-policy.cue",
-        "current.cue", "facts.cue", "policy.cue", "-e", "packageFindings",
+        "current.cue", "policy.cue", *facts_args, "-e", "packageFindings",
     ], "policy-projection"))
     # The direct projection produces raw policy findings, not diagnostic wrappers.
     def raw(row):

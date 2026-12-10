@@ -7,7 +7,8 @@ use std::rc::Rc;
 use weaver_checker::{FindingLevel, PolicyFinding};
 
 use crate::{
-    otlp_logger::OtlpEmitter, Error, Sample, SampleRef, VersionedAttribute, VersionedSignal,
+    otlp_logger::OtlpEmitter, sample_attribute::SampleAttribute, Error, Sample, SampleRef,
+    VersionedAttribute, VersionedSignal,
 };
 
 // Internal modules
@@ -25,6 +26,17 @@ pub use stability_advisor::StabilityAdvisor;
 pub(crate) use type_advisor::add_entity_association_findings;
 pub use type_advisor::TypeAdvisor;
 
+/// Position of an attribute in one caller-indexed span batch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SpanAttributePosition {
+    /// Position of the parent span in the caller's batch.
+    pub span_index: usize,
+    /// Position of the event within the span, or None for a span attribute.
+    pub event_index: Option<usize>,
+    /// Position of the attribute in its own span or event.
+    pub attribute_index: usize,
+}
+
 /// Provides advice on a sample
 pub trait Advisor {
     /// Provide advice on a sample
@@ -36,6 +48,28 @@ pub trait Advisor {
         registry_group: Option<Rc<VersionedSignal>>,
         otlp_emitter: Option<Rc<OtlpEmitter>>,
     ) -> Result<Vec<PolicyFinding>, Error>;
+
+    /// Provide advice for an indexed span attribute using the normal check's
+    /// resolved definition (or absence), not a second lookup.
+    ///
+    /// The default implementation preserves the behavior of existing advisors.
+    fn advise_span_attribute(
+        &mut self,
+        _position: SpanAttributePosition,
+        attribute: &SampleAttribute,
+        signal: &Sample,
+        registry_attribute: Option<Rc<VersionedAttribute>>,
+        registry_group: Option<Rc<VersionedSignal>>,
+        otlp_emitter: Option<Rc<OtlpEmitter>>,
+    ) -> Result<Vec<PolicyFinding>, Error> {
+        self.advise(
+            SampleRef::Attribute(attribute),
+            signal,
+            registry_attribute,
+            registry_group,
+            otlp_emitter,
+        )
+    }
 }
 
 /// Fluent builder for creating PolicyFinding instances with automatic emission

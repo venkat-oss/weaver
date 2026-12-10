@@ -352,7 +352,7 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	#HasAssociations
 	kind:               #SpanKind
 	name:               #SpanName
-	stability:          "stable" | "development"
+	stability:          #V2SignalStability
 	brief:              string & !=""
 	note?:              string
 	requirement_level?: #SignalRequirement
@@ -402,6 +402,7 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 #EventAnnotations:  #SignalPolicyAnnotations
 #SignalPolicyAnnotations: {
 	#DependencyExclusion
+	naming_conventions?: {policy_exceptions: [...string]}
 	compatibility?: {policy_exceptions?: [...string]}
 	stability?: {policy_exceptions?: [...string]}
 }
@@ -695,6 +696,121 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	}
 }
 
+// Explicit evidence for two unequal-depth routes to one exact owner.
+#DiamondMetric: {
+	name:               string & !=""
+	instrument:         #Instrument
+	unit:               string & !=""
+	brief:              string & !=""
+	note?:              string
+	stability:          "stable" | "development"
+	requirement_level?: #SignalRequirement
+}
+#DiamondPackage: {
+	manifest: {
+		file_format:           "manifest/2.0"
+		schema_url:            #DependencyGraphURL
+		stability:             "stable" | "development"
+		resolved_registry_uri: "resolved.yaml"
+		dependencies?: [...{schema_url: #DependencyGraphURL}]
+	}
+	wire: {
+		file_format: "resolved/2.0"
+		schema_url:  #DependencyGraphURL & manifest.schema_url
+		dependencies?: [...#DependencyGraphURL]
+		attribute_catalog: []
+		registry: {
+			attributes: []
+			attribute_groups: []
+			spans: []
+			metrics: [{#DiamondMetric, provenance?: {source: int & >=0}}]
+			events: []
+			entities: []
+		}
+		refinements: {
+			spans: []
+			metrics: [{#DiamondMetric, id: string, provenance?: {source: int & >=0}}]
+			events: []
+			entities: []
+		}
+	}
+}
+
+#ReadSharedLeafDiamond: {
+	packages: #DiamondPackageRoles
+	root:     #DependencyGraphURL
+	providers: [#DependencyGraphURL, #DependencyGraphURL]
+	let p = packages
+	let leafURL = p.leaf.manifest.schema_url
+	let middleURL = p.middle.manifest.schema_url
+	let shortURL = p.short.manifest.schema_url
+	let longURL = p.long.manifest.schema_url
+	let directURLs = providers
+	let urls = [root, leafURL, middleURL, shortURL, longURL] & list.UniqueItems()
+	let expected = {
+		leaf: {direct: [], closure: []}
+		middle: {direct: [leafURL], closure: [leafURL]}
+		short: {direct: [leafURL], closure: [leafURL]}
+		long: {direct: [middleURL], closure: list.SortStrings([leafURL, middleURL])}
+	}
+	let clean = {for k, value in p.leaf.wire.registry.metrics[0] if k != "provenance" {(k): value}}
+	let metricID = clean.name
+	let checked = {
+		distinct: urls
+		providerPins: [shortURL, longURL] & list.SortStrings(directURLs) | [longURL, shortURL] & list.SortStrings(directURLs)
+		noSupersession: list.SortStrings([leafURL, middleURL, shortURL, longURL]) & selected.closure
+		nodes: {
+			for role, pkg in p {
+				let topology = expected[role]
+				let row = pkg.wire.registry.metrics[0]
+				let self = pkg.wire.refinements.metrics[0]
+				let links = [for k, ds in pkg.manifest if k == "dependencies" for dep in ds {dep.schema_url}]
+				let closureURLs = [for k, ds in pkg.wire if k == "dependencies" for dep in ds {dep}]
+				(role): {
+					wirePin: pkg.manifest.schema_url & pkg.wire.schema_url
+					direct:  topology.direct & links
+					closure: topology.closure & closureURLs
+					base: true & (clean == {for k, value in row if k != "provenance" {(k): value}})
+					alias: true & (row == {for k, value in self if k != "id" {(k): value}})
+					refinementID: metricID & self.id
+					if role == "leaf" {
+						baseOwner: [] & [for k, value in row if k == "provenance" {value}]
+					}
+					if role != "leaf" {
+						baseOwner: [leafURL] & [for k, value in row if k == "provenance" {closureURLs[value.source]}]
+					}
+				}
+			}
+		}
+	}
+	let selected = (#SelectDependencyGraph & {
+		input: {
+			root_schema_url: root
+			direct:          directURLs
+			packages: {
+				for role, pkg in p {
+					(pkg.manifest.schema_url): {
+						direct:       expected[role].direct
+						wire_closure: expected[role].closure
+					}
+				}
+			}
+		}
+	}).output
+	output: {
+		if len(root) > 0 {
+			if len(json.Marshal(checked)) > 0 {
+				graph:     selected
+				metric:    clean
+				metric_id: metricID
+				owner:     leafURL
+				via:       directURLs
+			}
+		}
+	}
+}
+#DiamondPackageRoles: {leaf: #DiamondPackage, middle: #DiamondPackage, short: #DiamondPackage, long: #DiamondPackage}
+
 #MixedRelayCatalog: {
 	schema_url: #DependencyGraphURL
 	direct: [#DependencyGraphURL & !=schema_url]
@@ -783,8 +899,9 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 }
 
 #ChooseMixedRelayOffer: {
-	graph: #SelectedDependencyGraph
-	key:   #DependencySymbolKey
+	graph:        #SelectedDependencyGraph
+	key:          #DependencySymbolKey
+	shared_owner: *false | bool
 	offers: [...{
 		id: key.id
 		row: {owner: #DependencyGraphURL, ...}
@@ -793,7 +910,7 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	let selectedGraph = graph
 	let symbol = key
 	output: {
-		if len(offers) > 1 {
+		if len(offers) > 1 && !shared_owner {
 			error("duplicate mixed relay \(key.kind).\(key.id) from \(strings.Join([for entry in offers {entry.row.owner}], ", "))")
 		}
 		if len(offers) == 1 {
@@ -805,6 +922,16 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 			}).binding
 		}
 	}
+	if shared_owner && len(offers) == 2 {
+		output: {
+			row: offers[0].row & offers[1].row
+			binding: (#BindDependencySymbol & {
+				graph: selectedGraph
+				key:   symbol
+				input: [for selected in offers {{via: selected.via, original_owner: selected.row.owner}}]
+			}).binding
+		}
+	}
 }
 
 // The mixed lane deliberately rejects combinations with other dependency
@@ -813,15 +940,51 @@ _mixedRelayPins: [for k, pin in registry if k == "mixed_relay_selectors" {pin}]
 _usesMixedRelaySelectors: len(_mixedRelayPins) > 0
 _mixedRelayMetricPatterns: list.Concat([for pin in _mixedRelayPins {pin.metrics}])
 _mixedRelayEventPatterns: list.Concat([for pin in _mixedRelayPins {pin.events}])
+
+_sharedLeafDiamondInputs: [for k, witness in dependencyInputs if k == "sharedLeafDiamond" {witness}]
+_hasSharedLeafDiamond: len(_sharedLeafDiamondInputs) > 0
 _mixedRelay: {
 	for pin in _mixedRelayPins {
-		(#MixedRelaySelection & {
-			input: {
+		if !_hasSharedLeafDiamond {
+			if len(pin.events) == 0 {error("mixed relay requires event selector patterns")}
+			(#MixedRelaySelection & {
+				input: {
+					root:      publication.schema_url
+					providers: pin.providers
+					catalogs:  dependencyInputs.mixedRelayCatalogs
+				}
+			}).output
+		}
+		for rawWitness in _sharedLeafDiamondInputs {
+			if len(pin.events) > 0 {error("shared-leaf diamond supports metric selectors only")}
+			if len([for k, _ in dependencyInputs.mixedRelayCatalogs {k}]) > 0 {
+				error("shared-leaf diamond cannot combine with mixed relay catalogs")
+			}
+			let proof = (#ReadSharedLeafDiamond & {
+				packages:  rawWitness
 				root:      publication.schema_url
 				providers: pin.providers
-				catalogs:  dependencyInputs.mixedRelayCatalogs
+			}).output
+			dependency_graph: proof.graph
+			offers: {
+				events: {}
+				metrics: (proof.metric_id): [
+					for branchURL in proof.via {
+						id:  proof.metric_id
+						via: branchURL
+						row: {
+							owner: proof.owner
+							explicit_requirement: {for k, req in proof.metric if k == "requirement_level" {(k): req}}
+							payload: {
+								attributes: {}
+								requirement_level: *"recommended" | #SignalRequirement
+								proof.metric
+							}
+						}
+					},
+				]
 			}
-		}).output
+		}
 	}
 }
 _mixedRelayMetricNames: list.Concat([for _ in _mixedRelayPins {[for n, _ in _mixedRelay.offers.metrics {n}]}])
@@ -832,7 +995,8 @@ _mixedRelayMetrics: {
 			(name): (#ChooseMixedRelayOffer & {
 				graph: _mixedRelay.dependency_graph
 				key: {kind: "metric", namespace: "base", id: name}
-				offers: _mixedRelay.offers.metrics[name]
+				shared_owner: _hasSharedLeafDiamond
+				offers:       _mixedRelay.offers.metrics[name]
 			}).output
 		}
 	}
@@ -874,7 +1038,7 @@ registry: close({
 	mixed_relay_selectors?: {
 		providers: #MixedRelayProviders
 		metrics: [string & !="", ...string & !=""]
-		events: [string & !="", ...string & !=""]
+		events: [...(string & !="")]
 	}
 	metric_selectors?: {
 		providers: [#SchemaURL, ...#SchemaURL] & list.UniqueItems()
@@ -894,6 +1058,7 @@ dependencyInputs: close({
 	metricPeer?:     #MetricProvider
 	metricCatalogs: {[string & !=""]: #MetricBranch}
 	mixedRelayCatalogs: [#DependencyGraphURL]: #MixedRelayCatalog
+	sharedLeafDiamond?:       #DiamondPackageRoles
 	attributeUpgrade?:        #AttributeUpgrade
 	groupAttributeUpgrade?:   #AttributeUpgrade
 	eventImportCatalog?:      #EventImportCatalog
@@ -2414,10 +2579,30 @@ _semanticSpanRefinements: {
 	})
 }
 
+// Stock protects all baseline binding keys, including opt-in and unstable attributes.
+#PolicySpanFacts: [string]: {
+	stability: #V2SignalStability
+	kind:      #SpanKind
+	binding_keys: [...string] & list.UniqueItems()
+}
+#ProjectPolicySpanFacts: {
+	input: [string]: #ResolvedSpan
+	value: #PolicySpanFacts & close({
+		for name, span in input {
+			(name): {
+				stability: span.stability
+				kind:      span.kind
+				binding_keys: list.SortStrings([for key, _ in span.attributes {key}])
+			}
+		}
+	})
+}
+
 // Export only the effective facts that the supported baseline rules compare.
 #PolicyBaselineFacts: {
 	events:     #PolicyEventFacts
 	attributes: #PolicyAttributeFacts
+	spans:      #PolicySpanFacts
 	span_types: [...string] & list.UniqueItems()
 	metrics: [string]: {
 		stability:  #V2SignalStability
@@ -2478,7 +2663,8 @@ _semanticSpanRefinements: {
 }
 
 #ResolvedSpan: {
-	#ResolvedSignal
+	#ResolvedSignalMetadata
+	stability:    #V2SignalStability
 	type:         string & !=""
 	kind:         #SpanKind
 	name:         #ResolvedSpanName
@@ -2699,6 +2885,9 @@ resolvedRegistry: #ResolvedRegistry & {
 			metrics: {for name, entry in _mixedRelayMetrics {(name): entry.binding}}
 			events: {for name, entry in _mixedRelayEvents {(name): entry.binding}}
 		}
+	}
+	if !_usesMixedRelaySelectors && _hasSharedLeafDiamond {
+		error("shared-leaf diamond requires matching mixed relay selectors")
 	}
 	if !_usesMixedRelaySelectors && len([for k, _ in dependencyInputs.mixedRelayCatalogs {k}]) > 0 {
 		error("mixed relay catalogs require matching mixed relay selectors")

@@ -132,7 +132,9 @@ grep -F 'cannot combine a CUE policy with policy skipping' "$tmp/skipped.json" >
 denied "$tmp/native-missing-policy" "$tmp/missing.json" package "$weaver" "$tmp/default.toml" "$tmp/native-missing-policy" \
     --cue-file "$fixtures/registry.cue" --cue-file cue-native/testdata/package/publication.cue \
     --cue-policy-file "$fixtures/frontend-exception.cue"
-grep -F 'forbidden_required_metric_attributes' "$tmp/missing.json" >/dev/null
+# An exception alone does not enable a rule, even when the policy supports
+# rules that do not use forbidden_required_metric_attributes.
+grep -F '_policy_has_enabled_rules' "$tmp/missing.json" >/dev/null
 
 # The same policy is usable through check, with the same scope and diagnostics.
 denied "$tmp/no-package" "$tmp/stock.json" check "$reference" "$tmp/exclude.toml" -r "$tmp/registry"

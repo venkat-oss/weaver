@@ -424,4 +424,44 @@ mod tests {
         assert!(!output.path().join("resolved.yaml").exists());
         assert!(!output.path().join("manifest.yaml").exists());
     }
+
+    #[cfg(not(feature = "legacy-rego"))]
+    #[test]
+    fn legacy_package_without_rego_does_not_create_or_clobber_output() {
+        let sandbox = tempfile::tempdir().expect("tempdir");
+        let output = sandbox.path().join("out");
+        let mut args = make_args(
+            "tests/package/valid_registry/",
+            output.clone(),
+            true,
+            "https://test/semconv/1.0.0/resolved.yaml",
+        );
+        args.policy.skip_policies = None;
+        let loader = VirtualDirectoryLoader::new();
+        let assert_refused = || {
+            let result = command(&args, None, &loader);
+            let diag = result.err().expect("default Rego is required");
+            let expected: DiagnosticMessages =
+                crate::weaver::Error::from(weaver_checker::Error::RegoUnavailable).into();
+            // Compare the serialized diagnostic type, not incidental ANSI rendering.
+            assert_eq!(
+                serde_json::to_value(diag).unwrap()[0]["error"],
+                serde_json::to_value(expected).unwrap()[0]["error"]
+            );
+        };
+        assert_refused();
+        assert!(!output.exists());
+
+        fs::create_dir(&output).expect("create previous output directory");
+        for filename in ["resolved.yaml", "manifest.yaml"] {
+            fs::write(output.join(filename), b"previous output").expect("write previous output");
+        }
+        assert_refused();
+        for filename in ["resolved.yaml", "manifest.yaml"] {
+            assert_eq!(
+                fs::read(output.join(filename)).expect("read previous output"),
+                b"previous output"
+            );
+        }
+    }
 }

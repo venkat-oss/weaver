@@ -159,6 +159,7 @@ mod tests {
         assert_config_cli_consistency::<RegistryCheckArgs>();
     }
 
+    #[cfg(feature = "legacy-rego")]
     #[test]
     fn test_policy_finding_filter_config_reaches_engine() {
         use clap::Parser;
@@ -296,6 +297,7 @@ mod tests {
         assert_eq!(exit_directive.exit_code, 1);
     }
 
+    #[cfg(feature = "legacy-rego")]
     #[test]
     fn test_semconv_registry() {
         let registry_cmd = RegistryCommand {
@@ -334,6 +336,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "legacy-rego")]
     #[test]
     fn test_v2_policies() {
         let registry_cmd = RegistryCommand {
@@ -377,6 +380,7 @@ mod tests {
     /// A policy reads an entity definition through the `semconv` rego library:
     /// `entity_refs` walks the association tree, and `lookup_entity` follows the
     /// leaf into the dependency that defines the entity.
+    #[cfg(feature = "legacy-rego")]
     #[test]
     fn test_v2_entity_association_policies() {
         let registry_cmd = RegistryCommand {
@@ -420,6 +424,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "legacy-rego")]
     #[test]
     fn test_v2_baseline_policies() {
         let registry_cmd = RegistryCommand {
@@ -462,6 +467,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "legacy-rego")]
     #[test]
     fn test_v2_before_resolution_policies() {
         let registry_cmd = RegistryCommand {
@@ -517,6 +523,7 @@ mod tests {
                 cue_policy_file: None,
                     cue_baseline_file: None,
                 policy: PolicyArgs {
+                    skip_policies: Some(true),
                     ..Default::default()
                 },
                 diagnostic: Default::default(),

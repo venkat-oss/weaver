@@ -4,6 +4,7 @@
 //! - Comparing it to a semantic convention registry.
 //! - Running built-in and custom policies to provide advice on how to improve the telemetry.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::net::{IpAddr, SocketAddr};
@@ -16,7 +17,7 @@ use axum::http::Uri;
 use clap::Args;
 use include_dir::{include_dir, Dir};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use log::info;
 use weaver_checker::PolicyFinding;
@@ -31,13 +32,16 @@ use weaver_forge::v2::registry::{ForgeResolvedRegistry, Refinements, Registry};
 use weaver_forge::v2::span::{Span, SpanAttribute, SpanRefinement};
 use weaver_forge::{OutputProcessor, OutputTarget};
 use weaver_live_check::advice::{
-    Advisor, DeprecatedAdvisor, EnumAdvisor, RegoAdvisor, StabilityAdvisor, TypeAdvisor,
+    Advisor, DeprecatedAdvisor, EnumAdvisor, RegoAdvisor, SpanAttributePosition, StabilityAdvisor,
+    TypeAdvisor,
 };
 use weaver_live_check::finding_modifier::FindingModifier;
 use weaver_live_check::json_file_ingester::JsonFileIngester;
 use weaver_live_check::json_stdin_ingester::JsonStdinIngester;
 use weaver_live_check::live_checker::LiveChecker;
 use weaver_live_check::otlp_logger::OtlpEmitter;
+use weaver_live_check::sample_attribute::SampleAttribute;
+use weaver_live_check::sample_span::SampleSpan;
 use weaver_live_check::text_file_ingester::TextFileIngester;
 use weaver_live_check::text_stdin_ingester::TextStdinIngester;
 use weaver_live_check::{
@@ -638,6 +642,84 @@ impl Advisor for CueReplayAdvisor {
     }
 }
 
+/// Capture the actual indexed Advisor handoff without introducing a second
+/// matcher pass or a separate lookup implementation.
+#[derive(Default)]
+struct SpanEventLookupEvidence {
+    spans: Vec<Value>,
+    lookups: Rc<RefCell<BTreeMap<String, Value>>>,
+}
+
+struct SpanEventLookupObserver(Rc<RefCell<BTreeMap<String, Value>>>);
+
+impl Advisor for SpanEventLookupObserver {
+    fn advise(
+        &mut self,
+        _sample: SampleRef<'_>,
+        _signal: &Sample,
+        _definition: Option<Rc<VersionedAttribute>>,
+        _registry_group: Option<Rc<VersionedSignal>>,
+        _otlp_emitter: Option<Rc<OtlpEmitter>>,
+    ) -> Result<Vec<PolicyFinding>, Error> {
+        Ok(Vec::new())
+    }
+
+    fn advise_span_attribute(
+        &mut self,
+        position: SpanAttributePosition,
+        attribute: &SampleAttribute,
+        _signal: &Sample,
+        definition: Option<Rc<VersionedAttribute>>,
+        _registry_group: Option<Rc<VersionedSignal>>,
+        _otlp_emitter: Option<Rc<OtlpEmitter>>,
+    ) -> Result<Vec<PolicyFinding>, Error> {
+        let prefix = match position.event_index {
+            Some(event) => format!("span:{}/event:{event}", position.span_index),
+            None => format!("span:{}", position.span_index),
+        };
+        let id = format!("{prefix}/attribute:{}", position.attribute_index);
+        let row = json!({"attributeKey": attribute.name, "hit": definition.is_some()});
+        if self.0.borrow_mut().insert(id.clone(), row).is_some() {
+            return Err(Error::AdviceError {
+                error: format!("Duplicate CUE replay lookup evidence for {id}"),
+            });
+        }
+        Ok(Vec::new())
+    }
+}
+
+fn non_scalar_attribute(attr: &SampleAttribute) -> bool {
+    matches!(&attr.value, Some(Value::Array(_) | Value::Object(_)))
+        || matches!(&attr.r#type, Some(kind) if !matches!(kind,
+            PrimitiveOrArrayTypeSpec::Boolean
+            | PrimitiveOrArrayTypeSpec::Int
+            | PrimitiveOrArrayTypeSpec::Double
+            | PrimitiveOrArrayTypeSpec::String
+        ))
+}
+
+fn replay_attribute_keys(span: &SampleSpan) -> impl Iterator<Item = &str> {
+    span.attributes
+        .iter()
+        .chain(span.span_events.iter().flat_map(|event| &event.attributes))
+        .map(|attribute| attribute.name.as_str())
+}
+
+fn key_only_attributes(attrs: &[SampleAttribute]) -> Vec<Value> {
+    attrs.iter().map(|attr| json!({"key": attr.name})).collect()
+}
+
+fn key_only_span(span: &SampleSpan) -> Value {
+    json!({
+        "name": span.name,
+        "attributes": key_only_attributes(&span.attributes),
+        "events": span.span_events.iter().map(|event| json!({
+            "name": event.name,
+            "attributes": key_only_attributes(&event.attributes),
+        })).collect::<Vec<_>>(),
+    })
+}
+
 /// Perform a live check on sample data by comparing it to a semantic convention registry.
 pub(crate) fn command(
     args: &RegistryLiveCheckArgs,
@@ -811,40 +893,62 @@ pub(crate) fn command(
         }
     };
 
+    let mut occurrence_evidence = None;
     let ingester: Box<dyn Iterator<Item = Sample>> = if cue_replay {
         let mut samples = Vec::new();
+        let mut has_events = false;
         for sample in ingester {
-            if !matches!(&sample, Sample::Span(span) if span.span_events.is_empty() && span.span_links.is_empty())
+            let Sample::Span(span) = &sample else {
+                return Err(cue_error(
+                    "CUE replay supports only spans without events or links",
+                ));
+            };
+            if !span.span_links.is_empty()
+                || (!args.cue_namespace_shape_advice && !span.span_events.is_empty())
             {
                 return Err(cue_error(
                     "CUE replay supports only spans without events or links",
                 ));
             }
             if args.cue_namespace_shape_advice
-                && matches!(&sample, Sample::Span(span) if span.attributes.iter().any(|attr| {
-                    matches!(&attr.value, Some(Value::Array(_) | Value::Object(_)))
-                        || matches!(&attr.r#type, Some(kind) if !matches!(kind,
-                            PrimitiveOrArrayTypeSpec::Boolean
-                            | PrimitiveOrArrayTypeSpec::Int
-                            | PrimitiveOrArrayTypeSpec::Double
-                            | PrimitiveOrArrayTypeSpec::String
-                        ))
-                }))
+                && span
+                    .attributes
+                    .iter()
+                    .chain(span.span_events.iter().flat_map(|event| &event.attributes))
+                    .any(non_scalar_attribute)
             {
                 return Err(cue_error(
                     "CUE namespace shape advice requires scalar replay attributes",
                 ));
             }
+            has_events |= !span.span_events.is_empty();
             samples.push(sample);
+        }
+        if has_events {
+            let evidence = SpanEventLookupEvidence {
+                spans: samples
+                    .iter()
+                    .filter_map(|sample| match sample {
+                        Sample::Span(span) => Some(key_only_span(span)),
+                        _ => None,
+                    })
+                    .collect(),
+                ..Default::default()
+            };
+            live_checker.add_advisor(Box::new(SpanEventLookupObserver(Rc::clone(
+                &evidence.lookups,
+            ))));
+            occurrence_evidence = Some(evidence);
         }
         if let Some(snapshot) = cue_advice_snapshot.as_mut() {
             let keys: BTreeMap<&str, bool> = samples
                 .iter()
-                .flat_map(|sample| match sample {
-                    Sample::Span(span) => span.attributes.as_slice(),
-                    _ => &[],
+                .filter_map(|sample| match sample {
+                    Sample::Span(span) => Some(replay_attribute_keys(span)),
+                    _ => None,
                 })
-                .map(|attribute| (attribute.name.as_str(), true))
+                .flatten()
+                .map(|key| (key, true))
                 .collect();
             snapshot.attach_live_advice_keys(&keys)?;
             for (selected, projection) in [
@@ -938,13 +1042,36 @@ pub(crate) fn command(
     };
 
     let mut samples = Vec::new();
-    for mut sample in ingester {
-        sample.run_live_check(&mut live_checker, &mut stats, None, &sample.clone())?;
-        if report_mode {
+    for (sample_index, mut sample) in ingester.enumerate() {
+        let parent = sample.clone();
+        if occurrence_evidence.is_some() {
+            let Sample::Span(span) = &mut sample else {
+                return Err(cue_error("indexed CUE replay received a non-span sample"));
+            };
+            span.run_live_check_indexed(&mut live_checker, &mut stats, &parent, sample_index)?;
+        } else {
+            sample.run_live_check(&mut live_checker, &mut stats, None, &parent)?;
+        }
+        if report_mode || occurrence_evidence.is_some() {
             samples.push(sample);
         } else {
             // Output this sample immediately (streaming mode)
             output.generate(&sample).map_err(DiagnosticMessages::from)?;
+        }
+    }
+
+    if let Some(evidence) = occurrence_evidence {
+        let snapshot = cue_advice_snapshot
+            .as_mut()
+            .ok_or_else(|| cue_error("indexed CUE replay requires an advice snapshot"))?;
+        snapshot.attach_span_event_lookups(&evidence.spans, &evidence.lookups.borrow())?;
+        // The CUE contract rejects missing, extra, or key-mismatched lookups.
+        // Do not emit any checked samples until it validates the whole batch.
+        let _ = snapshot.export_raw("liveSpanEventKeyObservations", "json")?;
+        if !report_mode {
+            for sample in samples.drain(..) {
+                output.generate(&sample).map_err(DiagnosticMessages::from)?;
+            }
         }
     }
 
@@ -1063,17 +1190,21 @@ pub(crate) fn command(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "legacy-jinja")]
     use serde_json::json;
+    #[cfg(feature = "legacy-jinja")]
     use weaver_forge::config::Params;
+    #[cfg(feature = "legacy-jinja")]
     use weaver_forge::{OutputProcessor, OutputTarget};
+    #[cfg(feature = "legacy-jinja")]
     use weaver_live_check::{
         sample_attribute::SampleAttribute,
         sample_instrumentation_scope::SampleInstrumentationScope, LiveCheckResult, Sample,
     };
 
-    use super::{
-        is_own_listener, logs_endpoint, RegistryLiveCheckArgs, DEFAULT_LIVE_CHECK_TEMPLATES,
-    };
+    #[cfg(feature = "legacy-jinja")]
+    use super::DEFAULT_LIVE_CHECK_TEMPLATES;
+    use super::{is_own_listener, logs_endpoint, RegistryLiveCheckArgs};
     use crate::registry::tests::assert_config_cli_consistency;
 
     #[test]
@@ -1081,6 +1212,7 @@ mod tests {
         assert_config_cli_consistency::<RegistryLiveCheckArgs>();
     }
 
+    #[cfg(feature = "legacy-jinja")]
     #[test]
     fn ansi_output_displays_instrumentation_scope_through_the_normal_sample_path() {
         let output = OutputProcessor::new(
@@ -1193,6 +1325,7 @@ mod tests {
         assert!(!is_own_listener("http://collector:4317", any));
     }
 
+    #[cfg(feature = "legacy-rego")]
     #[test]
     fn policy_timeout_reaches_live_check_rego_advisor() {
         use clap::Parser;
@@ -1281,5 +1414,48 @@ groups:
         ])
         .expect("parse unlimited live-check");
         assert_eq!(crate::run_command(&cli_unlimited).exit_code, 0);
+    }
+
+    #[cfg(not(feature = "legacy-rego"))]
+    #[test]
+    fn live_check_without_rego_refuses_legacy_advice_even_with_registry_policy_skip() {
+        use crate::cli::{Cli, Commands};
+        use crate::registry::{RegistryCommand, RegistrySubCommand};
+        use clap::Parser;
+        use weaver_common::vdir::VirtualDirectoryLoader;
+
+        let cli = Cli::try_parse_from([
+            "weaver",
+            "registry",
+            "live-check",
+            "-r",
+            "/path/does/not/exist",
+            "--skip-policies",
+            "--input-source",
+            "/input/does/not/exist",
+            "--input-format",
+            "json",
+            "--output",
+            "none",
+        ])
+        .expect("parse legacy live check");
+        let Some(Commands::Registry(RegistryCommand {
+            command: RegistrySubCommand::LiveCheck(args),
+        })) = cli.command
+        else {
+            panic!("expected live-check command");
+        };
+        let diag = super::command(&args, None, &VirtualDirectoryLoader::new())
+            .err()
+            .expect("legacy advice should fail before opening these paths");
+        let rendered = format!("{diag:?}");
+        assert!(
+            rendered.contains("Legacy live-check advice requires the legacy-rego"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("--skip-policies only skips registry policy evaluation"),
+            "{rendered}"
+        );
     }
 }

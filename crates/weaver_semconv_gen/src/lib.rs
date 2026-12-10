@@ -252,11 +252,20 @@ pub fn replace_static_otel_event_snippets(
     )
 }
 
+/// Fill exact stock entity markers from pre-rendered CUE bodies.
+pub fn replace_static_otel_entity_snippets(
+    contents: &str,
+    snippets: &BTreeMap<String, String>,
+) -> Result<String, Error> {
+    replace_static_snippets_with_mode(contents, snippets, StaticMarkerMode::OtelEntity)
+}
+
 #[derive(Clone, Copy)]
 enum StaticMarkerMode<'a> {
     Semconv,
     OtelSpan,
     OtelEvent(&'a BTreeSet<String>),
+    OtelEntity,
 }
 
 fn replace_static_snippets_with_mode(
@@ -285,7 +294,9 @@ fn replace_static_snippets_with_mode(
             let closes = match (mode, marker) {
                 (StaticMarkerMode::Semconv, Some("endsemconv")) => parser::is_semconv_trailer(text),
                 (
-                    StaticMarkerMode::OtelSpan | StaticMarkerMode::OtelEvent(_),
+                    StaticMarkerMode::OtelSpan
+                    | StaticMarkerMode::OtelEvent(_)
+                    | StaticMarkerMode::OtelEntity,
                     Some("endweaver"),
                 ) => parser::is_weaver_trailer(text),
                 _ => false,
@@ -307,7 +318,12 @@ fn replace_static_snippets_with_mode(
                 }
                 args.id
             }
-            (StaticMarkerMode::OtelSpan | StaticMarkerMode::OtelEvent(_), Some("weaver")) => {
+            (
+                StaticMarkerMode::OtelSpan
+                | StaticMarkerMode::OtelEvent(_)
+                | StaticMarkerMode::OtelEntity,
+                Some("weaver"),
+            ) => {
                 let args = parser::parse_weaver_snippet_directive(text)?;
                 if args.template.is_some() {
                     return Err(invalid());
@@ -316,7 +332,11 @@ fn replace_static_snippets_with_mode(
                     StaticMarkerMode::OtelEvent(_) => {
                         parser::parse_exact_otel_event_query(&args.query)
                     }
-                    _ => parser::parse_exact_otel_span_query(&args.query),
+                    StaticMarkerMode::OtelEntity => {
+                        parser::parse_exact_otel_entity_query(&args.query)
+                    }
+                    StaticMarkerMode::OtelSpan => parser::parse_exact_otel_span_query(&args.query),
+                    StaticMarkerMode::Semconv => None,
                 }
                 .ok_or_else(invalid)?;
                 if let StaticMarkerMode::OtelEvent(deprecated_events) = mode {
@@ -345,11 +365,11 @@ fn replace_static_snippets_with_mode(
             StaticMarkerMode::Semconv => Error::UnclosedSemconvSnippet {
                 header: header.to_owned(),
             },
-            StaticMarkerMode::OtelSpan | StaticMarkerMode::OtelEvent(_) => {
-                Error::InvalidSnippetHeader {
-                    header: header.to_owned(),
-                }
-            }
+            StaticMarkerMode::OtelSpan
+            | StaticMarkerMode::OtelEvent(_)
+            | StaticMarkerMode::OtelEntity => Error::InvalidSnippetHeader {
+                header: header.to_owned(),
+            },
         });
     }
     Ok(result)

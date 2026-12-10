@@ -23,8 +23,9 @@ artifact-to-commit attestation is outside this runner; its binary digest is not
 a source or feature-profile assertion.
 
 Pass `--native /path/to/built-weaver --cue /path/to/cue` to additionally run the
-five mapped compatibility cases: two for events, two for metrics, and the span
-refinement exception case. This lane imports each untouched V2
+eight mapped cases: six compatibility cases (two each for events, metrics, and
+spans) and two no-baseline metric naming cases (brief punctuation and namespace
+collisions). This lane imports each untouched V2
 input through the CUE importer, invokes the native check entry point, and
 compares all policy finding payloads. Stock advisory warnings are not part of
 the native findings contract; stock and legacy diagnostic envelopes are still
@@ -34,7 +35,7 @@ the distinct native binary, CUE executable, and local proof-source digests.
 
 Use `--projection-only` to compare direct CUE findings for the same cases without
 representing them as native CLI evidence. Use `--require-native` to return exit 3
-while the release gate is incomplete. Five mapped cases are not general stock
+while the release gate is incomplete. Eight mapped cases are not general stock
 parity or Rego retirement. The two
 entity association fixtures have no expected findings; add a nonempty
 violation control before claiming that rule family is qualified.

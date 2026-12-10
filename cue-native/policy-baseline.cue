@@ -7,6 +7,7 @@ import "list"
 policyBaselineFacts: #PolicyBaselineFacts & {
 	events: (#ProjectPolicyEventFacts & {input: resolvedRegistry.events}).value
 	attributes: (#ProjectPolicyAttributeFacts & {input: resolvedRegistry.attributes.local}).value
+	spans: (#ProjectPolicySpanFacts & {input: resolvedRegistry.spans}).value
 	span_types: list.SortStrings([for name, _ in resolvedRegistry.spans {name}])
 	metrics: close({
 		for name, metric in resolvedRegistry.metrics {
