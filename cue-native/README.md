@@ -113,7 +113,7 @@ the normalized finding against Weaver 0.29.0 running its existing Rego rule.
 ## Import a bounded mixed V1/V2 registry
 
 `./cue-native/import-mixed.sh legacy.yaml definition.yaml > registry.cue`
-normalizes supported local attributes and metric declarations to the same
+normalizes supported local attributes, metrics, base spans, and named events to the same
 CUE model. Pass that file with a publication CUE file to the normal native
 check/package CLI. At least one V1 file is required. Unsupported fields
 and duplicate identities fail closed. For local inspection, `--with-sources`
@@ -150,6 +150,13 @@ fixture. It does not load legacy registry policy, live advice, or output
 templates. Unsupported inputs, custom outputs, and network modes are
 refused, not silently redirected to the legacy resolver.
 
+## Browse a CUE registry over MCP
+
+`weaver registry mcp --cue-file registry.cue --cue-file publication.cue`
+serves a dependency-free CUE snapshot over stdio. Browse and search reply
+from the validated package projection. In this mode, live checking and
+registry replacement are not advertised or callable.
+
 ## Enforce a CUE policy at packaging time
 
 A CUE package policy can forbid a named attribute from being **required**
@@ -169,7 +176,8 @@ weaver registry package --v2 \
 This path supports the explicit CUE policy only. It refuses Rego policy paths,
 Weaver finding filters, policy coverage/timeout overrides, and policy skipping
 when a CUE policy is selected. CUE exclusions use exact rule ID, signal type,
-and signal name; they are not glob-based. For a metric attribute finding,
+and exact signal name (or `signal_names` stock globs). The CLI compiles
+patterns and the CUE policy applies the resulting matches. For a metric attribute finding,
 an optional exact `context: {attr: "http.route"}` limits an exclusion to
 that attribute without suppressing other findings on the same metric. The compatibility route still
 handles Rego. Run `./cue-native/test-package-policy.sh` to compare the

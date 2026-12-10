@@ -21,7 +21,7 @@ their semantic-convention decisions to CUE where they actually consume them.
 | `weaver registry diff` | Partial | Local v2 JSON and built-in Markdown, ANSI, and ANSI summary reports cover add/remove/deprecation with deterministic ordering. Local public group identities use the same subject projection. Dependency-backed inputs, deeper group comparisons and custom formats remain. |
 | `weaver registry emit` | Partial; Rust transport | Opt-in CUE input reaches the existing SDK. Stock stdout parity covers event, histogram, and span examples. Local gRPC validates exact log attributes and no output on invalid input. Broader transport paths remain. |
 | `weaver registry live-check` | Partial; Rust effects | CUE-backed local JSON replay matches stock span findings and scoped filtering. Live network mode, broader signals, advice, and custom formats remain. |
-| `weaver registry mcp` | Rust effects, legacy input | Keep MCP protocol; compare query and generation results using the same CUE registry. |
+| `weaver registry mcp` | Partial; Rust protocol | Local CUE package backs read-only stdio browse/search; registry switching and live checking stay out of this lane. |
 | `weaver registry infer` | Rust effects, legacy output | Compare inferred conventions and errors, and validate their CUE representation. |
 | `weaver registry package` | Partial | Pinned CUE v2 dependency, signal, override, provenance, and exact published event-parent fixtures. General graphs, other imports, rich attributes, and full policy gate remain. |
 | `weaver diagnostic` | Partial | Bundled lowercase JSON and common ANSI diagnostics use typed host serialization. Custom templates, complex ANSI policy context, and other formats remain. |
@@ -36,12 +36,12 @@ Extend it for rich attributes, groups, broader dependency graphs, and
 refinements before using those features in downstream commands. Keep telemetry
 observations and public schema formats as separate boundary types.
 
-The isolated CUE dependency selection kernel distinguishes manifest edges
-from selected wire closure and matches nested stock fixtures. It does not
-yet drive the canonical resolver. The mixed YAML importer normalizes a
-bounded local V1/V2 attributes-and-metrics subset through the same CUE
-type and resolution path as V2. Unsupported legacy constructs fail rather
-than being dropped.
+The CUE dependency selection kernel distinguishes observed manifest edges
+from the selected wire closure and drives pinned, no-upgrade metric-only
+resolution. Other dependency paths remain scoped. The mixed YAML importer
+normalizes supported local V1/V2 attributes, metrics, base spans, and
+named events through the same CUE type and resolution path as V2.
+Unsupported legacy constructs fail rather than being dropped.
 
 ## Release gates
 
@@ -59,7 +59,9 @@ than being dropped.
    with nonempty expected findings. `qualify-markdown-oracle.sh` has qualified
    the stock Markdown half at packages commit `40f1609` (nine generation
    cases and four snippet cases), and verified a native link projection
-   for the cross-registry fixture. The pinned public span-refinement case
+   for the cross-registry fixture. The locked cross-registry span body also
+   matches stock output for generation and snippets; the shared body projection
+   is not yet wired to both CLI workflows. The pinned public span-refinement case
    also matches all five native compatibility findings. Full native corpus
    parity and broader policy coverage remain open.
 3. Record dependency reachability, lockfile, target, feature flags, CUE runtime
@@ -84,7 +86,7 @@ bundled use is not the same as removing a dependency.
 | Engine | Runtime entry points still to migrate or explicitly retain |
 | --- | --- |
 | MiniJinja | Forge `TemplateEngine`/output processor: template-backed generation, snippets, custom formatters, non-JSON diagnostics, and public generation-library consumers. |
-| jaq | Forge template `filter` and `when`, local/module jq scripts, experimental registry HTTP filter, and live-check/MCP advice preprocessing (bundled or custom). |
+| jaq | Forge template `filter` and `when`, local/module jq scripts, experimental registry HTTP filter, and explicit custom live-check/MCP advice preprocessing. The bundled default advice data has a typed runtime projection. |
 | Regorus | Checker policy stages and baseline comparison; live-check and MCP per-sample advice, including bundled helpers and configured policies. |
 
 Focused pinned-stock oracles cover mixed V1/V2 packaging, ANSI diff detail
