@@ -46,6 +46,16 @@ pub struct RegistryDiffArgs {
     #[config]
     cue_baseline_file: Option<Vec<PathBuf>>,
 
+    /// JSON evolution mapping for the two CUE snapshots. Requires --format json.
+    #[arg(long, conflicts_with_all = ["registry", "baseline_registry"])]
+    #[config]
+    cue_evolution_map: Option<PathBuf>,
+
+    /// Optional JSON record with direction and value; otherwise show the evolution plan.
+    #[arg(long, conflicts_with_all = ["registry", "baseline_registry"])]
+    #[config]
+    cue_evolution_record: Option<PathBuf>,
+
     /// Format used to render the schema changes. Predefined formats are: ansi, json,
     /// and markdown.
     #[arg(long, alias = "diff-format")]
@@ -144,23 +154,106 @@ fn cue_diff(
     } else {
         head.export_raw("diffJSON", "json")?
     };
+    if output.is_none() && text_projection.is_some() {
+        // Stock Weaver's console processor terminates the rendered report.
+        data.push(b'\n');
+    }
+    write_native_view(output, format.filename(), &data)?;
+    Ok(ExitDirectives {
+        exit_code: 0,
+        warnings,
+    })
+}
+
+fn write_native_view(
+    output: Option<&Path>,
+    name: &str,
+    data: &[u8],
+) -> Result<(), DiagnosticMessages> {
     if let Some(dir) = output {
         let write_error = |path: &Path, error: io::Error| Error::OutputWrite {
             path: path.to_path_buf(),
             error: error.to_string(),
         };
         fs::create_dir_all(dir).map_err(|e| write_error(dir, e))?;
-        let path = dir.join(format.filename());
+        let path = dir.join(name);
         fs::File::create_new(&path)
-            .and_then(|mut file| file.write_all(&data))
+            .and_then(|mut file| file.write_all(data))
             .map_err(|e| write_error(&path, e))?;
     } else {
-        if text_projection.is_some() {
-            // Stock Weaver's console processor terminates the rendered report.
-            data.push(b'\n');
-        }
-        io::stdout().lock().write_all(&data).map_err(cue_error)?;
+        io::stdout().lock().write_all(data).map_err(cue_error)?;
     }
+    Ok(())
+}
+
+fn read_evolution_json(path: &Path) -> Result<String, DiagnosticMessages> {
+    let meta = fs::metadata(path).map_err(|e| cue_error(format!("{}: {e}", path.display())))?;
+    if !meta.is_file() {
+        return Err(cue_error(format!(
+            "expected a regular JSON file: {}",
+            path.display()
+        )));
+    }
+    fs::read_to_string(path).map_err(|e| cue_error(format!("{}: {e}", path.display())))
+}
+
+fn cue_evolution(
+    baseline: &[PathBuf],
+    head: &[PathBuf],
+    mapping: &Path,
+    record: Option<&Path>,
+    output: Option<&Path>,
+) -> Result<ExitDirectives, DiagnosticMessages> {
+    let baseline = CueRegistry::snapshot(baseline, None, &[])?;
+    let _ = baseline.validate()?;
+    let head = CueRegistry::snapshot(head, None, &[])?;
+    let warnings = head.validate()?;
+
+    // Never evaluate caller-authored .cue source alongside the evolution contract.
+    // Pass only the two canonical values and JSON data, via escaped string literals.
+    // In particular, do not decode numbers via Rust's f64-backed JSON value.
+    let json_literal = |value: &str| serde_json::to_string(value).map_err(cue_error);
+    let snapshot = |registry: &CueRegistry| {
+        let data = registry.export_raw("resolvedRegistry", "json")?;
+        let text = String::from_utf8(data).map_err(cue_error)?;
+        json_literal(&text)
+    };
+    let mut input = format!(
+        "package registry\nimport \"encoding/json\"\nevolutionBaseline: json.Unmarshal({})\nevolutionHead: json.Unmarshal({})\nevolutionMapping: json.Unmarshal({})\n",
+        snapshot(&baseline)?,
+        snapshot(&head)?,
+        json_literal(&read_evolution_json(mapping)?)?,
+    );
+    let (expression, filename) = if let Some(file) = record {
+        use std::fmt::Write as _;
+        writeln!(
+            input,
+            "evolutionRecord: json.Unmarshal({})",
+            json_literal(&read_evolution_json(file)?)?,
+        )
+        .map_err(cue_error)?;
+        ("evolvedMetric", "evolved-metric.json")
+    } else {
+        ("evolutionPlan", "evolution-plan.json")
+    };
+    let evaluator = CueRegistry::snapshot(
+        &[],
+        None,
+        &[
+            (
+                "evolution.cue",
+                include_str!("../../cue-native/evolution.cue"),
+            ),
+            (
+                "evolution_projection_seed.cue",
+                include_str!("../../cue-native/evolution-projection-seed.cue"),
+            ),
+            ("evolution_input.cue", &input),
+        ],
+    )?;
+    let _ = evaluator.validate()?;
+    let data = evaluator.export_raw(expression, "json")?;
+    write_native_view(output, filename, &data)?;
     Ok(ExitDirectives {
         exit_code: 0,
         warnings,
@@ -175,7 +268,15 @@ pub(crate) fn command(
 ) -> Result<ExitDirectives, DiagnosticMessages> {
     let cmd_config = load_config(args, cfg)?;
     let config = &cmd_config.config;
-    if config.cue_file.is_some() || config.cue_baseline_file.is_some() {
+    if config.cue_evolution_record.is_some() && config.cue_evolution_map.is_none() {
+        return Err(cue_error(
+            "--cue-evolution-record requires --cue-evolution-map",
+        ));
+    }
+    if config.cue_file.is_some()
+        || config.cue_baseline_file.is_some()
+        || config.cue_evolution_map.is_some()
+    {
         let (Some(head), Some(baseline)) = (&config.cue_file, &config.cue_baseline_file) else {
             return Err(cue_error(
                 "native diff requires --cue-file and --cue-baseline-file",
@@ -196,8 +297,38 @@ pub(crate) fn command(
         {
             return Err(cue_error("native diff does not support legacy templates"));
         }
+        if let Some(mapping) = config.cue_evolution_map.as_deref() {
+            if !matches!(format, CueDiffFormat::Json) {
+                return Err(cue_error("CUE evolution requires --format json"));
+            }
+            return cue_evolution(
+                baseline,
+                head,
+                mapping,
+                config.cue_evolution_record.as_deref(),
+                config.output.as_deref(),
+            );
+        }
         return cue_diff(head, baseline, config.output.as_deref(), format);
     }
+    let build_legacy_output = || {
+        OutputProcessor::new(
+            &config.format,
+            "diff",
+            Some(&DEFAULT_DIFF_TEMPLATES),
+            Some(config.templates.clone()),
+            OutputTarget::from_optional_dir(config.output.as_ref()),
+            Params::default(),
+        )
+    };
+    // If the template engine is compiled out, selection of an unavailable
+    // renderer must fail before either registry is downloaded or opened.
+    // Leave the default build's existing diagnostic precedence unchanged.
+    let preflight_output = if cfg!(not(feature = "legacy-jinja")) {
+        Some(build_legacy_output()?)
+    } else {
+        None
+    };
     let baseline = args
         .baseline_registry
         .as_ref()
@@ -229,17 +360,10 @@ pub(crate) fn command(
         return Err(diag_msgs);
     }
 
-    let format = &cmd_config.config.format;
-    let templates = cmd_config.config.templates;
-    let target = OutputTarget::from_optional_dir(cmd_config.config.output.as_ref());
-    let mut output = OutputProcessor::new(
-        format,
-        "diff",
-        Some(&DEFAULT_DIFF_TEMPLATES),
-        Some(templates),
-        target,
-        Params::default(),
-    )?;
+    let mut output = match preflight_output {
+        Some(output) => output,
+        None => build_legacy_output()?,
+    };
 
     match diff {
         crate::weaver::DiffResult::V1(d) => output.generate(d.as_template_context()),
@@ -294,6 +418,8 @@ mod tests {
                     }),
                     cue_file: None,
                     cue_baseline_file: None,
+                    cue_evolution_map: None,
+                    cue_evolution_record: None,
                     format: Some("json".to_owned()),
                     templates: None,
                     output: None,
@@ -327,6 +453,8 @@ mod tests {
                 }),
                 cue_file: None,
                 cue_baseline_file: None,
+                cue_evolution_map: None,
+                cue_evolution_record: None,
                 format: Some("json".to_owned()),
                 templates: None,
                 output: Some(temp_dir.path().to_path_buf()),

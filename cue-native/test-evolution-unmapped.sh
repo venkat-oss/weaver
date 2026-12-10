@@ -51,9 +51,9 @@ CUE
 run() {
     head=$1
     shift
-    "$cue_bin" export "$model" "$evolution" "$tmp/baseline.cue" "$tmp/$head.cue" "$tmp/map.cue" "$@"
+    "$cue_bin" export "$model" "$evolution" cue-native/evolution-from-registry.cue "$tmp/baseline.cue" "$tmp/$head.cue" "$tmp/map.cue" "$@"
 }
-"$cue_bin" vet -c "$model" "$evolution" "$tmp/baseline.cue" "$tmp/head.cue" "$tmp/map.cue" "$tmp/post-cutover.cue"
+"$cue_bin" vet -c "$model" "$evolution" cue-native/evolution-from-registry.cue "$tmp/baseline.cue" "$tmp/head.cue" "$tmp/map.cue" "$tmp/post-cutover.cue"
 run head -e evolutionPlan >"$tmp/plan.json"
 run head "$tmp/post-cutover.cue" -e evolvedMetric >"$tmp/record.json"
 python3 - "$tmp/plan.json" "$tmp/record.json" <<'PY'

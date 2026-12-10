@@ -63,7 +63,7 @@ import (
 #EnumMember: {
 	id:          string & !=""
 	value?:      #EnumValue
-	stability:   "stable" | "development"
+	stability:   #V2SignalStability
 	brief?:      string
 	note?:       string
 	deprecated?: #V2Deprecation
@@ -105,7 +105,7 @@ import (
 
 #Attribute: {
 	type:      #AttributeType
-	stability: "stable" | "development"
+	stability: #V2SignalStability
 	brief:     string & !=""
 	note?:     string
 	examples?: (#TypedAttributeExamples & {kind: type}).value
@@ -705,6 +705,12 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	note?:              string
 	stability:          "stable" | "development"
 	requirement_level?: #SignalRequirement
+	attributes?: [{base: 0, requirement_level: #Requirement}]
+}
+#DiamondAttribute: {
+	#Attribute
+	type: #ScalarType
+	key:  string & !=""
 }
 #DiamondPackage: {
 	manifest: {
@@ -718,9 +724,9 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 		file_format: "resolved/2.0"
 		schema_url:  #DependencyGraphURL & manifest.schema_url
 		dependencies?: [...#DependencyGraphURL]
-		attribute_catalog: []
+		attribute_catalog: [] | [{#DiamondAttribute, provenance?: {source: int & >=0}}]
 		registry: {
-			attributes: []
+			attributes: [] | [0]
 			attribute_groups: []
 			spans: []
 			metrics: [{#DiamondMetric, provenance?: {source: int & >=0}}]
@@ -755,8 +761,26 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	}
 	let clean = {for k, value in p.leaf.wire.registry.metrics[0] if k != "provenance" {(k): value}}
 	let metricID = clean.name
+	let baseAttributes = [for row in p.leaf.wire.attribute_catalog {
+		{for field, val in row if field != "provenance" {(field): val}}
+	}]
+	let uses = [for k, v in clean if k == "attributes" for use in v {use}]
+	let visible = {
+		for i, use in uses {
+			let base = baseAttributes[i]
+			(base.key): {
+				for field, val in base if field != "key" {(field): val}
+				requirement_level: use.requirement_level
+				provenance: source: leafURL
+			}
+		}
+	}
 	let checked = {
 		distinct: urls
+		// The closed wire permits either no binding or exactly one slot-zero
+		// binding. Match the authored presence, without treating catalog rows
+		// unused by the metric as additional public definitions.
+		boundCatalogCount: true & (len(p.leaf.wire.attribute_catalog) == len([for k, _ in p.leaf.wire.registry.metrics[0] if k == "attributes" {k}]))
 		providerPins: [shortURL, longURL] & list.SortStrings(directURLs) | [longURL, shortURL] & list.SortStrings(directURLs)
 		noSupersession: list.SortStrings([leafURL, middleURL, shortURL, longURL]) & selected.closure
 		nodes: {
@@ -773,6 +797,15 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 					base: true & (clean == {for k, value in row if k != "provenance" {(k): value}})
 					alias: true & (row == {for k, value in self if k != "id" {(k): value}})
 					refinementID: metricID & self.id
+					catalog: baseAttributes & [for attr in pkg.wire.attribute_catalog {
+						{for field, val in attr if field != "provenance" {(field): val}}
+					}]
+					catalogOwners: [
+						for attr in pkg.wire.attribute_catalog for k, v in attr if k == "provenance" {
+							closureURLs[v.source]
+						},
+					] & [for _ in baseAttributes if role != "leaf" {leafURL}]
+					visibleAttributes: pkg.wire.registry.attributes & [for i, _ in baseAttributes if role == "leaf" {i}]
 					if role == "leaf" {
 						baseOwner: [] & [for k, value in row if k == "provenance" {value}]
 					}
@@ -800,11 +833,16 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	output: {
 		if len(root) > 0 {
 			if len(json.Marshal(checked)) > 0 {
-				graph:     selected
-				metric:    clean
-				metric_id: metricID
-				owner:     leafURL
-				via:       directURLs
+				graph:  selected
+				metric: clean
+				metric_payload: {
+					for field, val in clean if field != "attributes" {(field): val}
+					attributes: visible
+				}
+				attribute_catalog: baseAttributes
+				metric_id:         metricID
+				owner:             leafURL
+				via:               directURLs
 			}
 		}
 	}
@@ -976,9 +1014,8 @@ _mixedRelay: {
 							owner: proof.owner
 							explicit_requirement: {for k, req in proof.metric if k == "requirement_level" {(k): req}}
 							payload: {
-								attributes: {}
 								requirement_level: *"recommended" | #SignalRequirement
-								proof.metric
+								proof.metric_payload
 							}
 						}
 					},
@@ -2547,8 +2584,9 @@ _semanticSpanRefinements: {
 }
 
 #PolicyAttributeFacts: [string]: {
-	stability: "stable" | "development"
+	stability: #V2SignalStability
 	type:      #PolicyAttributeType
+	members: [string]: {value: #EnumValue, stability: #V2SignalStability}
 }
 #ProjectPolicyAttributeFacts: {
 	input: [string]: #ResolvedAttributeDefinition
@@ -2557,6 +2595,13 @@ _semanticSpanRefinements: {
 			(key): {
 				stability: attr.stability
 				type: (#PolicyAttributeTypeTag & {input: attr.type}).tag
+				members: close({
+					if attr.type.members != _|_ {
+						for member in attr.type.members {
+							(member.id): {value: member.value, stability: member.stability}
+						}
+					}
+				})
 			}
 		}
 	})

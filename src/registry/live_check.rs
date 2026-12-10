@@ -63,6 +63,7 @@ use weaver_config::WeaverCommand;
 
 use super::otlp::admin::Report;
 use super::otlp::otlp_ingester::OtlpIngester;
+use super::otlp::receiver::OtlpAdmission;
 use super::otlp::ListenerHandle;
 
 /// Embedded default live check templates
@@ -131,6 +132,13 @@ pub struct RegistryLiveCheckArgs {
         ]
     )]
     cue_skip_live_advice: bool,
+
+    /// Admit a bounded loopback OTLP stream of bare scalar spans against a frozen CUE model.
+    #[arg(
+        long,
+        requires_all = ["cue_file", "cue_skip_live_advice"]
+    )]
+    cue_otlp_spans: bool,
 
     /// Enable CUE illegal-namespace advice during replay; do not invoke Rego.
     #[arg(long, requires = "cue_file")]
@@ -510,12 +518,13 @@ fn cue_replay_registry(
     {
         return Err(cue_error("CUE replay does not emit OTLP logs"));
     }
-    if config.otlp != LiveCheckOtlpConfig::default()
-        || args.otlp_grpc_address.is_some()
-        || args.otlp_grpc_port.is_some()
-        || args.otlp_http_port.is_some()
-        || args.admin_port.is_some()
-        || args.inactivity_timeout.is_some()
+    if !args.cue_otlp_spans
+        && (config.otlp != LiveCheckOtlpConfig::default()
+            || args.otlp_grpc_address.is_some()
+            || args.otlp_grpc_port.is_some()
+            || args.otlp_http_port.is_some()
+            || args.admin_port.is_some()
+            || args.inactivity_timeout.is_some())
     {
         return Err(cue_error(
             "CUE replay does not accept OTLP listener options",
@@ -539,14 +548,38 @@ fn cue_replay_registry(
     {
         return Err(cue_error("CUE replay supports only span matchers"));
     }
-    let (InputSource::File(path), InputFormat::Json) = (input_source, input_format) else {
-        return Err(cue_error("CUE replay requires a local JSON sample file"));
-    };
-    if !fs::metadata(path)
-        .map_err(|e| cue_error(format!("could not read sample file {path:?}: {e}")))?
-        .is_file()
-    {
-        return Err(cue_error("CUE replay requires a regular JSON sample file"));
+    if args.cue_otlp_spans {
+        if !matches!(input_source, InputSource::Otlp)
+            || !matches!(input_format, InputFormat::Json)
+            || config.no_stream
+            || !args.cue_skip_live_advice
+            || args.has_cue_live_advice()
+        {
+            return Err(cue_error(
+                "CUE OTLP spans require --input-source otlp, --input-format json, \
+                 streaming JSON, and --cue-skip-live-advice",
+            ));
+        }
+        if config.otlp.grpc_address != "127.0.0.1" {
+            return Err(cue_error(
+                "CUE OTLP spans require loopback address 127.0.0.1",
+            ));
+        }
+        if !(1..=60).contains(&config.otlp.inactivity_timeout) {
+            return Err(cue_error(
+                "CUE OTLP spans require a 1–60 second inactivity timeout",
+            ));
+        }
+    } else {
+        let (InputSource::File(path), InputFormat::Json) = (input_source, input_format) else {
+            return Err(cue_error("CUE replay requires a local JSON sample file"));
+        };
+        if !fs::metadata(path)
+            .map_err(|e| cue_error(format!("could not read sample file {path:?}: {e}")))?
+            .is_file()
+        {
+            return Err(cue_error("CUE replay requires a regular JSON sample file"));
+        }
     }
     let mut projections = vec![(
         "live_check.cue",
@@ -886,6 +919,11 @@ pub(crate) fn command(
                 otlp_http_port: config.otlp.http_port,
                 admin_port: config.otlp.admin_port,
                 inactivity_timeout,
+                admission: if args.cue_otlp_spans {
+                    OtlpAdmission::LoopbackScalarSpans
+                } else {
+                    OtlpAdmission::All
+                },
             };
             let (iter, handle) = otlp.ingest_otlp()?;
             listener = Some(handle);
@@ -894,7 +932,7 @@ pub(crate) fn command(
     };
 
     let mut occurrence_evidence = None;
-    let ingester: Box<dyn Iterator<Item = Sample>> = if cue_replay {
+    let ingester: Box<dyn Iterator<Item = Sample>> = if cue_replay && !args.cue_otlp_spans {
         let mut samples = Vec::new();
         let mut has_events = false;
         for sample in ingester {

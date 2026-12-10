@@ -33,7 +33,7 @@ CUE
 run() {
     action=$1; head=$2; mapping=$3
     shift 3
-    "$cue_bin" "$action" "$model" cue-native/evolution.cue "$tmp/baseline.cue" \
+    "$cue_bin" "$action" "$model" cue-native/evolution.cue cue-native/evolution-from-registry.cue "$tmp/baseline.cue" \
         "$tmp/$head.cue" "$tmp/$mapping.cue" "$@"
 }
 run vet head map -c

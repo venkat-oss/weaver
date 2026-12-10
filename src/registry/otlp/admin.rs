@@ -18,7 +18,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use log::info;
 use serde::Serialize;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, watch, Mutex};
 
 use super::{OtlpRequest, StopSignal};
 
@@ -52,15 +52,18 @@ pub struct AppState {
     /// Current phase. `/stop` waits for it to leave `Receiving`; the listeners
     /// wait for `ShuttingDown`.
     pub(super) phase: watch::Sender<Phase>,
+    /// Scoped runs order export admission and terminal events at the channel.
+    pub(super) ordered_end: Option<Mutex<bool>>,
 }
 
 impl AppState {
-    pub(super) fn new(exports: mpsc::Sender<OtlpRequest>) -> Self {
+    pub(super) fn new(exports: mpsc::Sender<OtlpRequest>, ordered_end: bool) -> Self {
         Self {
             exports,
             phase: watch::Sender::new(Phase::Receiving {
                 last_export: Instant::now(),
             }),
+            ordered_end: ordered_end.then(|| Mutex::new(false)),
         }
     }
 
@@ -85,12 +88,39 @@ impl AppState {
         });
     }
 
+    /// Queue a terminal event. In a scoped run, serialize it with exports
+    /// so an acknowledged export cannot sit behind a stop marker.
+    /// False means inactivity ended while waiting for the gate; keep monitoring.
+    pub(super) async fn end_run(
+        &self,
+        terminal: OtlpRequest,
+        inactivity: Option<Duration>,
+    ) -> bool {
+        if let Some(gate) = &self.ordered_end {
+            let mut ended = gate.lock().await;
+            if *ended {
+                return true;
+            }
+            if let Some(timeout) = inactivity {
+                match self.since_last_export() {
+                    None => return true,
+                    Some(quiet) if quiet < timeout => return false,
+                    Some(_) => {}
+                }
+            }
+            let _ = self.exports.send(terminal).await;
+            *ended = true;
+        } else {
+            let _ = self.exports.send(terminal).await;
+        }
+        true
+    }
+
     /// Sends a stop signal to the checker if still receiving.
     pub(super) async fn request_stop(&self) {
         if self.is_receiving() {
             let _ = self
-                .exports
-                .send(OtlpRequest::Stop(StopSignal::AdminStop))
+                .end_run(OtlpRequest::Stop(StopSignal::AdminStop), None)
                 .await;
         }
     }

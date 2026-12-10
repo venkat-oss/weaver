@@ -75,3 +75,12 @@ requires the three engines to remain reachable in the current default
 profile. Change that expectation only with a separate, tested cutover.
 This is dependency evidence; each profile's supported entry points still
 need separate executable evidence.
+
+For the checked-in shell scenarios, run `cue-native/qualify-shell-scenarios.py`
+with the built candidate, locked stock binary, CUE, and packages checkout.
+It requires both pinned tool versions, reruns all executable scenarios
+without inherited projection-only flags, explicitly enables the native
+diamond test, and records per-test output, exit status, and input/output
+digests in a new evidence directory. It records a result for every scenario
+even if one fails. This is an executable regression suite, not an override
+of the full release gates above.

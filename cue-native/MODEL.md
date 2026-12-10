@@ -112,6 +112,21 @@ evolutionMapping: {
 }
 ```
 
+Use `weaver registry diff --v2 --format json --cue-baseline-file old.cue
+--cue-file new.cue --cue-evolution-map mapping.json` to export the plan.
+The mapping file is one JSON object containing the fields above (without the
+outer CUE `evolutionMapping` label). Add `--cue-evolution-record record.json`
+to project a single `{"direction": "forward" | "reverse", "value": {...}}`
+record with an envelope containing `schema_url`, `metric`, and `payload`.
+With `-o DIR` the two modes produce `evolution-plan.json` or
+`evolved-metric.json` without replacing an existing artifact. The host vets
+each snapshot separately, then passes just the canonical values to an isolated
+CUE evaluator. The mapping and the record are data only, and JSON numbers do
+not cross a floating-point parser in the host. Neither mode performs a
+deployment, writes a checkpoint, or modifies the registries.
+
+Direct CUE invocations can include `evolution-from-registry.cue` alongside
+their authored head to bind `evolutionHead` to its canonical registry.
 The adapter contract emits `evolutionPlan` and, given a mapped record,
 `evolvedMetric`. For a rename, it projects only metric name and schema URL and copies the
 opaque JSON payload unchanged. Reversible plans derive the inverse and test

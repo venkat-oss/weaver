@@ -13,7 +13,8 @@ import (
 markdownLinks: upstream: {}
 
 otelSpanMarkdown: {
-	humanizeHeadings: *false | bool
+	namingRecommendationsURL: *"https://opentelemetry.io/docs/specs/semconv/general/naming/#recommendations-for-application-developers" | #OtelDocURL
+	humanizeHeadings:         *false | bool
 	namespaceTitles: [#OtelTitleKey]: string & =~"^[A-Za-z0-9]+([ ./-]+[A-Za-z0-9]+)*$"
 	acronyms: *[] | [...(string & =~"^[A-Za-z][A-Za-z0-9]*$")]
 	requirementURL:     *"https://opentelemetry.io/docs/specs/semconv/general/attribute-requirement-level/" | #OtelDocURL
@@ -312,4 +313,22 @@ otelSpanBodies: {
 	for id, resolved in resolvedRegistry.spans {
 		(id): (#OtelSpanBody & {span: resolved}).text
 	}
+}
+
+#OtelRegistryReadme: {
+	ids: [...#OtelTitleKey]
+	let header = (#OtelPageHeader & {template: "registry_readme"}).text
+	text: "<!--- Hugo front matter used to generate the website version of this page:\nweight: -2\n--->\n\n" +
+		header +
+		"# Registry\n\n" +
+		"This is an automatically generated registry of available semantic conventions.\n\n" +
+		"Conventions are organized by namespace. Each namespace documents its spans, metrics,\n" +
+		"events, and entities on its own pages. List of all signals and attributes available\n" +
+		"in a namespace are also available on the namespace page.\n\n" +
+		"Currently, the following namespaces exist:\n\n" + strings.Join([
+			for namespaceID in ids {
+				let ns = (#OtelNamespace & {id: namespaceID})
+				"- [\(ns.title)](\(ns.url)/README.md)\n"
+			},
+		], "")
 }

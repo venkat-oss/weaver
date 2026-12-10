@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package registry
+
+import (
+	"encoding/json"
+	"list"
+	"strings"
+)
+
+// Exact, typed presentation metadata. The model's attribute type and authored
+// examples stay intact; a fallback identifies an existing enum member by ID.
+otelAttributeMarkdown: {
+	enumFallback: [#OtelSpanDocKey]: string & !=""
+}
+#OtelAttributeCellExample: {
+	value: string
+	let S = strings.TrimSpace(value)
+	if strings.Contains(S, "\n") {
+		let escaped = strings.Replace(strings.Replace(strings.Replace(S, "&", "&amp;", -1), "<", "&lt;", -1), ">", "&gt;", -1)
+		text: "<pre>" + strings.Replace(strings.Replace(escaped, "\n", "<br>", -1), "|", "\\|", -1) + "</pre>"
+	}
+	if !strings.Contains(S, "\n") {
+		text: "`\(S & #OtelSpanExample)`"
+	}
+}
+#OtelAttributeArrayExample: {
+	value: [...(string & =~"^[a-zA-Z0-9._ -]*$")]
+	text: "`[" + strings.Join([for member in value {json.Marshal(member)}], ", ") + "]`"
+}
+
+#OtelAttributeDocRow: {
+	key:    #OtelSpanDocKey
+	input:  #ResolvedAttributeDefinition
+	number: int & >=0
+	let source = input
+	let keyID = key
+	let anchor = (#AttributeAnchor & {key: keyID}).id
+	let badge = _otelSpanBadges[source.stability]
+	let description = (#OtelTableCell & {input: source.brief}).text
+	let note = (#OtelNotePart & {label: "Note", input: strings.Join([for name, item in source if name == "note" {item}], "")})
+	needsFootnote: note.numbered
+	let noteID = "note-\(number)"
+	let suffix = strings.Join([
+		if note.numbered {" [[\(number)]](#\(noteID))"}
+		if !note.numbered && note.text != "" {" " + note.text}
+	], "")
+	if note.numbered {
+		number:   >0
+		footnote: "<a id=\"\(noteID)\"></a>**[\(number)] `\(key)`:**\(note.separator)\(note.text)\n"
+	}
+	if !note.numbered {footnote: ""}
+	if source.deprecated != _|_ {row: error("deprecated OTel attribute \(key) is unqualified")}
+	let isEnum = (source.type & #EnumType) != _|_
+	let fallbackIDs = [for name, fallbackID in otelAttributeMarkdown.enumFallback if name == key {fallbackID}]
+	let examples = [for name, example in source if name == "examples" {example}]
+	displayType: string
+	exampleText: string
+	enumTable:   string
+	if isEnum {
+		displayType: "string"
+		let allMembers = source.type.members
+		let active = [for member in allMembers if member.deprecated == _|_ {member}]
+		if len(active) != len(allMembers) || len(active) == 0 {
+			row: error("deprecated or empty OTel attribute enum \(key) is unqualified")
+		}
+		if len(examples) > 0 {row: error("explicit examples for OTel attribute enum \(key) are unqualified")}
+		let shown = strings.Join([for item in list.Take(active, 3) {
+			(#OtelAttributeCellExample & {value: item.value}).text
+		}], "; ")
+		let fallbackOnly = len(active) == 1 && list.Contains(fallbackIDs, active[0].id)
+		if fallbackOnly {
+			exampleText: shown + " "
+			enumTable:   ""
+		}
+		if !fallbackOnly {
+			let table = #OtelEntityEnum & {key: keyID, members: active}
+			exampleText: shown + " [(see more)](#\(table.id)) "
+			enumTable:   table.text
+		}
+	}
+	if !isEnum {
+		displayType: source.type & ("string" | "int" | "boolean" | "string[]")
+		enumTable:   ""
+		exampleText: strings.Join([for raw in examples {
+			let rendered = {
+				if displayType == "string[]" && (raw & [...string]) != _|_ {
+					[(#OtelAttributeArrayExample & {value: raw}).text]
+				}
+				if displayType == "string[]" && (raw & [...string]) == _|_ {
+					[for array in raw {(#OtelAttributeArrayExample & {value: array}).text}]
+				}
+				if displayType != "string[]" {
+					let items = {
+						if (raw & [...#ExampleAtom]) == _|_ {[raw]}
+						if (raw & [...#ExampleAtom]) != _|_ {raw}
+					}
+					[for item in items {
+						let textValue = {
+							if displayType == "string" {item}
+							if displayType != "string" {"\(item)"}
+						}
+						(#OtelAttributeCellExample & {value: textValue}).text
+					}]
+				}
+			}
+			strings.Join(rendered, "; ") + " "
+		}], "")
+	}
+	row: "| <a id=\"\(anchor)\">`\(key)`</a> | \(badge) | \(displayType) | \(description)\(suffix) | \(exampleText)|\n"
+}
+
+#OtelAttributeNamespacePage: {
+	namespace: #OtelNamespace
+	let ns = namespace
+	let ids = list.SortStrings([for id, _ in resolvedRegistry.attributes.local if strings.Split(id, ".")[0] == ns.id {id}])
+	let inputs = [for id in ids {
+		key:   id
+		input: resolvedRegistry.attributes.local[id]
+		numbered: (#OtelAttributeDocRow & {key: id, input: resolvedRegistry.attributes.local[id]}).needsFootnote
+	}]
+	let rows = [for i, row in inputs {
+		let ordinal = len([for j, earlier in inputs if j < i && earlier.numbered {j}]) + 1
+		#OtelAttributeDocRow & {key: row.key, input: row.input, number: ordinal}
+	}]
+	let notes = strings.Join([for row in rows if row.footnote != "" {row.footnote}], "\n")
+	let enumTables = [for row in rows if row.enumTable != "" {row.enumTable}]
+	if len(enumTables) > 1 {readme: error("multiple OTel attribute enum tables are unqualified")}
+	let enums = strings.Join(enumTables, "\n")
+	readme: (#OtelPageHeader & {template: "namespace_readme"}).text + "# \(ns.title)\n\n" +
+		"- [Attributes](#attributes)\n\n## Attributes\n\n" +
+		"Attributes defined in the `\(ns.id)` namespace. Application developers are encouraged to reuse existing attributes; see these [naming recommendations](\(otelSpanMarkdown.namingRecommendationsURL)) regarding attribute selection and naming for custom use cases.\n\n" +
+		"| Key | Stability | Value Type | Description | Example Values |\n| --- | --- | --- | --- | --- |\n" +
+		strings.Join([for row in rows {row.row}], "") + strings.Join([if notes != "" {"\n" + notes}, if enums != "" {"\n" + enums}], "")
+}
+
+_otelAttributeNamespaces: {
+	for id, _ in resolvedRegistry.attributes.local {(strings.Split(id, ".")[0]): true}
+}
+otelAttributePages: {
+	for key, memberID in otelAttributeMarkdown.enumFallback {
+		let attr = resolvedRegistry.attributes.local[key]
+		let matches = [for member in attr.type.members if member.id == memberID {member}]
+		if (attr.type & #EnumType) == _|_ || len(matches) != 1 {
+			index: error("unknown enum fallback member \(memberID) for \(key)")
+		}
+	}
+	if len(resolvedRegistry.metrics)+len(resolvedRegistry.events)+len(resolvedRegistry.spans)+len(resolvedRegistry.entities)+len(_publicAttributeGroups) > 0 ||
+		len([for _, a in resolvedRegistry.attributes.visible if a.provenance != _|_ {a}]) > 0 {
+		index: error("the OTel attribute Markdown target requires an attribute-only local registry")
+	}
+	let nsIDs = list.SortStrings([for id, _ in _otelAttributeNamespaces {id}])
+	index: (#OtelRegistryReadme & {ids: nsIDs}).text
+	namespaces: {for nsID in nsIDs {
+		(nsID): {readme: (#OtelAttributeNamespacePage & {namespace: {id: nsID}}).readme}
+	}}
+}

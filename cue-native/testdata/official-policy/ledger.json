@@ -14,7 +14,7 @@
       "status": 1,
       "findings": 6,
       "diagnostic_rows": 8,
-      "native_mapping": "scoped_only"
+      "native_mapping": "native_attribute_compatibility_policy"
     },
     {
       "id": "backwards-compatibility/attribute_groups",

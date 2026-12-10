@@ -2,7 +2,7 @@
 
 `evolution-cohort.cue` is an optional pure CUE evidence contract for the
 int32-to-int64 gauge plan in `evolution.cue`. It does not acquire a fence, read
-a log, or perform a rollback. Load `registry.cue`, `evolution.cue`,
+a log, or perform a rollback. Load `registry.cue`, `evolution.cue`, `evolution-from-registry.cue`,
 `evolution-cohort.cue`, the pinned evolution plan inputs, and a
 `rollbackInventory` and `rollbackScans` assertion. Export
 `rollbackCohortAssessment`. The test script provides concrete input examples.

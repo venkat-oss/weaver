@@ -37,7 +37,7 @@ run() {
     head=$1
     mapping=$2
     shift 2
-    "$cue" export "$model" "$evolution" "$tmp/baseline.cue" "$tmp/$head.cue" "$tmp/$mapping.cue" "$@"
+    "$cue" export "$model" "$evolution" cue-native/evolution-from-registry.cue "$tmp/baseline.cue" "$tmp/$head.cue" "$tmp/$mapping.cue" "$@"
 }
 run after mapping -e evolutionPlan >"$tmp/plan.json"
 

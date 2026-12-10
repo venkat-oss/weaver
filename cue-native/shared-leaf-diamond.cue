@@ -39,7 +39,9 @@ diamondRoot: #DependencyGraphURL
 			resolved: {
 				file_format: "resolved/2.0"
 				schema_url:  root
-				attribute_catalog: []
+				attribute_catalog: [
+					for base in result.attribute_catalog {base & {provenance: {source: ownerIndex[0]}}},
+				]
 				dependencies: selected.closure
 				let ownerIndex = [for i, owner in selected.closure if owner == leafURL {i}] & [int]
 				let row = clean & {provenance: {source: ownerIndex[0]}}

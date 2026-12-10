@@ -35,6 +35,7 @@ packagePolicy: close({
 	event_removals:              *false | bool
 	event_stability_changes:     *false | bool
 	attribute_type_changes:      *false | bool
+	attribute_compatibility:     *false | bool
 	exclude: *[] | [...#MetricFindingException]
 })
 
@@ -76,6 +77,7 @@ requiredPolicyBaselineRules: [
 	if packagePolicy.metric_stability_changes {"metric_stability_changes"},
 	if packagePolicy.metric_binding_additions {"metric_binding_additions"},
 	if packagePolicy.attribute_type_changes {"attribute_type_changes"},
+	if packagePolicy.attribute_compatibility {"attribute_compatibility"},
 	if packagePolicy.event_binding_removals {"event_binding_removals"},
 	if packagePolicy.event_removals {"event_removals"},
 	if packagePolicy.event_stability_changes {"event_stability_changes"},
@@ -271,8 +273,8 @@ _metricBindingAdditionFindings: [
 }
 
 _attributeTypeFindings: [
-	if packagePolicy.attribute_type_changes
-	let current = (#ProjectPolicyAttributeFacts & {input: resolvedRegistry.attributes.local}).value
+	if packagePolicy.attribute_type_changes || packagePolicy.attribute_compatibility
+	let current = _currentPolicyAttributes
 	for key in list.SortStrings([for name, _ in _policyBaselineFacts.attributes {name}])
 	let prior = _policyBaselineFacts.attributes[key]
 	if prior.stability == "stable"
@@ -291,6 +293,84 @@ _attributeTypeFindings: [
 		if from == "enum" {message: "Attribute '\(key)' was enum, but has new type '\(to)'"}
 		if from != "enum" {message: "Attribute '\(key)' was '\(from)', but has new type '\(to)'"}
 	},
+]
+
+_currentPolicyAttributes: (#ProjectPolicyAttributeFacts & {input: resolvedRegistry.attributes.local}).value
+_attributeCompatibilityCandidates: [
+	if packagePolicy.attribute_compatibility
+	for key in list.SortStrings([for name, _ in _policyBaselineFacts.attributes {name}])
+	if _currentPolicyAttributes[key] == _|_ {
+		id: "compatibility_removed_attribute"
+		context: attribute_key: key
+		message: "Attribute '\(key)' no longer exists in the attribute registry"
+		level:   "violation"
+	},
+	if packagePolicy.attribute_compatibility
+	for key in list.SortStrings([for name, _ in _policyBaselineFacts.attributes {name}])
+	if _currentPolicyAttributes[key] != _|_
+	let before = _policyBaselineFacts.attributes[key]
+	let after = _currentPolicyAttributes[key]
+	if before.stability == "stable" && after.stability != "stable" {
+		id: "compatibility_stable_attribute_now_unstable"
+		context: attribute_key: key
+		message: "Attribute '\(key)' was stable, but has new stability marker"
+		level:   "violation"
+	},
+	if packagePolicy.attribute_compatibility
+	for key in list.SortStrings([for name, _ in _policyBaselineFacts.attributes {name}])
+	if _currentPolicyAttributes[key] != _|_
+	let before = _policyBaselineFacts.attributes[key]
+	let after = _currentPolicyAttributes[key]
+	if before.type == "enum"
+	for member in list.SortStrings([for member, _ in before.members {member}])
+	if after.type == "enum" && after.members[member] == _|_ {
+		id: "compatibility_stable_enum_member_missing"
+		context: {attribute_key: key, member_id: member}
+		message: "Enum '\(key)' had member '\(member)', but is no longer defined"
+		level:   "violation"
+	},
+	if packagePolicy.attribute_compatibility
+	for key in list.SortStrings([for name, _ in _policyBaselineFacts.attributes {name}])
+	if _currentPolicyAttributes[key] != _|_
+	let before = _policyBaselineFacts.attributes[key]
+	let after = _currentPolicyAttributes[key]
+	if before.stability == "stable" && before.type == "enum"
+	for member in list.SortStrings([for member, _ in before.members {member}])
+	if after.members[member] != _|_
+	let prior = before.members[member]
+	let current = after.members[member]
+	if prior.stability == "stable" && current.stability != "stable" {
+		id: "compatibility_stable_enum_member_changed_from_stable"
+		context: {attribute_key: key, enum_member_id: member}
+		message: "Enum '\(key)' had stable member '\(member)', but is no longer stable"
+		level:   "violation"
+	},
+	if packagePolicy.attribute_compatibility
+	for key in list.SortStrings([for name, _ in _policyBaselineFacts.attributes {name}])
+	if _currentPolicyAttributes[key] != _|_
+	let before = _policyBaselineFacts.attributes[key]
+	let after = _currentPolicyAttributes[key]
+	if before.stability == "stable" && before.type == "enum"
+	for member in list.SortStrings([for member, _ in before.members {member}])
+	if after.members[member] != _|_
+	let prior = before.members[member]
+	let current = after.members[member]
+	if prior.value != current.value {
+		id: "compatibility_stable_enum_member_changed_from_stable"
+		// Stock emits the previous value in both fields; the displayed
+		// message still contains the actual new value.
+		context: {attribute_key: key, previous_value: prior.value, current_value: prior.value}
+		message: "Enum '\(key)' had stable value '\(prior.value)', but is now '\(current.value)'"
+		level:   "violation"
+	},
+]
+// Stock's deny set suppresses duplicate findings (identical enum value changes
+// under distinct member IDs can produce identical diagnostics).
+_attributeCompatibilityUnique: {for finding in _attributeCompatibilityCandidates {
+	(json.Marshal(finding)): finding
+}}
+_attributeCompatibilityFindings: [
+	for key in list.SortStrings([for key, _ in _attributeCompatibilityUnique {key}]) {_attributeCompatibilityUnique[key]},
 ]
 
 // The published stock refinement index includes the base event rows too.
@@ -426,6 +506,6 @@ packageFindings: {
 				]
 				if len(matches) != 0 {true}
 			]) == 0 {f},
-		], _spanRemovalFindings, _spanRetainedCompatibilityFindings, _metricShapeFindings, _metricBindingAdditionFindings, _attributeTypeFindings, _eventBindingRemovalFindings, _eventRemovalFindings, _eventStabilityFindings, _metricRemovalFindings, _metricStabilityFindings, _metricBriefPeriodFindings, _metricNamespaceCollisionFindings])
+		], _spanRemovalFindings, _spanRetainedCompatibilityFindings, _metricShapeFindings, _metricBindingAdditionFindings, _attributeTypeFindings, _attributeCompatibilityFindings, _eventBindingRemovalFindings, _eventRemovalFindings, _eventStabilityFindings, _metricRemovalFindings, _metricStabilityFindings, _metricBriefPeriodFindings, _metricNamespaceCollisionFindings])
 	}
 }

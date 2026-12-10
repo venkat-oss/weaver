@@ -123,6 +123,10 @@ def qualify(row, binary, corpus, fixture, evidence):
 
 
 NATIVE_POLICIES = {
+    "native_attribute_compatibility_policy": {
+        "cases": {"backwards-compatibility/attribute"},
+        "rules": ["attribute_compatibility"],
+    },
     "native_event_policy": {
         "cases": {"backwards-compatibility/events", "backwards-compatibility/event_refinement_exceptions"},
         "rules": ["event_binding_removals", "event_removals", "event_stability_changes"],
@@ -235,6 +239,10 @@ def qualify_native(row, binary, cue, source, corpus, fixture, evidence):
     def raw(row):
         finding = dict(row)
         finding.pop("type", None)
+        # The CLI materializes absent optional signal fields as JSON null.
+        for key in ("signal_name", "signal_type"):
+            if finding.get(key) is None:
+                finding.pop(key, None)
         if finding.get("context") in (None, {}):
             finding.pop("context", None)
         return json.dumps(finding, sort_keys=True)

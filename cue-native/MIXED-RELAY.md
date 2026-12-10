@@ -44,3 +44,22 @@ agree. Unselected rivals do not block unrelated imports.
 The lane rejects other dependency modes in the same root. It does not qualify
 mixed-kind offers on a single relay, multi-hop leaves, version supersession, or
 mixed catalogs with entity associations.
+
+## Unequal-depth shared leaf
+
+The separate staged witness from `read-shared-leaf-diamond.sh ROOT
+short-first|long-first LEAF MIDDLE SHORT LONG` verifies exactly two routes
+to one owner: short → leaf and long → middle → leaf. It supports one
+base metric, with zero bindings or one scalar attribute defined by the
+same leaf. The metric's binding level and the exact catalog row must agree
+on every route. Each relay's wire dependency index must name the original
+leaf for both the metric and the attribute; the resulting attribute is
+visible on the bound metric, not exported as a new root definition. Root
+publication remaps both owner indices to its own wire dependency list.
+Different owners or same-key payloads that disagree are not interchangeable.
+
+Run `WEAVER_DIAMOND_NATIVE_TEST=1 cue-native/test-shared-leaf-diamond-attribute.sh`
+with pinned stock Weaver and a rebuilt candidate to verify both direct
+orders, stock manifest and resolved wire, binding provenance, and refusal
+before publication. Arbitrary paths, multiple bindings, attach-time overrides,
+and package discovery are not qualified by this witness.

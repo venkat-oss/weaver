@@ -23,9 +23,9 @@ artifact-to-commit attestation is outside this runner; its binary digest is not
 a source or feature-profile assertion.
 
 Pass `--native /path/to/built-weaver --cue /path/to/cue` to additionally run the
-eight mapped cases: six compatibility cases (two each for events, metrics, and
-spans) and two no-baseline metric naming cases (brief punctuation and namespace
-collisions). This lane imports each untouched V2
+nine mapped cases: seven compatibility cases (two each for events, metrics,
+and spans, and one for attributes) and two no-baseline metric naming cases
+(brief punctuation and namespace collisions). This lane imports each untouched V2
 input through the CUE importer, invokes the native check entry point, and
 compares all policy finding payloads. Stock advisory warnings are not part of
 the native findings contract; stock and legacy diagnostic envelopes are still
@@ -35,7 +35,13 @@ the distinct native binary, CUE executable, and local proof-source digests.
 
 Use `--projection-only` to compare direct CUE findings for the same cases without
 representing them as native CLI evidence. Use `--require-native` to return exit 3
-while the release gate is incomplete. Eight mapped cases are not general stock
+while the release gate is incomplete. Nine mapped cases are not general stock
 parity or Rego retirement. The two
 entity association fixtures have no expected findings; add a nonempty
 violation control before claiming that rule family is qualified.
+
+The scoped attribute compatibility rule uses typed local registry facts.
+The companion `test-attribute-compatibility-scope.sh` locks unstable attribute
+and member deletion, exact int64 contexts, stock deny-set deduplication, and
+missing-baseline refusal. It preserves stock's previous value in both value
+context fields; the message independently reports the new value.

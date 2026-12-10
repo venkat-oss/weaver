@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Record complete, isolated runs of the CUE shell scenarios against explicit binaries."""
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parent.parent
+PINNED_PACKAGES = "40f160908195fe8042daeaddfdc6e7e2036aa986"
+PINNED_CUE = "cue version v0.17.1"
+
+
+def run(*argv):
+    return subprocess.run(
+        argv, cwd=ROOT, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def sha(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def executable(name):
+    value = shutil.which(name)
+    if value is None:
+        raise ValueError(f"no executable found: {name}")
+    return Path(value).resolve(strict=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stock", required=True, type=executable)
+    parser.add_argument("--candidate", required=True, type=executable)
+    parser.add_argument("--packages", required=True, type=Path)
+    parser.add_argument("--cue", default="cue", type=executable)
+    parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("evidence", type=Path, help="a new directory")
+    args = parser.parse_args()
+    if not 1 <= args.jobs <= 32:
+        parser.error("--jobs must be between 1 and 32")
+    if run(args.stock, "--version") != "weaver 0.29.0":
+        parser.error("the stock oracle must be Weaver 0.29.0")
+    cue_version = run(args.cue, "version").splitlines()[0]
+    if cue_version != PINNED_CUE:
+        parser.error(f"expected {PINNED_CUE}")
+    args.packages = args.packages.resolve(strict=True)
+    if run("git", "-C", args.packages, "rev-parse", PINNED_PACKAGES) != PINNED_PACKAGES:
+        parser.error("packages checkout does not contain the locked revision")
+
+    # Projection-only switches are useful during development, but can hide an
+    # untested native entry point. Do not inherit them for release evidence.
+    env = {key: value for key, value in os.environ.items() if not key.startswith("WEAVER_")}
+    env.update(
+        CUE=str(args.cue), WEAVER=str(args.stock), WEAVER_CLI=str(args.candidate),
+        WEAVER_PACKAGES=str(args.packages), WEAVER_DIAMOND_NATIVE_TEST="1",
+        PATH=f"{args.cue.parent}{os.pathsep}{env.get('PATH', os.defpath)}",
+    )
+    cases = sorted((ROOT / "cue-native").glob("test*.sh"))
+    if not cases:
+        parser.error("no tests were found")
+    for path in cases:
+        if not path.is_file() or not os.access(path, os.X_OK):
+            parser.error(f"scenario is not executable: {path.name}")
+    evidence = args.evidence.resolve()
+    if evidence.is_relative_to(ROOT):
+        parser.error("evidence must be outside the source checkout")
+    before_status = run("git", "status", "--porcelain")
+    manifest = {
+        "source": run("git", "rev-parse", "HEAD"),
+        "dirty": bool(before_status),
+        "stockSha256": sha(args.stock),
+        "candidateSha256": sha(args.candidate),
+        "cueSha256": sha(args.cue),
+        "cueVersion": cue_version,
+        "packages": PINNED_PACKAGES,
+        "nativeDiamond": True,
+    }
+    if evidence.exists():
+        parser.error("evidence directory already exists")
+    hashes = {path.name: sha(path) for path in cases}
+    evidence.mkdir()
+
+    def invoke(path):
+        log = evidence / f"{path.name}.log"
+        with log.open("wb") as stream:
+            status = subprocess.run(
+                [str(path)], cwd=ROOT, env=env, stdout=stream,
+                stderr=subprocess.STDOUT, check=False,
+            ).returncode
+        return {
+            "scenario": path.name, "scriptSha256": hashes[path.name],
+            "status": status, "logSha256": sha(log),
+        }
+
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        rows = list(pool.map(invoke, cases))
+    if run("git", "rev-parse", "HEAD") != manifest["source"] or run(
+        "git", "status", "--porcelain"
+    ) != before_status:
+        drift = ["source revision or status"]
+    else:
+        drift = []
+    for key, path in (("stockSha256", args.stock), ("candidateSha256", args.candidate), ("cueSha256", args.cue)):
+        if not path.is_file() or sha(path) != manifest[key]:
+            drift.append(key)
+    final_cases = {path.name: sha(path) for path in (ROOT / "cue-native").glob("test*.sh") if path.is_file()}
+    if final_cases != hashes:
+        drift.append("scenario list or contents")
+    manifest["inputDrift"] = drift
+    manifest["cases"] = rows
+    manifest["verifiedScenarioCount"] = 0 if drift else sum(row["status"] == 0 for row in rows)
+    (evidence / "result.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    failed = [row["scenario"] for row in rows if row["status"] != 0]
+    print(f"Shell scenarios: {len(rows) - len(failed)} of {len(cases)} passed.")
+    for name in failed:
+        print(f"Failed: {name} (see {name}.log)", file=sys.stderr)
+    if drift:
+        print(f"Evidence invalidated by input drift: {', '.join(drift)}", file=sys.stderr)
+        return 2
+    return int(bool(failed))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

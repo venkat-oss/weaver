@@ -7,10 +7,6 @@ import (
 	"strings"
 )
 
-otelSpanMarkdown: {
-	namingRecommendationsURL: *"https://opentelemetry.io/docs/specs/semconv/general/naming/#recommendations-for-application-developers" | #OtelDocURL
-}
-
 _otelSpanPageNames: {
 	for _, span in resolvedRegistry.spans {(strings.Split(span.type, ".")[0]): true}
 	for attr, _ in resolvedRegistry.attributes.local {(strings.Split(attr, ".")[0]): true}
@@ -99,20 +95,7 @@ otelSpanPages: {
 	if len(registry.span_refinements) > 0 {
 		index: error("the OTel span Markdown target does not support refinement pages")
 	}
-	let header = (#OtelPageHeader & {template: "registry_readme"}).text
-	index: "<!--- Hugo front matter used to generate the website version of this page:\nweight: -2\n--->\n\n" +
-		header +
-		"# Registry\n\n" +
-		"This is an automatically generated registry of available semantic conventions.\n\n" +
-		"Conventions are organized by namespace. Each namespace documents its spans, metrics,\n" +
-		"events, and entities on its own pages. List of all signals and attributes available\n" +
-		"in a namespace are also available on the namespace page.\n\n" +
-		"Currently, the following namespaces exist:\n\n" + strings.Join([
-			for namespaceID in _otelNamespaceIDs {
-				let ns = (#OtelNamespace & {id: namespaceID})
-				"- [\(ns.title)](\(ns.url)/README.md)\n"
-			},
-		], "")
+	index: (#OtelRegistryReadme & {ids: _otelNamespaceIDs}).text
 	namespaces: {
 		for namespaceID in _otelNamespaceIDs {
 			let pages = (#OtelNamespacePages & {namespace: {id: namespaceID}})

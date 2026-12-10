@@ -4,6 +4,12 @@ set -eu
 module=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 stock=${WEAVER:-weaver}
 cue=${CUE:-cue}
+test "$("$stock" --version)" = "weaver 0.29.0"
+bound=${WEAVER_DIAMOND_BOUND:-0}
+badcases="missing-hop mixed-owner lying-payload wrong-closure wrong-edge wrong-refinement wrong-pin"
+if [ "$bound" = 1 ]; then
+ badcases="$badcases wrong-attribute-owner rival-attribute-payload wrong-attribute-level wrong-attribute-index wrong-attribute-visibility unused-attribute"
+fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 url() { printf 'https://graphs.example/%s/1.0.0' "$1"; }
@@ -30,6 +36,18 @@ metrics:
     instrument: counter
     unit: "{call}"
 YAML
+if [ "$bound" = 1 ]; then
+ cat >>"$tmp/leaf/model.yaml" <<'YAML'
+    attributes:
+      - ref: lab.tenant
+        requirement_level: recommended
+attributes:
+  - key: lab.tenant
+    type: string
+    brief: Tenant.
+    stability: stable
+YAML
+fi
 package leaf
 for triple in middle:leaf short:leaf long:middle forward:short:long reverse:long:short; do
  oldifs=$IFS; IFS=:; set -- $triple; IFS=$oldifs
@@ -46,7 +64,7 @@ for role in leaf middle short long forward reverse; do
   "$cue" export "$tmp/$role-pkg/$part.yaml" >"$tmp/$role-$part.json"
  done
 done
-python3 - "$tmp" <<'PY'
+python3 - "$tmp" "$bound" <<'PY'
 import copy
 import json
 from pathlib import Path
@@ -96,8 +114,30 @@ for name in ["mixed-owner", "lying-payload", "wrong-closure", "wrong-edge", "wro
         long["wire"]["schema_url"] = url("short")
     put(name, {"diamondPackages": broken, "diamondRoot": url("forward"),
                "diamondOrder": ["short", "long"]})
+if sys.argv[2] == "1":
+    for name in ("wrong-attribute-owner", "rival-attribute-payload", "wrong-attribute-level",
+                 "wrong-attribute-index", "wrong-attribute-visibility", "unused-attribute"):
+        broken = copy.deepcopy(packages)
+        long = broken["long"]["wire"]
+        if name == "wrong-attribute-owner":
+            long["attribute_catalog"][0]["provenance"]["source"] = 1
+        elif name == "rival-attribute-payload":
+            long["attribute_catalog"][0]["brief"] = "Rival declaration with the same key."
+        elif name in ("wrong-attribute-level", "wrong-attribute-index"):
+            field, value = ("requirement_level", "opt_in") if name.endswith("level") else ("base", 1)
+            for container in ("registry", "refinements"):
+                long[container]["metrics"][0]["attributes"][0][field] = value
+        elif name == "wrong-attribute-visibility":
+            long["registry"]["attributes"] = [0]
+        else:
+            for pkg in broken.values():
+                for container in ("registry", "refinements"):
+                    del pkg["wire"][container]["metrics"][0]["attributes"]
+        put(name, {"diamondPackages": broken, "diamondRoot": url("forward"),
+                   "diamondOrder": ["short", "long"]})
+
 PY
-for name in forward reverse missing-hop mixed-owner lying-payload wrong-closure wrong-edge wrong-refinement wrong-pin; do
+for name in forward reverse $badcases; do
  "$cue" import -p registry "$tmp/$name-input.json" -o "$tmp/$name-input.cue"
  if "$cue" export "$module/registry.cue" "$module/shared-leaf-diamond.cue" \
    "$tmp/$name-input.cue" -e diamondRead >"$tmp/$name-proof.json" 2>"$tmp/$name-proof.log"; then
@@ -146,6 +186,9 @@ for name in forward reverse; do
     "$tmp/$name-staged.cue" "$tmp/matches.cue" -e publicationArtifacts >"$tmp/$name-staged-wire.json"
  "$cue" export "$module/registry.cue" "$tmp/$name-staged.cue" "$tmp/matches.cue" \
    -e 'resolvedRegistry.dependency_symbols.metrics["lab.hits"]' >"$tmp/$name-staged-symbol.json"
+ if [ "$bound" = 1 ]; then
+   "$cue" export "$module/registry.cue" "$tmp/$name-staged.cue" "$tmp/matches.cue" -e 'resolvedRegistry.metrics["lab.hits"].attributes["lab.tenant"]' >"$tmp/$name-bound-attribute.json"
+ fi
  if [ "${WEAVER_DIAMOND_NATIVE_TEST:-0}" = 1 ]; then
    cli=${WEAVER_CLI:-"$module/../target/debug/weaver"}
    "$cli" --quiet registry package --v2 --skip-policies --cue-file "$tmp/$name-staged.cue" \
@@ -167,13 +210,23 @@ for name in ["forward", "reverse"]:
     assert read(name, "manifest") == staged["manifest"]
     assert read(name, "resolved") == staged["resolved"]
     assert read(name, "proof")["symbol"] == read(name, "staged-symbol")
+    if (root / f"{name}-bound-attribute.json").exists():
+        bound_attr = read(name, "bound-attribute")
+        leaf_src = read("leaf", "manifest")["schema_url"]
+        assert bound_attr == {
+            "type": "string", "stability": "stable", "brief": "Tenant.",
+            "requirement_level": "recommended", "provenance": {"source": leaf_src},
+        }, bound_attr
+        wire = staged["resolved"]
+        assert wire["registry"]["attributes"] == []
+        assert wire["dependencies"][wire["attribute_catalog"][0]["provenance"]["source"]] == leaf_src
     for part in ["manifest", "resolved"]:
         if (root / f"{name}-actual-{part}.json").exists():
             assert read(name, f"actual-{part}") == staged[part]
 PY
 # An invalid staged witness must fail through the canonical publication
 # path, not just through its standalone proof or package reader.
-python3 - "$tmp" <<'PY'
+python3 - "$tmp" $badcases <<'PY'
 import copy
 import json
 from pathlib import Path
@@ -194,8 +247,7 @@ def canonical(raw):
     }
 def put(name, data):
     (root / f"{name}-bad-staged.json").write_text(json.dumps(data))
-for name in ("missing-hop", "mixed-owner", "lying-payload", "wrong-closure",
-             "wrong-edge", "wrong-refinement", "wrong-pin"):
+for name in sys.argv[2:]:
     put(name, canonical(json.loads((root / f"{name}-input.json").read_text())))
 invalid = canonical(copy.deepcopy(forward))
 invalid["registry"]["mixed_relay_selectors"]["providers"][0] = forward["diamondRoot"]
@@ -206,8 +258,18 @@ put("wrong-selector-kind", invalid)
 invalid = canonical(copy.deepcopy(forward))
 del invalid["registry"]["mixed_relay_selectors"]
 put("missing-selector", invalid)
+if "wrong-attribute-owner" in sys.argv[2:]:
+    invalid = canonical(copy.deepcopy(forward))
+    invalid["registry"]["metrics"] = {"lab.hits": {
+        "instrument": "counter", "unit": "{call}", "brief": "Local rival.",
+        "stability": "stable",
+    }}
+    put("rival-metric", invalid)
 PY
-for name in missing-hop mixed-owner lying-payload wrong-closure wrong-edge wrong-refinement wrong-pin wrong-selector-pin wrong-selector-kind missing-selector; do
+if [ "$bound" = 1 ]; then
+ badcases="$badcases rival-metric"
+fi
+for name in $badcases wrong-selector-pin wrong-selector-kind missing-selector; do
  "$cue" import -p registry "$tmp/$name-bad-staged.json" -o "$tmp/$name-bad-staged.cue"
  if "$cue" export "$module/registry.cue" "$module/package.cue" \
       "$tmp/$name-bad-staged.cue" "$tmp/matches.cue" -e publicationArtifacts \

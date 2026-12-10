@@ -27,7 +27,7 @@ use grpc_stubs::proto::collector::profiles::v1development::ExportProfilesService
 use grpc_stubs::proto::collector::trace::v1::ExportTraceServiceRequest;
 use log::{info, warn};
 use miette::Diagnostic;
-use receiver::OtlpReceiver;
+use receiver::{OtlpAdmission, OtlpReceiver};
 use serde::Serialize;
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
@@ -316,6 +316,16 @@ pub fn listen_otlp_requests(
     ports: ListenerPorts,
     inactivity_timeout: Duration,
 ) -> Result<OtlpListener, Error> {
+    listen_otlp_requests_with_admission(address, ports, inactivity_timeout, OtlpAdmission::All)
+}
+
+/// Starts a listener with an explicit admission contract.
+pub fn listen_otlp_requests_with_admission(
+    address: &str,
+    ports: ListenerPorts,
+    inactivity_timeout: Duration,
+    admission: OtlpAdmission,
+) -> Result<OtlpListener, Error> {
     let parse = |port: u16| -> Result<SocketAddr, Error> {
         format!("{address}:{port}")
             .parse()
@@ -338,8 +348,11 @@ pub fn listen_otlp_requests(
     let admin_addr = parse(ports.admin)?;
 
     let (exports, requests) = mpsc::channel(CHANNEL_CAPACITY);
-    let state = Arc::new(AppState::new(exports));
-    let receiver = OtlpReceiver::new(state.clone());
+    let state = Arc::new(AppState::new(
+        exports,
+        matches!(admission, OtlpAdmission::LoopbackScalarSpans),
+    ));
+    let receiver = OtlpReceiver::new(state.clone(), admission);
     let router = receiver
         .grpc_router()
         .merge(receiver.http_router())
@@ -455,8 +468,7 @@ async fn serve_all(
 
 async fn report_error(state: &AppState, error: String) {
     let _ = state
-        .exports
-        .send(OtlpRequest::Error(Error::OtlpError { error }))
+        .end_run(OtlpRequest::Error(Error::OtlpError { error }), None)
         .await;
 }
 
@@ -464,7 +476,7 @@ async fn report_error(state: &AppState, error: String) {
 async fn on_signal(state: &AppState, signal: StopSignal) -> bool {
     if state.is_receiving() {
         info!("{signal}: stopping the run");
-        let _ = state.exports.send(OtlpRequest::Stop(signal)).await;
+        let _ = state.end_run(OtlpRequest::Stop(signal), None).await;
         true
     } else {
         info!("{signal}: exiting");
@@ -520,11 +532,12 @@ fn spawn_inactivity_monitor(state: Arc<AppState>, timeout: Duration, tasks: &mut
                 // No longer receiving; nothing left to time out.
                 None => return,
                 Some(quiet) if quiet >= timeout => {
-                    let _ = state
-                        .exports
-                        .send(OtlpRequest::Stop(StopSignal::Inactivity))
-                        .await;
-                    return;
+                    if state
+                        .end_run(OtlpRequest::Stop(StopSignal::Inactivity), Some(timeout))
+                        .await
+                    {
+                        return;
+                    }
                 }
                 Some(_) => {}
             }

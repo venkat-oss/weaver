@@ -19,7 +19,9 @@ use super::{
         sample_attribute_from_key_value, span_id_hex, span_kind_from_otlp_kind,
         status_from_otlp_status, trace_id_hex,
     },
-    listen_otlp_requests, ListenerHandle, ListenerPorts, OtlpRequest,
+    listen_otlp_requests_with_admission,
+    receiver::OtlpAdmission,
+    ListenerHandle, ListenerPorts, OtlpRequest,
 };
 
 /// An ingester for OTLP data
@@ -34,6 +36,8 @@ pub struct OtlpIngester {
     pub admin_port: u16,
     /// Seconds without an export before the listener stops. `0` never stops.
     pub inactivity_timeout: u64,
+    /// Transport admission contract.
+    pub admission: OtlpAdmission,
 }
 
 /// Iterator for OTLP samples
@@ -290,7 +294,7 @@ impl OtlpIngester {
     /// Starts the listener and returns the sample iterator, which ends when the
     /// run stops, and the handle that publishes the outcome of the run.
     pub fn ingest_otlp(&self) -> Result<(Box<dyn Iterator<Item = Sample>>, ListenerHandle), Error> {
-        let listener = listen_otlp_requests(
+        let listener = listen_otlp_requests_with_admission(
             self.otlp_grpc_address.as_str(),
             ListenerPorts {
                 grpc: self.otlp_grpc_port,
@@ -298,6 +302,7 @@ impl OtlpIngester {
                 admin: self.admin_port,
             },
             Duration::from_secs(self.inactivity_timeout),
+            self.admission,
         )
         .map_err(|e| Error::IngestError {
             error: format!("Failed to listen to OTLP requests: {e}"),

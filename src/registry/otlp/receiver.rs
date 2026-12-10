@@ -3,6 +3,7 @@
 //! The OTLP/gRPC services and the OTLP/HTTP endpoints, as axum routers that
 //! queue exports for the checker.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use axum::body::Bytes;
@@ -41,18 +42,110 @@ use super::grpc_stubs::proto::collector::trace::v1::trace_service_server::{
 use super::grpc_stubs::proto::collector::trace::v1::{
     ExportTraceServiceRequest, ExportTraceServiceResponse,
 };
+use super::grpc_stubs::proto::common::v1::any_value::Value;
 use super::OtlpRequest;
+
+/// Export admission is separate from checking and applies before acknowledging a queue write.
+#[derive(Clone, Copy)]
+pub enum OtlpAdmission {
+    All,
+    LoopbackScalarSpans,
+}
+
+const MAX_CUE_EXPORTS: usize = 64;
+const MAX_CUE_ATTRIBUTES: usize = 32;
+const MAX_CUE_TEXT_BYTES: usize = 4096;
+
+fn check_cue_export(request: &OtlpRequest) -> Result<(), Status> {
+    let OtlpRequest::Traces(traces) = request else {
+        return Err(Status::invalid_argument(
+            "CUE OTLP mode accepts only trace exports",
+        ));
+    };
+    let [resource] = traces.resource_spans.as_slice() else {
+        return Err(Status::invalid_argument(
+            "CUE OTLP exports must contain one bare span",
+        ));
+    };
+    let [scope] = resource.scope_spans.as_slice() else {
+        return Err(Status::invalid_argument(
+            "CUE OTLP exports must contain one bare span",
+        ));
+    };
+    let [span] = scope.spans.as_slice() else {
+        return Err(Status::invalid_argument(
+            "CUE OTLP exports must contain one bare span",
+        ));
+    };
+    if resource.resource.is_some()
+        || !resource.schema_url.is_empty()
+        || scope.scope.is_some()
+        || !scope.schema_url.is_empty()
+        || !span.events.is_empty()
+        || !span.links.is_empty()
+        || span.dropped_attributes_count != 0
+        || span.dropped_events_count != 0
+        || span.dropped_links_count != 0
+    {
+        return Err(Status::invalid_argument(
+            "CUE OTLP spans do not accept resource, scope, event, link, or dropped-item context",
+        ));
+    }
+    if span.name.is_empty()
+        || span.name.len() > MAX_CUE_TEXT_BYTES
+        || span.r#type.len() > MAX_CUE_TEXT_BYTES
+        || span.trace_state.len() > MAX_CUE_TEXT_BYTES
+        || span.trace_id.len() != 16
+        || span.trace_id.iter().all(|byte| *byte == 0)
+        || span.span_id.len() != 8
+        || span.span_id.iter().all(|byte| *byte == 0)
+        || (!span.parent_span_id.is_empty()
+            && (span.parent_span_id.len() != 8
+                || span.parent_span_id.iter().all(|byte| *byte == 0)))
+        || span
+            .status
+            .as_ref()
+            .is_some_and(|status| status.message.len() > MAX_CUE_TEXT_BYTES)
+        || span.attributes.len() > MAX_CUE_ATTRIBUTES
+    {
+        return Err(Status::invalid_argument(
+            "CUE OTLP span exceeds the bare-span bounds",
+        ));
+    }
+    for attr in &span.attributes {
+        let supported = match attr.value.as_ref().and_then(|v| v.value.as_ref()) {
+            Some(Value::StringValue(value)) => value.len() <= MAX_CUE_TEXT_BYTES,
+            Some(Value::IntValue(_) | Value::BoolValue(_)) => true,
+            Some(Value::DoubleValue(value)) => value.is_finite(),
+            _ => false,
+        };
+        if attr.key.is_empty() || attr.key.len() > MAX_CUE_TEXT_BYTES || !supported {
+            return Err(Status::invalid_argument(
+                "CUE OTLP spans require bounded, nonempty attribute keys and scalar values",
+            ));
+        }
+    }
+    Ok(())
+}
 
 /// Queues OTLP exports for the checker.
 ///
 /// An export is acknowledged only after it is queued, so an exporter that waits
 /// for the acknowledgement knows its data is ahead of any later `Stop`.
 #[derive(Clone)]
-pub struct OtlpReceiver(Arc<AppState>);
+pub struct OtlpReceiver {
+    state: Arc<AppState>,
+    admission: OtlpAdmission,
+    admitted: Arc<AtomicUsize>,
+}
 
 impl OtlpReceiver {
-    pub fn new(state: Arc<AppState>) -> Self {
-        Self(state)
+    pub fn new(state: Arc<AppState>, admission: OtlpAdmission) -> Self {
+        Self {
+            state,
+            admission,
+            admitted: Arc::new(AtomicUsize::new(0)),
+        }
     }
 
     /// The four OTLP/gRPC services as an axum router, ready to merge or serve.
@@ -83,12 +176,42 @@ impl OtlpReceiver {
 
     /// Queues one export. Fails once the checker has stopped reading.
     async fn forward(&self, request: OtlpRequest) -> Result<(), Status> {
-        self.0.touch();
-        self.0
-            .exports
-            .send(request)
-            .await
-            .map_err(|_| Status::unavailable("the OTLP receiver has stopped"))
+        if matches!(self.admission, OtlpAdmission::LoopbackScalarSpans) {
+            // Invalid data never reaches the checker. Reserve channel space before
+            // consuming a slot, so cancelling a wait does not use this run's budget.
+            check_cue_export(&request)?;
+            let gate = self.state.ordered_end.as_ref().ok_or_else(|| {
+                Status::internal("CUE OTLP admission requires ordered termination")
+            })?;
+            let ended = gate.lock().await;
+            if *ended || !self.state.is_receiving() {
+                return Err(Status::unavailable("the OTLP receiver has stopped"));
+            }
+            // The gate serializes every scoped export's budget check and charge.
+            if self.admitted.load(Ordering::Relaxed) >= MAX_CUE_EXPORTS {
+                return Err(Status::resource_exhausted(
+                    "CUE OTLP run admits at most 64 exports",
+                ));
+            }
+            let permit = self
+                .state
+                .exports
+                .reserve()
+                .await
+                .map_err(|_| Status::unavailable("the OTLP receiver has stopped"))?;
+            let _ = self.admitted.fetch_add(1, Ordering::Relaxed);
+            self.state.touch();
+            permit.send(request);
+            drop(ended);
+            Ok(())
+        } else {
+            self.state.touch();
+            self.state
+                .exports
+                .send(request)
+                .await
+                .map_err(|_| Status::unavailable("the OTLP receiver has stopped"))
+        }
     }
 }
 
@@ -232,10 +355,66 @@ async fn export_http<T: HttpExport>(
     };
     match receiver.forward(request.into()).await {
         Ok(()) => protobuf_response(StatusCode::OK, &T::Response::default()),
-        Err(status) => http_error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            status.code(),
-            status.message(),
-        ),
+        Err(status) => {
+            let http_status = match status.code() {
+                Code::InvalidArgument => StatusCode::BAD_REQUEST,
+                Code::ResourceExhausted => StatusCode::TOO_MANY_REQUESTS,
+                _ => StatusCode::SERVICE_UNAVAILABLE,
+            };
+            http_error(http_status, status.code(), status.message())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::sync::mpsc;
+
+    use super::*;
+    use crate::registry::otlp::grpc_stubs::proto::trace::v1::{ResourceSpans, ScopeSpans, Span};
+    use crate::registry::otlp::StopSignal;
+
+    fn bare_export() -> OtlpRequest {
+        OtlpRequest::Traces(ExportTraceServiceRequest {
+            resource_spans: vec![ResourceSpans {
+                scope_spans: vec![ScopeSpans {
+                    spans: vec![Span {
+                        name: "accepted".to_owned(),
+                        span_id: vec![1; 8],
+                        trace_id: vec![2; 16],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+        })
+    }
+
+    #[tokio::test]
+    async fn scoped_export_is_not_acknowledged_behind_a_terminal_marker() {
+        let (tx, mut rx) = mpsc::channel(4);
+        let state = Arc::new(AppState::new(tx, true));
+        let receiver = OtlpReceiver::new(state.clone(), OtlpAdmission::LoopbackScalarSpans);
+        receiver.forward(bare_export()).await.expect("first export");
+        assert!(
+            state
+                .end_run(OtlpRequest::Stop(StopSignal::AdminStop), None)
+                .await
+        );
+        // The consumer has not received the Stop yet: channel closed alone
+        // cannot protect this intermediate state.
+        assert!(state.is_receiving());
+        let error = receiver
+            .forward(bare_export())
+            .await
+            .expect_err("late export");
+        assert_eq!(error.code(), Code::Unavailable);
+        assert!(matches!(rx.try_recv(), Ok(OtlpRequest::Traces(_))));
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(OtlpRequest::Stop(StopSignal::AdminStop))
+        ));
+        assert!(rx.try_recv().is_err());
     }
 }

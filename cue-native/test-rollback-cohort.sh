@@ -115,7 +115,7 @@ PY
 run() {
     inventory=$1; scans=$2
     shift 2
-    "$cue" export "$model" "$evolution" "$cohort" "$tmp/baseline.cue" "$tmp/after.cue" "$tmp/mapping.cue" \
+    "$cue" export "$model" "$evolution" cue-native/evolution-from-registry.cue "$cohort" "$tmp/baseline.cue" "$tmp/after.cue" "$tmp/mapping.cue" \
         "$tmp/$inventory.cue" "$tmp/$scans.cue" "$@" -e rollbackCohortAssessment
 }
 run inventory scans >"$tmp/assessment.json"

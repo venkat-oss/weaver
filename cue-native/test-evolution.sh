@@ -43,7 +43,7 @@ CUE
 run() {
     action=$1; head=$2; mode=$3
     shift 3
-    "$cue_bin" "$action" "$model" "$evolution" "$tmp/baseline.cue" "$tmp/$head.cue" \
+    "$cue_bin" "$action" "$model" "$evolution" cue-native/evolution-from-registry.cue "$tmp/baseline.cue" "$tmp/$head.cue" \
         "$tmp/rename.cue" "$tmp/$mode.cue" "$@"
 }
 run vet head reversible -c
@@ -113,7 +113,7 @@ for invalid in older other; do
         older) sed 's/1\.1\.0/0.9.0/' "$tmp/rename.cue" ;;
         other) sed 's@example.test/schemas/1.1.0@other.test/schemas/1.1.0@' "$tmp/rename.cue" ;;
     esac >"$tmp/invalid-plan.cue"
-    if "$cue_bin" export "$model" "$evolution" "$tmp/baseline.cue" "$tmp/$invalid.cue" \
+    if "$cue_bin" export "$model" "$evolution" cue-native/evolution-from-registry.cue "$tmp/baseline.cue" "$tmp/$invalid.cue" \
         "$tmp/invalid-plan.cue" "$tmp/reversible.cue" -e evolutionPlan >/dev/null 2>&1; then
         echo "Invalid evolution lineage accepted: $invalid" >&2
         exit 1
@@ -124,7 +124,7 @@ sed 's/demo.old/demo.second/' "$tmp/base.cue" >"$tmp/extra-base.cue"
 "$cue_bin" export "$model" "$tmp/base.cue" "$tmp/extra-base.cue" -e resolvedRegistry >"$tmp/extra.json"
 "$cue_bin" import -p registry -l evolutionBaseline: "$tmp/extra.json" -o "$tmp/extra.cue"
 sed 's/to: "demo.new"}]/to: "demo.new"}, {from: "demo.second", to: "demo.new"}]/' "$tmp/rename.cue" >"$tmp/many-to-one.cue"
-if "$cue_bin" export "$model" "$evolution" "$tmp/extra.cue" "$tmp/head.cue" \
+if "$cue_bin" export "$model" "$evolution" cue-native/evolution-from-registry.cue "$tmp/extra.cue" "$tmp/head.cue" \
     "$tmp/many-to-one.cue" "$tmp/reversible.cue" -e evolutionPlan >/dev/null 2>&1; then
     echo 'Many-to-one evolution map accepted as reversible' >&2
     exit 1

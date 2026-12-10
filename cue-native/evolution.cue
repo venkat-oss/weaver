@@ -41,21 +41,22 @@ import "list"
 // Both snapshots must pass resolution separately. This admission model only
 // covers local metric renames, explicit bucket coarsening and one gauge widening.
 evolutionBaseline: #ResolvedRegistry
+evolutionHead:     #ResolvedRegistry
 evolutionMapping:  #RegistryEvolution
 _evolutionBaselineDependencies: [] & evolutionBaseline.dependencies.direct
-_evolutionHeadDependencies: [] & resolvedRegistry.dependencies.direct
+_evolutionHeadDependencies: [] & evolutionHead.dependencies.direct
 _unsupportedEvolutionGroupInputs: [
-	for side in [evolutionBaseline, resolvedRegistry]
+	for side in [evolutionBaseline, evolutionHead]
 	for k, val in side if k == "attribute_groups" || k == "metric_attribute_entries"
 	for _, item in val {item},
 ]
 _unsupportedEvolutionMetricRefinements: [
-	for side in [evolutionBaseline, resolvedRegistry]
+	for side in [evolutionBaseline, evolutionHead]
 	for k, val in side.refinements if k == "metrics"
 	for _, item in val {item},
 ]
 _oldMetricNames: [for name, _ in evolutionBaseline.metrics {name}]
-_newMetricNames: [for name, _ in resolvedRegistry.metrics {name}]
+_newMetricNames: [for name, _ in evolutionHead.metrics {name}]
 _mappingBaseline: (#ReleaseURL & {url: evolutionMapping.baseline})
 _mappingHead: (#ReleaseURL & {url: evolutionMapping.head})
 _evolutionLineage:   _mappingBaseline.family & _mappingHead.family
@@ -70,7 +71,7 @@ _metricRenames: [
 _metricRenameChecks: [
 	for rename in _metricRenames {
 		let before = evolutionBaseline.metrics[rename.from]
-		let after = resolvedRegistry.metrics[rename.to]
+		let after = evolutionHead.metrics[rename.to]
 		sourceExists:  true & list.Contains(_oldMetricNames, rename.from)
 		targetExists:  true & list.Contains(_newMetricNames, rename.to)
 		targetIsNew:   false & list.Contains(_oldMetricNames, rename.to)
@@ -82,7 +83,7 @@ _metricRenameChecks: [
 			{for k, v in after if k != "name" {(k): v}})
 		sameRequirementPresence: true & (
 						evolutionBaseline.explicit_requirements.metrics[rename.from] ==
-			resolvedRegistry.explicit_requirements.metrics[rename.to])
+			evolutionHead.explicit_requirements.metrics[rename.to])
 	},
 ]
 
@@ -91,13 +92,13 @@ _metricRenameChecks: [
 _unmappedEvolutionMetrics: {
 	baseline: {for name, value in evolutionBaseline.metrics
 		if !list.Contains([for rename in _metricRenames {rename.from}], name) {(name): value}}
-	head: {for name, value in resolvedRegistry.metrics
+	head: {for name, value in evolutionHead.metrics
 		if !list.Contains([for rename in _metricRenames {rename.to}], name) {(name): value}}
 }
 _unmappedEvolutionRequirements: {
 	baseline: {for name, value in evolutionBaseline.explicit_requirements.metrics
 		if !list.Contains([for rename in _metricRenames {rename.from}], name) {(name): value}}
-	head: {for name, value in resolvedRegistry.explicit_requirements.metrics
+	head: {for name, value in evolutionHead.explicit_requirements.metrics
 		if !list.Contains([for rename in _metricRenames {rename.to}], name) {(name): value}}
 }
 
@@ -122,7 +123,7 @@ _unmappedEvolutionRequirements: {
 	}
 }
 _evolutionBaselineFields: (#UnmappedEvolutionFields & {snapshot: evolutionBaseline}).fields
-_evolutionHeadFields: (#UnmappedEvolutionFields & {snapshot: resolvedRegistry}).fields
+_evolutionHeadFields: (#UnmappedEvolutionFields & {snapshot: evolutionHead}).fields
 
 _rolloutReady: bool
 if evolutionMapping.mode == "reversible" {
@@ -137,7 +138,7 @@ if evolutionMapping.mode != "reversible" {
 
 _evolutionReady: _rolloutReady &
 	(evolutionMapping.baseline == evolutionBaseline.publication.schema_url) &
-	(evolutionMapping.head == resolvedRegistry.publication.schema_url) &
+	(evolutionMapping.head == evolutionHead.publication.schema_url) &
 	(_evolutionLineage != "") & _evolutionIncreases &
 	(len(_evolutionBaselineDependencies) == 0) & (len(_evolutionHeadDependencies) == 0) &
 	(len(_unsupportedEvolutionGroupInputs) == 0) &
@@ -298,11 +299,11 @@ if len(_metricRenames) > 0 {
 if evolutionMapping.histogram_coarsening != _|_ {
 	let change = evolutionMapping.histogram_coarsening
 	let before = evolutionBaseline.metrics[change.metric]
-	let after = resolvedRegistry.metrics[change.metric]
+	let after = evolutionHead.metrics[change.metric]
 	_payloadMappingReady: true &
 		(before.instrument == "histogram") & (before == after) &
 		(evolutionBaseline.explicit_requirements.metrics[change.metric] ==
-		resolvedRegistry.explicit_requirements.metrics[change.metric]) &
+		evolutionHead.explicit_requirements.metrics[change.metric]) &
 		!list.Contains([for bounds in [change.from_bounds, change.to_bounds]
 			for i, bound in bounds if i > 0 {bound > bounds[i-1]}], false) &
 		!list.Contains([for bound in change.to_bounds {list.Contains(change.from_bounds, bound)}], false)
@@ -330,9 +331,9 @@ let int32Maximum = 2147483647
 if evolutionMapping.integer_gauge_widening != _|_ {
 	let change = evolutionMapping.integer_gauge_widening
 	let before = evolutionBaseline.metrics[change.metric]
-	let after = resolvedRegistry.metrics[change.metric]
+	let after = evolutionHead.metrics[change.metric]
 	_payloadMappingReady: true &
 		(before.instrument == "gauge") & (before == after) &
 		(evolutionBaseline.explicit_requirements.metrics[change.metric] ==
-		resolvedRegistry.explicit_requirements.metrics[change.metric])
+		evolutionHead.explicit_requirements.metrics[change.metric])
 }

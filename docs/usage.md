@@ -430,6 +430,8 @@ This diff can then be rendered in multiple formats:
 * `--baseline-registry <BASELINE_REGISTRY>` — Parameters to specify the baseline semantic convention registry
 * `--cue-file <CUE_FILE>` — Head CUE source for a native v2 diff (repeat for multiple files)
 * `--cue-baseline-file <CUE_BASELINE_FILE>` — Baseline CUE source for a native v2 diff (repeat for multiple files)
+* `--cue-evolution-map <CUE_EVOLUTION_MAP>` — JSON evolution mapping for the two CUE snapshots. Requires --format json
+* `--cue-evolution-record <CUE_EVOLUTION_RECORD>` — Optional JSON record with direction and value; otherwise show the evolution plan
 * `--format <FORMAT>` — Format used to render the schema changes. Predefined formats are: ansi, json, and markdown. [default: ansi]
 * `--templates <TEMPLATES>` — Path to the directory where the schema changes templates are located. [default: diff_templates]
 * `-o`, `--output <OUTPUT>` — Path to the directory where the generated artifacts will be saved. If not specified, the diff report is printed to stdout
@@ -516,6 +518,7 @@ Includes: Flexible input ingestion, configurable assessment, and template-based 
 
 * `--cue-file <CUE_FILE>` — Standalone CUE source for local JSON span replay (repeat for multiple files)
 * `--cue-skip-live-advice` — Acknowledge that CUE replay omits bundled and custom Rego live advice
+* `--cue-otlp-spans` — Admit a bounded loopback OTLP stream of bare scalar spans against a frozen CUE model
 * `--cue-illegal-namespace-advice` — Enable CUE illegal-namespace advice during replay; do not invoke Rego
 * `--cue-invalid-attribute-format-advice` — Enable CUE invalid attribute name formatting advice for local scalar span replay
 * `--cue-namespace-shape-advice` — Enable CUE missing and extended namespace advice for local scalar span replay
