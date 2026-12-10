@@ -2130,6 +2130,15 @@ _semanticSpanRefinements: {
 	}
 }
 
+#MetricNonOptInBindings: {
+	input: #ResolvedMetric
+	keys: list.SortStrings([
+		for key, attr in input.attributes
+		// Compare the selected value, not whether its constraints permit opt_in.
+		if attr.requirement_level != "opt_in" {key},
+	])
+}
+
 // Export only the effective facts that the supported baseline rules compare.
 #PolicyBaselineFacts: {
 	span_types: [...string] & list.UniqueItems()
@@ -2137,6 +2146,7 @@ _semanticSpanRefinements: {
 		stability:  "stable" | "development"
 		instrument: #Instrument
 		unit:       string & !=""
+		non_opt_in_bindings: [...string] & list.UniqueItems()
 	}
 }
 

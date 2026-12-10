@@ -2,7 +2,11 @@
 
 package registry
 
-import "list"
+import (
+	"encoding/json"
+	"list"
+	"strings"
+)
 
 // A deliberately bounded CUE policy contract. There is no Rego interpreter or
 // implicit translation of Weaver's policy filters on this path.
@@ -19,8 +23,9 @@ import "list"
 
 packagePolicy: close({
 	forbidden_required_metric_attributes: {[string]: true}
-	span_removals:        *false | bool
-	metric_shape_changes: *false | bool
+	span_removals:            *false | bool
+	metric_shape_changes:     *false | bool
+	metric_binding_additions: *false | bool
 	exclude: *[] | [...#MetricFindingException]
 })
 
@@ -57,6 +62,7 @@ _policyBaselineFacts?: #PolicyBaselineFacts
 requiredPolicyBaselineRules: [
 	if packagePolicy.span_removals {"span_removals"},
 	if packagePolicy.metric_shape_changes {"metric_shape_changes"},
+	if packagePolicy.metric_binding_additions {"metric_binding_additions"},
 ]
 policyPreflight: {
 	glob_input:              policyNameGlobInput
@@ -134,6 +140,25 @@ _metricShapeFindings: list.Concat([
 	},
 ])
 
+_metricBindingAdditionFindings: [
+	if packagePolicy.metric_binding_additions
+	for name in list.SortStrings([for key, _ in _policyBaselineFacts.metrics {key}])
+	let previous = _policyBaselineFacts.metrics[name]
+	if previous.stability == "stable"
+	if resolvedRegistry.metrics[name] != _|_
+	let current = (#MetricNonOptInBindings & {input: resolvedRegistry.metrics[name]}).keys
+	let additions = [for key in current if !list.Contains(previous.non_opt_in_bindings, key) {key}]
+	if len(additions) > 0 {
+		let formatted = strings.Join([for key in additions {json.Marshal(key)}], ", ")
+		id: "compatibility_metric_added_attributes"
+		context: added_attributes: additions
+		message:     "Metric '\(name)' cannot change required/recommended attributes (added '{\(formatted)}')"
+		level:       "violation"
+		signal_type: "metric"
+		signal_name: name
+	},
+]
+
 packageFindings: {
 	if _policyNameGlobReady && _policyNameGlobBound && _policy_requires_CUE_baseline {
 		list.Concat([[
@@ -156,6 +181,6 @@ packageFindings: {
 				]
 				if len(matches) != 0 {true}
 			]) == 0 {f},
-		], _spanRemovalFindings, _metricShapeFindings])
+		], _spanRemovalFindings, _metricShapeFindings, _metricBindingAdditionFindings])
 	}
 }
