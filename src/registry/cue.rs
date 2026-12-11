@@ -26,6 +26,28 @@ pub(crate) fn cue_error(error: impl std::fmt::Display) -> DiagnosticMessages {
     .into()
 }
 
+/// Check the original YAML for ambiguities CUE unification could hide.
+pub(super) fn strict_yaml_preflight(
+    bytes: &[u8],
+) -> Result<serde_json::Value, serde_saphyr::Error> {
+    let mut options = serde_saphyr::Options::default();
+    options.duplicate_keys = serde_saphyr::DuplicateKeyPolicy::Error;
+    options.merge_keys = serde_saphyr::MergeKeyPolicy::Error;
+    options.reject_unsupported_tags = true;
+    serde_saphyr::from_slice_with_options(bytes, options)
+}
+
+/// Read the unchanged YAML snapshot as CUE data, preserving document boundaries.
+pub(super) fn import_yaml_documents(source: &Path, output: &Path, labels: &[&str]) -> Command {
+    let mut command = Command::new("cue");
+    let _ = command.args(["import", "-p", "registry", "--list"]);
+    for label in labels {
+        let _ = command.args(["-l", &format!("{label}:")]);
+    }
+    let _ = command.arg("yaml:").arg(source).arg("-o").arg(output);
+    command
+}
+
 #[derive(Deserialize)]
 struct SelectorInput {
     patterns: Vec<String>,
@@ -432,12 +454,7 @@ pub(crate) fn check_authored_enum(path: &Path) -> Result<(), DiagnosticMessages>
     let bytes = fs::read(path).map_err(cue_error)?;
     // CUE unification permits repeated identical fields. Do not let that
     // normalize duplicate YAML mapping keys before checking the original.
-    let mut options = serde_saphyr::Options::default();
-    options.duplicate_keys = serde_saphyr::DuplicateKeyPolicy::Error;
-    options.merge_keys = serde_saphyr::MergeKeyPolicy::Error;
-    options.reject_unsupported_tags = true;
-    let envelope: serde_json::Value =
-        serde_saphyr::from_slice_with_options(&bytes, options).map_err(cue_error)?;
+    let envelope = strict_yaml_preflight(&bytes).map_err(cue_error)?;
     // Select entire enum-only documents, not an enum subset of a document
     // whose other definitions we cannot qualify in this mode. CUE validates
     // all the definition fields from the original YAML below.
@@ -458,19 +475,7 @@ pub(crate) fn check_authored_enum(path: &Path) -> Result<(), DiagnosticMessages>
     fs::write(&source, bytes).map_err(cue_error)?;
     // Decode YAML data, never evaluate user-provided CUE in the authoring lane.
     // --list keeps a multi-document file distinguishable from one definition.
-    let converted = Command::new("cue")
-        .args([
-            "import",
-            "-p",
-            "registry",
-            "--list",
-            "-l",
-            "authoredEnumDocuments:",
-            "yaml:",
-        ])
-        .arg(source)
-        .arg("-o")
-        .arg(&generated)
+    let converted = import_yaml_documents(&source, &generated, &["authoredEnumDocuments"])
         .output()
         .map_err(cue_error)?;
     if !converted.status.success() {
@@ -596,4 +601,50 @@ pub(crate) fn guard_cue_registry(
         return Err(cue_error("the CUE backend cannot enforce Weaver policies; select --cue-policy-file, use a YAML registry, or explicitly disable policies with --skip-policies=true"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{import_yaml_documents, strict_yaml_preflight};
+    use std::path::Path;
+
+    #[test]
+    fn strict_yaml_preflight_rejects_ambiguous_source() {
+        for bytes in [
+            b"field: 1\nfield: 1\n".as_slice(),
+            b"field: {<<: {other: 1}}\n",
+            b"field: !weaver data\n",
+        ] {
+            assert!(strict_yaml_preflight(bytes).is_err(), "{bytes:?}");
+        }
+        let value = strict_yaml_preflight(b"exact: 9007199254740993\n").expect("valid YAML");
+        assert_eq!(value["exact"].as_i64(), Some(9_007_199_254_740_993));
+    }
+
+    #[test]
+    fn yaml_import_keeps_the_source_and_document_boundaries() {
+        let command = import_yaml_documents(
+            Path::new("source.yaml"),
+            Path::new("generated.cue"),
+            &["_outer", "\"literal-key\""],
+        );
+        assert_eq!(command.get_program(), "cue");
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            [
+                "import",
+                "-p",
+                "registry",
+                "--list",
+                "-l",
+                "_outer:",
+                "-l",
+                "\"literal-key\":",
+                "yaml:",
+                "source.yaml",
+                "-o",
+                "generated.cue",
+            ]
+        );
+    }
 }

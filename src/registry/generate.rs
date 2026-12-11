@@ -303,13 +303,74 @@ fn otel_signal_page_tree(
     })
 }
 
+pub(super) enum MarkdownSource<'a> {
+    CueFiles(&'a [PathBuf], Option<&'a Path>),
+    LocalV2(&'a Path),
+}
+
+impl<'a> MarkdownSource<'a> {
+    pub(super) fn local_v2(
+        args: &'a RegistryArgs,
+        registry: &weaver_config::EffectiveRegistryConfig,
+        resolve: &weaver_config::EffectiveResolveConfig,
+        cfg: Option<&ProjectWeaverConfig>,
+    ) -> Result<Self, DiagnosticMessages> {
+        let Some(VirtualDirectoryPath::LocalFolder { path }) = &args.registry else {
+            return Err(cue_error(
+                "local CUE Markdown requires an explicit -r local directory",
+            ));
+        };
+        if !registry.v2
+            || registry.follow_symlinks
+            || registry.include_unreferenced
+            || weaver_common::diagnostic::is_future_mode_enabled()
+            || !resolve.schema_url_overrides.is_empty()
+            || cfg.is_some_and(|c| !c.resolve.schema_url_overrides.is_empty())
+        {
+            return Err(cue_error(
+                "local CUE Markdown requires --v2 and does not accept source or resolution overrides",
+            ));
+        }
+        Ok(Self::LocalV2(Path::new(path)))
+    }
+
+    pub(super) fn snapshot(
+        self,
+        projections: &[(&str, &str)],
+        validate_first: bool,
+    ) -> Result<(CueRegistry, Option<DiagnosticMessages>), DiagnosticMessages> {
+        let (mut cue, mut warnings, attach) = match self {
+            Self::CueFiles(files, policy) => (
+                CueRegistry::snapshot(
+                    files,
+                    policy,
+                    if validate_first { &[] } else { projections },
+                )?,
+                DiagnosticMessages::empty(),
+                validate_first,
+            ),
+            Self::LocalV2(path) => {
+                let (cue, warnings) =
+                    super::cue_directory_check::snapshot_local_without_policy(path)?;
+                (cue, warnings, true)
+            }
+        };
+        if let Some(extra) = cue.validate()? {
+            warnings.extend(extra);
+        }
+        if attach {
+            cue.attach_projections(projections)?;
+        }
+        Ok((cue, (!warnings.is_empty()).then_some(warnings)))
+    }
+}
+
 #[expect(
     clippy::create_dir,
     reason = "reserve fresh output without overwriting"
 )]
 fn generate_cue_markdown(
-    files: &[PathBuf],
-    policy: Option<&Path>,
+    source: MarkdownSource<'_>,
     output: &Path,
     target: &str,
 ) -> Result<ExitDirectives, DiagnosticMessages> {
@@ -364,8 +425,7 @@ fn generate_cue_markdown(
     } else {
         cue_markdown_projections(include_index)
     };
-    let cue = CueRegistry::snapshot(files, policy, &projections)?;
-    let warnings = cue.validate()?;
+    let (cue, warnings) = source.snapshot(&projections, false)?;
     let tree = if otel_span {
         otel_readme_markdown_tree(cue.export("otelSpanPages")?)?
     } else if target == CUE_OTEL_SIGNALS_MARKDOWN {
@@ -686,9 +746,6 @@ pub(crate) fn command(
                 | CUE_GROUPED_ATTRIBUTES
         )
     {
-        let Some(files) = &config.cue_file else {
-            return Err(cue_error(format!("{} requires --cue-file", config.target)));
-        };
         if (local_generator.is_none()
             && (config.templates != "templates"
                 || args.templates.is_some()
@@ -706,6 +763,34 @@ pub(crate) fn command(
             return Err(cue_error(message));
         }
         let cue_policy = config.cue_policy_file.as_deref();
+        let Some(files) = &config.cue_file else {
+            if config.target != CUE_OTEL_SIGNALS_MARKDOWN {
+                return Err(cue_error(format!("{} requires --cue-file", config.target)));
+            }
+            if cue_policy.is_some()
+                || !cmd_config.policy.skip_policies
+                || args.policy.policies.is_some()
+                || args.policy.policy_timeout.is_some()
+                || args.policy.display_policy_coverage.is_some()
+                || cfg.is_some_and(|c| {
+                    c.policy.paths.is_some()
+                        || c.policy.timeout.is_some()
+                        || c.policy.display_policy_coverage.is_some()
+                        || c.policy.finding_filters.is_some()
+                })
+            {
+                return Err(cue_error(
+                    "local CUE Markdown generation requires --skip-policies and does not accept other policy settings",
+                ));
+            }
+            let source = MarkdownSource::local_v2(
+                &args.registry,
+                &cmd_config.registry,
+                &cmd_config.resolve,
+                cfg,
+            )?;
+            return generate_cue_markdown(source, &config.output, &config.target);
+        };
         guard_cue_registry(
             files,
             cue_policy,
@@ -728,7 +813,11 @@ pub(crate) fn command(
         if config.target == CUE_GROUPED_ATTRIBUTES {
             return generate_cue_grouped_attributes(files, cue_policy, &config.output);
         }
-        return generate_cue_markdown(files, cue_policy, &config.output, &config.target);
+        return generate_cue_markdown(
+            MarkdownSource::CueFiles(files, cue_policy),
+            &config.output,
+            &config.target,
+        );
     }
     if config.cue_file.is_some() || config.cue_policy_file.is_some() {
         return Err(cue_error(

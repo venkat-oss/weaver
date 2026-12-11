@@ -11,7 +11,8 @@ This slice covers `code_generation.exclude` and `value.unbounded_size`
 without changing dependency visibility, including a direct annotated binding
 whose omitted requirement uses the canonical recommended default. The
 definition's map is not changed by consumer-specific behavior. V1 annotated
-metrics that extend a group refuse instead of silently using V2 composition.
+metrics that extend any group outside the direct private helper scope below
+refuse instead of silently using V2 composition.
 Other V1 signal bindings and annotation namespaces are not supported by
 this slice.
 
@@ -20,3 +21,16 @@ after remapping physical catalog indices, and compares authored vs effective
 data separately. Run `cue-native/test-legacy-direct-annotations.sh` with
 pinned Weaver and CUE. Set `WEAVER_CLI` to verify the built candidate package
 entry point; otherwise it verifies the local CUE package command.
+
+## One private legacy helper
+
+A direct V1 metric child can inherit one local private helper's typed binding
+annotations. Omitting an inline annotation preserves the helper's map; an
+explicitly authored map replaces it, even when empty. An absent helper map
+does not widen this annotation-specific extension route. The helper remains
+private, and the catalog retains its independently bound variant even if
+no child uses it.
+
+Nested helpers, annotated helper consumers other than direct metric children,
+and public group annotation replacement remain unsupported. This rule never
+runs as part of ordinary V2 group annotation merge.

@@ -62,6 +62,13 @@ Local manifest validation preserves authored null versus absence and issues
 the stock missing-format warning from the same immutable snapshot; published
 null descriptions remain absent and empty strings remain empty.
 
+Explicit [OTel directory Markdown](OTEL-DIRECTORY-MARKDOWN.md) can consume
+original flat local V2 definitions for native generation and snippet
+updates. It uses the same canonical snapshot as the typed local check,
+rejects legacy template options and directory policy sidecars, and does not
+replace arbitrary jq expressions. It retains local loader warnings on success
+and stale dry runs, not the full stock diagnostic stream.
+
 [The resolved CUE contract](MODEL.md) is shared by existing native workflows.
 Extend it for rich attributes, groups, broader dependency graphs, and
 refinements before using those features in downstream commands. Keep telemetry

@@ -88,6 +88,7 @@ import (
 	extends?:   string & !=""
 	attributes: *[] | [...{
 		#MixedGroupAttributeRef
+		annotations?: #AttributeUseAnnotations
 		brief?: string & !=""
 		sampling_relevant?: bool
 	}]
@@ -120,11 +121,6 @@ import (
 	instrument:  #Instrument
 	unit:        string & !=""
 	attributes: *[] | [...#LegacyMetricAttributeReference]
-	if extends != _|_ {
-		for binding in attributes if binding.annotations != _|_ {
-			error("V1 metric annotation replacement with extends is not supported")
-		}
-	}
 }
 #MixedAttributeReference: {
 	ref:               string & !=""
@@ -172,6 +168,7 @@ import (
 	type:               "event"
 	name:               string & !=""
 	note?:              string
+	deprecated?:        #LegacyStructuredDeprecation
 	requirement_level?: #SignalRequirement
 	attributes: *[] | [...#LegacyAttributeReference]
 }
@@ -569,7 +566,7 @@ _normalizedSources: [
 					retain_legacy_catalog: true
 					attributes: [
 						for item in (#LegacyPrivateSignalEntries & {signal: helper}).value {
-							for field, val in item if field != "sampling_relevant" {(field): val}
+							for field, val in item if field != "sampling_relevant" && field != "annotations" {(field): val}
 						},
 					]
 				},
@@ -630,7 +627,10 @@ _normalizedSources: [
 			events: [
 				for i, group in file.groups if group.type == "event" {
 					// Event identity is the authored name, never the group ID.
-					for k, v in group if k != "id" && k != "type" && k != "extends" && k != "attributes" {(k): v}
+					for k, v in group if k != "id" && k != "type" && k != "extends" && k != "attributes" && k != "deprecated" {(k): v}
+					for k, v in group if k == "deprecated" {
+						deprecated: (#NormalizeLegacyStructuredDeprecation & {input: v}).value
+					}
 					if !(#LegacyNeedsOrderedSignalEntries & {signal: input.definition.groups[i]}).value {
 						attributes: group.attributes
 					}
@@ -649,6 +649,66 @@ _normalizedDefinition: {
 	}
 }
 
+#LegacyAuthoredBindingAnnotations: {
+	authored: {...}
+	value: {
+		for field, bindings in authored if field == "attributes"
+		for binding in bindings
+		for k, annotations in binding if k == "annotations" {
+			(binding.ref): annotations
+		}
+	}
+}
+_legacyHelperAnnotationMaps: {
+	for id, helper in _legacyPrivateHelpers {
+		let maps = (#LegacyAuthoredBindingAnnotations & {authored: helper}).value
+		if len(maps) > 0 {(id): maps}
+	}
+}
+_legacyHelperAnnotationIDs: [for id, _ in _legacyHelperAnnotationMaps {id}]
+// Validate unsupported consumers explicitly, even if their result would be
+// omitted from publication. V1 replacement is not V2 group annotation merge.
+_legacyAnnotationChecks: [
+	for groupID, _ in _legacyHelperAnnotationMaps {
+		if _legacyPrivateHelpers[groupID].extends != _|_ {
+			error("nested V1 private helper annotation replacement is not supported: \(groupID)")
+		}
+	},
+	for input in _mixedInputs
+	for field, groups in input.definition if field == "groups"
+	for group in groups
+	for k, parent in group if k == "extends" {
+		if group.type != "metric" && list.Contains(_legacyHelperAnnotationIDs, parent) {
+			error("V1 private helper annotations are supported only by a direct metric child: \(group.id)")
+		}
+		if group.type == "metric" && !list.Contains(_legacyHelperAnnotationIDs, parent) {
+			let local = (#LegacyAuthoredBindingAnnotations & {authored: group}).value
+			if len(local) > 0 {
+				error("V1 metric annotation replacement with extends requires an annotated private helper")
+			}
+		}
+	},
+]
+_legacyMetricAnnotationMaps: {
+	for input in _mixedInputs
+	for field, groups in input.definition if field == "groups"
+	for group in groups if group.type == "metric" {
+		let local = (#LegacyAuthoredBindingAnnotations & {authored: group}).value
+		let inherited = {
+			for k, parent in group if k == "extends" && list.Contains(_legacyHelperAnnotationIDs, parent) {
+				_legacyHelperAnnotationMaps[parent]
+			}
+		}
+		let effective = {
+			for key, annotations in inherited if local[key] == _|_ {(key): annotations}
+			local
+		}
+		if len(effective) > 0 {
+			(group.metric_name): effective
+		}
+	}
+}
+
 // The mixed V1 ingress carries ordered inherited bindings into the shared
 // resolver. The ordinary V2 source grammar is not widened by this adapter.
 _legacyRegistryOverlays: {
@@ -661,15 +721,11 @@ _legacyRegistryOverlays: {
 		if len(tags) > 0 {legacy_helper_sampling: (groupID): tags}
 	}
 
-	// Only V1 direct metric references replace the whole authored map.
-	// An explicitly empty map still produces this marker.
-	for input in _mixedInputs
-	for field, groups in input.definition if field == "groups"
-	for group in groups if group.type == "metric"
-	for k, attrs in group if k == "attributes"
-	for attr in attrs
-	for key, annotations in attr if key == "annotations" {
-		metrics: (group.metric_name): legacy_replace_attribute_annotations: (attr.ref): annotations
+	for helperID, annotations in _legacyHelperAnnotationMaps {
+		legacy_helper_replace_attribute_annotations: (helperID): annotations
+	}
+	for name, annotations in _legacyMetricAnnotationMaps {
+		metrics: (name): legacy_replace_attribute_annotations: annotations
 	}
 
 	// Unlike a V2 authoring refinement, an absent note in the V1 child
@@ -711,6 +767,7 @@ mixedStage: {
 		group_ids:            _legacyIDs
 		public_parent_checks: _legacyParentInclusions
 		span_parent_checks:   _legacySpanRefinements
+		annotation_checks: _legacyAnnotationChecks
 		document_counts: [for input in _mixedInputs {input.document_count}]
 		documents: [for input in _mixedInputs {input.validated}]
 		losses: _mixedLosses

@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::registry::cue::{cue_error, CueRegistry};
+use crate::registry::cue::{cue_error, import_yaml_documents, strict_yaml_preflight, CueRegistry};
 use weaver_common::diagnostic::DiagnosticMessages;
 use weaver_semconv::v2::manifest::DEFINITION_MANIFEST_FILE_FORMAT;
 
@@ -38,11 +38,33 @@ pub(super) fn snapshot_local(
     authoring_policy: Option<&Path>,
     projections: &[(&str, &str)],
 ) -> Result<(CueRegistry, DiagnosticMessages), DiagnosticMessages> {
+    snapshot_local_with_policy(path, require_manifest, authoring_policy, projections, true)
+}
+
+/// Snapshot a directory only if no directory policy is present.
+pub(super) fn snapshot_local_without_policy(
+    path: &Path,
+) -> Result<(CueRegistry, DiagnosticMessages), DiagnosticMessages> {
+    snapshot_local_with_policy(path, false, None, &[], false)
+}
+
+fn snapshot_local_with_policy(
+    path: &Path,
+    require_manifest: bool,
+    authoring_policy: Option<&Path>,
+    projections: &[(&str, &str)],
+    allow_directory_policy: bool,
+) -> Result<(CueRegistry, DiagnosticMessages), DiagnosticMessages> {
     let LocalDirectory {
         models,
         manifest,
         policy,
     } = scan(path, require_manifest)?;
+    if !allow_directory_policy && policy.is_some() {
+        return Err(cue_error(
+            "local CUE Markdown does not accept a registry-policy.cue sidecar",
+        ));
+    }
     require_models(&models, "V2")?;
     if require_manifest && manifest.is_none() {
         return Err(super::Error::PackagingRequiresManifest {
@@ -339,24 +361,14 @@ pub(super) fn decode_yaml(
     let bytes = fs::read(path).map_err(|err| cue_error(format!("{}: {err}", path.display())))?;
     // Only a key/tag preflight; CUE receives the original file bytes, not
     // a serde round trip that could change numeric or authored values.
-    let mut options = serde_saphyr::Options::default();
-    options.duplicate_keys = serde_saphyr::DuplicateKeyPolicy::Error;
-    options.merge_keys = serde_saphyr::MergeKeyPolicy::Error;
-    options.reject_unsupported_tags = true;
-    let _: serde_json::Value = serde_saphyr::from_slice_with_options(&bytes, options)
+    let _ = strict_yaml_preflight(&bytes)
         .map_err(|err| cue_error(format!("{}: {err}", path.display())))?;
     let source = temp.join(format!("{stem}.yaml"));
     let output = temp.join(format!("{stem}.cue"));
     fs::write(&source, bytes).map_err(cue_error)?;
-    let mut command = Command::new("cue");
-    let _ = command.args(["import", "-p", "registry", "--list"]);
-    for label in labels {
-        let _ = command.args(["-l", &format!("{label}:")]);
-    }
-    let _ = command.arg("yaml:").arg(source).arg("-o").arg(&output);
     let _ = run(
         temp,
-        &mut command,
+        &mut import_yaml_documents(&source, &output, labels),
         &format!("could not decode directory YAML {}", path.display()),
     )?;
     Ok(output)

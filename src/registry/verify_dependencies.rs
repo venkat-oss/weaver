@@ -12,7 +12,7 @@ use clap::Args;
 use serde::Deserialize;
 use weaver_common::diagnostic::DiagnosticMessages;
 
-use crate::registry::cue::{cue_error, CueRegistry};
+use crate::registry::cue::{cue_error, import_yaml_documents, strict_yaml_preflight, CueRegistry};
 use crate::{DiagnosticArgs, ExitDirectives};
 
 /// Read independently obtained package artifacts. No remote fetch or package
@@ -283,23 +283,13 @@ impl<'a> Artifacts<'a> {
             .map_err(|err| cue_error(format!("could not read {}: {err}", path.display())))?;
         // Reject ambiguous YAML before CUE import, but preserve all original
         // bytes (including exact integers) as the source of witness values.
-        let mut options = serde_saphyr::Options::default();
-        options.duplicate_keys = serde_saphyr::DuplicateKeyPolicy::Error;
-        options.merge_keys = serde_saphyr::MergeKeyPolicy::Error;
-        options.reject_unsupported_tags = true;
-        let _: serde_json::Value = serde_saphyr::from_slice_with_options(&bytes, options)
+        let _ = strict_yaml_preflight(&bytes)
             .map_err(|err| cue_error(format!("invalid YAML artifact {}: {err}", path.display())))?;
         let source = self.stage.join(format!("{name}.yaml"));
         let output = self.stage.join(format!("{name}.cue"));
         fs::write(&source, bytes).map_err(cue_error)?;
         let _ = self.run(
-            Command::new("cue")
-                .args(["import", "-p", "registry", "--list", "-l"])
-                .arg(format!("_{name}:"))
-                .arg("yaml:")
-                .arg(source)
-                .arg("-o")
-                .arg(&output),
+            &mut import_yaml_documents(&source, &output, &[&format!("_{name}")]),
             &format!("could not import {}", path.display()),
         )?;
         self.inputs.push(output);

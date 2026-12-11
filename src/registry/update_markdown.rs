@@ -3,10 +3,10 @@
 //! Update markdown files that contain markers indicating the templates used to
 //! update the specified sections.
 
-use crate::registry::cue::{cue_error, guard_cue_inputs, CueRegistry};
+use crate::registry::cue::{cue_error, guard_cue_inputs};
 use crate::registry::generate::{
     cue_markdown_projections, cue_otel_entity_projections, cue_otel_event_projections,
-    cue_otel_span_projections, generate_params_shared, resolve_templates_root,
+    cue_otel_span_projections, generate_params_shared, resolve_templates_root, MarkdownSource,
     CUE_OTEL_ENTITY_MARKDOWN, CUE_OTEL_EVENT_MARKDOWN, CUE_OTEL_SIGNALS_MARKDOWN,
     CUE_OTEL_SPAN_MARKDOWN,
 };
@@ -117,7 +117,7 @@ struct SignalSnippetPlan {
 }
 
 fn update_cue_markdown(
-    files: &[PathBuf],
+    source: MarkdownSource<'_>,
     root: &Path,
     dry_run: bool,
     target: &str,
@@ -168,12 +168,8 @@ fn update_cue_markdown(
         cue_markdown_projections(target != "cue-metric-markdown")
     };
     let mixed = target == CUE_OTEL_SIGNALS_MARKDOWN;
-    // Validate the canonical snapshot before adding the larger presentation
-    // contract; all reads below still use the same staged immutable inputs.
-    let mut cue = CueRegistry::snapshot(files, None, if mixed { &[] } else { &projections })?;
-    let warnings = cue.validate()?;
+    let (cue, warnings) = source.snapshot(&projections, mixed)?;
     let (snippets, deprecated_events) = if mixed {
-        cue.attach_projections(&projections)?;
         let plan: SignalSnippetPlan = cue.export("otelSignalSnippetPlan")?;
         (plan.snippets, plan.deprecated_events)
     } else {
@@ -238,7 +234,11 @@ fn update_cue_markdown(
     }
 
     if stale {
-        return Err(UpdateMarkdownError::MarkdownNotUpToDate.into());
+        let mut diagnostics = DiagnosticMessages::from(UpdateMarkdownError::MarkdownNotUpToDate);
+        if let Some(warnings) = warnings {
+            diagnostics.extend(warnings);
+        }
+        return Err(diagnostics);
     }
 
     // Prepare replacements before touching originals. Each file is replaced atomically.
@@ -295,7 +295,7 @@ pub(crate) fn command(
                 .to_owned(),
         })
     })?;
-    if let Some(files) = &config.cue_file {
+    if config.cue_file.is_some() || config.target.as_deref() == Some(CUE_OTEL_SIGNALS_MARKDOWN) {
         let Some(
             target @ ("cue-metric-markdown"
             | "cue-registry-markdown"
@@ -309,7 +309,6 @@ pub(crate) fn command(
                 "--cue-file requires --target cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, cue-otel-event-markdown, cue-otel-entity-markdown, or cue-otel-signals-markdown",
             ));
         };
-        guard_cue_inputs(files, cmd_config.registry.v2, &args.registry, cfg)?;
         if config.templates != "templates"
             || args.templates.is_some()
             || args.param.is_some()
@@ -325,7 +324,23 @@ pub(crate) fn command(
         if !fs::symlink_metadata(path).map_err(cue_error)?.is_dir() {
             return Err(cue_error("markdown_dir must be a directory, not a symlink"));
         }
-        return update_cue_markdown(files, path, config.dry_run, target);
+        let source = if let Some(files) = &config.cue_file {
+            guard_cue_inputs(files, cmd_config.registry.v2, &args.registry, cfg)?;
+            MarkdownSource::CueFiles(files, None)
+        } else {
+            if cfg.is_some_and(|c| c.policy != Default::default()) {
+                return Err(cue_error(
+                    "local CUE Markdown snippets do not accept policy settings",
+                ));
+            }
+            MarkdownSource::local_v2(
+                &args.registry,
+                &cmd_config.registry,
+                &cmd_config.resolve,
+                cfg,
+            )?
+        };
+        return update_cue_markdown(source, path, config.dry_run, target);
     }
     if let Some(
         target @ ("cue-metric-markdown"

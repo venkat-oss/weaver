@@ -1177,6 +1177,7 @@ registry: close({
 	attribute_groups: [string & !=""]: #AttributeGroup
 	// Exact V1 private helper reference flags, consumed only by span bindings.
 	legacy_helper_sampling?: [string & !=""]: [string & !=""]: bool
+	legacy_helper_replace_attribute_annotations?: [string & !=""]: [string & !=""]: #AttributeUseAnnotations
 	metrics: {[string]: #Metric}
 	metric_refinements: [string & !=""]: #MetricRefinement
 	spans: {[string & !=""]: #Span}
@@ -2089,7 +2090,17 @@ _semanticAttributeGroups: {
 		(groupID): {
 			declaration: group
 			exclusions:  expansion.exclusions
-			attributes: (#BindGroupUse & {references: expansion.rows, consumer: groupID}).value
+			if registry.legacy_helper_replace_attribute_annotations[groupID] == _|_ {
+				attributes: (#BindGroupUse & {references: expansion.rows, consumer: groupID}).value
+			}
+			if registry.legacy_helper_replace_attribute_annotations[groupID] != _|_ {
+				if group.visibility != "internal" || group.retain_legacy_catalog == _|_ {
+					error("V1 annotation replacement requires a private local helper: \(groupID)")
+				}
+				let authored = registry.legacy_helper_replace_attribute_annotations[groupID]
+				let bound = (#BindGroupUse & {references: expansion.rows, consumer: groupID}).value
+				attributes: (#ApplyLegacyBindingAnnotations & {original: bound, replacements: authored}).value
+			}
 		}
 	}
 }
@@ -2113,14 +2124,31 @@ _semanticAttributeGroups: {
 			(attrKey): (#ResolveAttribute & {base: _effectiveAttributes[attrKey], key: attrKey, ref: binding}).value
 		}
 	}
-	// Scope replacement to the opted-in V1 metric. Ordinary group and
-	// attribute binding never traverse the V1 attachment.
+	if declaration.attribute_entries != _|_ {
+		let targets = (#EntryTargets & {entries: declaration.attribute_entries}).value
+		if len(targets) > 0 {
+			if len(targets) != 1 || registry.legacy_helper_replace_attribute_annotations[targets[0]] == _|_ {
+				error("V1 annotation replacement may include only one annotated private helper")
+			}
+		}
+	}
+	value: (#ApplyLegacyBindingAnnotations & {original: bound, replacements: authored}).value
+}
+
+// Freeze only V1 opted-in bindings. Ordinary V2 references still use the
+// same deep merge and old generic binders without these constraints.
+#ApplyLegacyBindingAnnotations: {
+	original: {...}
+	replacements: [string]: #AttributeUseAnnotations
+	for key, _ in replacements if original[key] == _|_ || !list.Contains(_declaredAttributeKeys, key) {
+		error("V1 annotation replacement requires a bound local reference: \(key)")
+	}
 	let overlays = {
-		for key, row in bound {
+		for key, row in original {
 			(key): {
-				for field, v in row if field != "annotations" || authored[key] == _|_ {(field): v}
-				if authored[key] != _|_ {
-					if len(authored[key]) > 0 {annotations: authored[key]}
+				for field, v in row if field != "annotations" || replacements[key] == _|_ {(field): v}
+				if replacements[key] != _|_ {
+					if len(replacements[key]) > 0 {annotations: replacements[key]}
 				}
 			}
 		}
@@ -2150,27 +2178,7 @@ _semanticMetrics: {
 		}
 	}
 	for metricName, metric in registry.metrics {
-		let replacements = {for field, value in metric if field == "legacy_replace_attribute_annotations" {value}}
-
 		(metricName): {
-			if len(replacements) > 0 {
-				let directKeys = {
-					for key, _ in metric.attributes {(key): true}
-					if metric.attribute_entries != _|_ {
-						for entry in metric.attribute_entries
-						for field, key in entry if field == "ref" {(key): true}
-					}
-				}
-				for key, _ in replacements if directKeys[key] == _|_ || !list.Contains(_declaredAttributeKeys, key) {
-					error("V1 annotation replacement requires a direct local reference: \(key)")
-				}
-				if metric.attribute_entries != _|_ {
-					let groupTargets = (#EntryTargets & {entries: metric.attribute_entries}).value
-					if len(groupTargets) > 0 {
-						error("V1 direct annotation replacement cannot include attribute groups")
-					}
-				}
-			}
 			name:       metricName
 			instrument: metric.instrument
 			unit:       metric.unit
@@ -3428,7 +3436,56 @@ _orderedMetricNames: [for metricName, metric in registry.metrics if metric.attri
 let sourcePublication = publication
 _localEnumKeys: [for key, attr in registry.attributes if attr.type.members != _|_ {key}]
 
+#LegacyHelperAnnotationEdges: {
+	helper: string
+	let marked = helper
+	if !list.Contains(_declaredGroupIDs, marked) {
+		error("V1 annotation replacement has no declared private helper: \(marked)")
+	}
+	// Evaluate only on the V1 marker path. Do not perturb the generic
+	// binders or schedule any of these checks on ordinary V2 inputs.
+	for id, group in registry.attribute_groups {
+		for entry in group.attributes for field, target in entry if field == "ref_group" {
+			if target == marked || id == marked {
+				error("nested V1 private helper annotation replacement is not supported: \(id)")
+			}
+		}
+	}
+	for name, metric in registry.metrics
+	for field, entries in metric if field == "attribute_entries"
+	for entry in entries for edge, target in entry
+	if edge == "ref_group" && target == marked {
+		if metric.legacy_replace_attribute_annotations == _|_ {
+			error("annotated V1 private helper requires a V1 metric annotation overlay: \(name)")
+		}
+		if metric.legacy_replace_attribute_annotations != _|_ {
+			for ref, _ in registry.legacy_helper_replace_attribute_annotations[marked]
+			if metric.legacy_replace_attribute_annotations[ref] == _|_ {
+				error("V1 metric annotation overlay is missing helper binding \(ref): \(name)")
+			}
+		}
+	}
+	for kind, signals in {span: registry.spans, event: registry.events}
+	for signal, value in signals
+	for field, entries in value if field == "attribute_entries"
+	for entry in entries for edge, target in entry if edge == "ref_group" && target == marked {
+		error("V1 private helper annotations are not supported by \(kind) \(signal)")
+	}
+	for kind, signals in {span: registry.span_refinements, event: registry.event_refinements, metric: registry.metric_refinements}
+	for signal, value in signals
+	for field, entries in value if field == "attributes"
+	for entry in entries for edge, target in entry if edge == "ref_group" && target == marked {
+		error("V1 private helper annotations are not supported by \(kind) refinement \(signal)")
+	}
+}
+
 resolvedRegistry: #ResolvedRegistry & {
+	if registry.legacy_helper_replace_attribute_annotations != _|_ {
+		for helperID, _ in registry.legacy_helper_replace_attribute_annotations
+		if len(json.Marshal(#LegacyHelperAnnotationEdges & {helper: helperID})) == 0 {
+			error("invalid V1 private helper annotation edges for \(helperID)")
+		}
+	}
 	if len(json.Marshal(_legacyHelperSamplingChecks)) == 0 {error("invalid V1 helper sampling metadata")}
 	for renameID, definition in registry.attributes if definition.deprecated != _|_ {
 		(#RenameTarget & {
