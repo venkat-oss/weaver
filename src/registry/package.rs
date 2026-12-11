@@ -50,6 +50,12 @@ pub struct RegistryPackageArgs {
     #[config]
     cue_file: Option<Vec<PathBuf>>,
 
+    /// Publish one exact transitive metric from a local authored JSON request.
+    /// Requires V2, CUE on PATH, and an explicit policy skip.
+    #[arg(long, conflicts_with_all = ["registry", "cue_file", "cue_policy_file"])]
+    #[config]
+    staged_metric_request: Option<PathBuf>,
+
     /// Standalone CUE package policy. Cannot be combined with Rego policies or policy skipping.
     #[arg(long)]
     #[config]
@@ -208,6 +214,37 @@ pub(crate) fn command(
         return Err(Error::PackagingRequiresV2.into());
     }
 
+    if let Some(request) = cmd_config.config.staged_metric_request.as_deref() {
+        if cmd_config.config.cue_file.is_some()
+            || cmd_config.config.cue_policy_file.is_some()
+            || args.registry.registry.is_some()
+            || cfg.is_some_and(|c| c.registry.path.is_some())
+            || cmd_config.registry.follow_symlinks
+            || cmd_config.registry.include_unreferenced
+            || !cmd_config.resolve.schema_url_overrides.is_empty()
+            || !cmd_config.policy.skip_policies
+            || !cmd_config.policy.policies.is_empty()
+            || cmd_config.policy.display_policy_coverage
+            || !cmd_config.policy.finding_filters.is_empty()
+            || args.policy.policy_timeout.is_some()
+            || cfg.is_some_and(|c| {
+                c.policy.paths.is_some()
+                    || c.policy.timeout.is_some()
+                    || c.policy.finding_filters.is_some()
+            })
+        {
+            return Err(cue_error(
+                "staged metric publication requires --skip-policies and does not accept other registry, resolution, or policy inputs",
+            ));
+        }
+        let uri = publication_uri(&resolved_registry_uri)?;
+        let snapshot = super::verify_dependencies::staged_metric_snapshot(
+            request,
+            &[PACKAGE_PROJECTION, ("publication_uri.cue", &uri)],
+        )?;
+        return publish_cue(&snapshot, &output, DiagnosticMessages::empty());
+    }
+
     if let Some(files) = cmd_config.config.cue_file {
         let cue_policy = cmd_config.config.cue_policy_file.as_deref();
         guard_cue_registry(
@@ -349,6 +386,7 @@ mod tests {
             resolved_registry_uri: Some(resolved_registry_uri.to_owned()),
             cue_file: None,
             cue_policy_file: None,
+            staged_metric_request: None,
             policy: PolicyArgs {
                 skip_policies: Some(true),
                 ..Default::default()

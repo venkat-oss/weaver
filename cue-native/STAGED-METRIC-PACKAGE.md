@@ -25,9 +25,34 @@ output is a fresh directory; it is never merged with an existing directory.
 
 Use single-document, unique-key YAML. This shell ingress uses CUE's YAML
 decoder without a separate lexical duplicate-key checker: equal repeated
-mapping keys can unify and conflicts fail. The stricter ordinary Weaver
-YAML preflight is separate. This adapter does not run stock checks or policies
-and does not change the default `weaver registry package` route.
+mapping keys can unify and conflicts fail. This shell adapter does not run stock checks or policies and does not change
+the default `weaver registry package` route.
+
+The equivalent host CLI route opts into strict YAML preflight for every input:
+
+```sh
+weaver registry package --v2 --skip-policies --staged-metric-request request.json \
+  --resolved-registry-uri resolved.yaml -o OUTPUT
+```
+
+```json
+{
+  "root_manifest": "authoring/manifest.yaml",
+  "root_definition": "authoring/imports.yaml",
+  "providers": [
+    {"manifest": "middle/manifest.yaml", "wire": "middle/resolved.yaml"},
+    {"manifest": "leaf/manifest.yaml", "wire": "leaf/resolved.yaml"}
+  ]
+}
+```
+
+All YAML artifact paths are relative to the request directory and must be
+regular files without symlink components. Identical duplicate YAML keys,
+merge keys, unsupported tags, and multiple documents refuse before
+publication. The CLI does not fetch anything or fall through to ordinary
+registry resolution. It requires effective policy skipping and rejects
+conflicting policy, source, and dependency-discovery options. As with the
+shell adapter, only the exact metric-only, root–middle–leaf scope is supported.
 
 The test locks the pristine upstream `transitive-provenance` fixture and
 compares full decoded artifacts with pinned stock Weaver 0.29.0. It also

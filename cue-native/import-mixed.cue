@@ -86,6 +86,7 @@ import (
 	attributes: *[] | [...{
 		#MixedGroupAttributeRef
 		brief?: string & !=""
+		sampling_relevant?: bool
 	}]
 }
 #LegacyPublicGroupHeader: {
@@ -545,7 +546,11 @@ _normalizedSources: [
 					id:                    helper.id
 					visibility:            "internal"
 					retain_legacy_catalog: true
-					attributes: (#LegacyPrivateSignalEntries & {signal: helper}).value
+					attributes: [
+						for item in (#LegacyPrivateSignalEntries & {signal: helper}).value {
+							for field, val in item if field != "sampling_relevant" {(field): val}
+						},
+					]
 				},
 			], [
 				for entity in file.groups if entity.type == "entity"
@@ -623,6 +628,15 @@ _normalizedDefinition: {
 // The mixed V1 ingress carries ordered inherited bindings into the shared
 // resolver. The ordinary V2 source grammar is not widened by this adapter.
 _legacyRegistryOverlays: {
+	for groupID, helper in _legacyPrivateHelpers {
+		let tags = {
+			for _, attrs in {for k, v in helper if k == "attributes" {(k): v}}
+			for entry in attrs
+			for field, flag in entry if field == "sampling_relevant" {(entry.ref): flag}
+		}
+		if len(tags) > 0 {legacy_helper_sampling: (groupID): tags}
+	}
+
 	// Unlike a V2 authoring refinement, an absent note in the V1 child
 	// must not copy the parent's authored note into the wire refinement.
 	for _, span in _legacySpanRefinements if span.note == _|_ {

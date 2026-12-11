@@ -123,5 +123,73 @@ with tempfile.TemporaryDirectory(prefix="weaver-staged-metric-package-") as dire
     assert {name: (published / name).read_bytes() for name in before} == before
     assert not list(root.glob(".weaver-cue.*"))
 
+
+    if candidate := os.getenv("WEAVER_CLI"):
+        # The ordinary CLI must enforce stricter YAML syntax, while using
+        # the same canonical publication as the independently tested shell.
+        for path in (manifest, model):
+            shutil.copyfile(path, root / path.name)
+        request = root / "request.json"
+        plan = {
+            "root_manifest": manifest.name,
+            "root_definition": model.name,
+            "providers": [
+                {k: str((package / file).relative_to(root))
+                 for k, file in (("manifest", "manifest.yaml"), ("wire", "resolved.yaml"))}
+                for package in (middle, leaf)
+            ],
+        }
+        config = root / "clean.toml"
+        config.touch()
+
+        def cli(output, data=plan, error=None, skip=True, request_path=request,
+                resolved_uri="resolved.yaml"):
+            if request_path == request:
+                request.write_text(json.dumps(data))
+            cmd = [
+                candidate, "--quiet", "--config", config, "registry", "package",
+                "--v2", "--diagnostic-format", "json", "--staged-metric-request", request_path,
+                "--resolved-registry-uri", resolved_uri, "-o", output,
+            ]
+            if skip:
+                cmd.append("--skip-policies")
+            got = subprocess.run(cmd, capture_output=True, timeout=30)
+            assert not got.stdout, got
+            if error:
+                assert got.returncode != 0 and error.encode() in got.stderr, got
+            else:
+                assert got.returncode == 0 and not got.stderr, got
+
+        cli_output = root / "native-cli"
+        cli(cli_output)
+        assert {n: decode(cli_output / n) for n in before} == {n: decode(published / n) for n in before}
+        custom_uri = root / "native-cli-uri"
+        cli(custom_uri, resolved_uri="custom.yaml")
+        assert decode(custom_uri / "manifest.yaml")["resolved_registry_uri"] == "custom.yaml"
+        assert decode(custom_uri / "resolved.yaml") == decode(cli_output / "resolved.yaml")
+
+        cli(missing, skip=False, error="requires --skip-policies")
+        cli(missing, data={**plan, "root_definition": "../imports.yaml"}, error="below the request directory")
+        cli(missing, data={**plan, "root_definition": "unsupported.yaml"}, error="field not allowed")
+        cli(missing, data={**plan, "providers": plan["providers"][:1]}, error="array of length 2")
+
+        duplicate = root / "duplicate.yaml"
+        duplicate.write_bytes(model.read_bytes() + b"\nfile_format: definition/2\n")
+        cli(missing, data={**plan, "root_definition": duplicate.name}, error="duplicate")
+        alias = root / "alias.yaml"
+        alias.symlink_to(root / model.name)
+        cli(missing, data={**plan, "root_definition": alias.name}, error="without symlinks")
+        alias_request = root / "alias-request.json"
+        alias_request.symlink_to(request)
+        cli(missing, request_path=alias_request, error="request without symlinks")
+
+        forged_plan = {**plan, "providers": [
+            {**plan["providers"][0], "wire": "forged/resolved.yaml"}, plan["providers"][1],
+        ]}
+        cli(missing, data=forged_plan, error="staged offer payload differs")
+        cli(cli_output, error="Failed to write output file")
+        assert not missing.exists()
+        assert {n: decode(cli_output / n) for n in before} == {n: decode(published / n) for n in before}
+
 print("Staged authored metric publication matches stock, including downstream readback and refusals.")
 PY

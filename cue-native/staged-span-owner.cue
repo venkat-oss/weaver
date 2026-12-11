@@ -33,16 +33,6 @@ package registry
 	}
 }
 
-_stagedSpanInput: {
-	stagedDependencyGraphInput!: #StagedDependencyGraphInput
-	stagedDependencyWire!: [#DependencyGraphURL]: #StagedWire
-	stagedDependencySymbols!: [#StagedBaseKey & {kind: "span"}]
-}
-
-stagedDependencyGraphInput: _stagedSpanInput.stagedDependencyGraphInput
-stagedDependencyWire:       _stagedSpanInput.stagedDependencyWire
-stagedDependencySymbols:    _stagedSpanInput.stagedDependencySymbols
-
 stagedSpanOwnerReceipt: {
 	format: "weaver.cue/staged-span-owner/1"
 	let row = stagedDependencyPayload.symbols[0]

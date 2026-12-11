@@ -53,7 +53,9 @@ canonical resolution and any post-resolution policy in either profile. In a
 build without Rego, ordinary [local V2 directory packaging](DIRECTORY-PACKAGE.md)
 uses the same canonical snapshot and will not overwrite an existing package.
 These routes do not replace arbitrary authored Rego, archives, dependency
-graphs, or baseline comparisons.
+graphs, or baseline comparisons. The separate [local V1 check](LOCAL-V1-CHECK.md)
+is an explicit opt-in with policy skipping, no manifest or sidecars, and no
+fallback on unsupported authorship; default V1 check is unchanged.
 
 [The resolved CUE contract](MODEL.md) is shared by existing native workflows.
 Extend it for rich attributes, groups, broader dependency graphs, and
@@ -83,7 +85,11 @@ import-only root with one exact transitive metric. It starts from authored
 root files, not a stock-generated root package, and stock can consume the
 result downstream. The [staged span receipt](STAGED-SPAN-OWNER.md) proves
 selected owner, binding order, requirement presence, and the same-ID alias
-without claiming span package publication.
+as independent readback. A [separate span publisher](STAGED-SPAN-PACKAGE.md)
+uses that proof for a single authored exact span, even on the tested version
+upgrade. A [strict staged metric CLI](STAGED-METRIC-PACKAGE.md)
+reuses the same CUE projection and requires explicit policy skipping; neither
+path changes default package discovery or supports arbitrary queries.
 The mixed YAML importer
 normalizes supported local V1/V2 attributes, metrics, base spans, named events,
 and V1 base entities with local attribute references through the same CUE
@@ -121,8 +127,10 @@ and no explicit signal requirement. The small case and a derived GenAI
 selection (Anthropic, GenAI, and Bedrock) match decoded stock publication,
 including private helper inheritance and use-site overrides. Materializing
 already typed span rows avoids reevaluating group overlays during publication.
-The complete GenAI input, nested span inheritance, and public-to-private
-extends remain unqualified.
+The tested DB SQL/MySQL slice also preserves sampling metadata through
+ordered private inheritance without leaking those fields to metrics.
+The complete GenAI and DB inputs, nested same-kind spans, and
+public-to-private extends remain unqualified.
 For scoped V1 metric, span, and event bindings, an authored brief override
 changes the consumer, not the shared attribute definition. The nearest
 override wins and unchanged sibling consumers retain their briefs. Untouched

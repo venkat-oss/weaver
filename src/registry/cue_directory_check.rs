@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Fail-closed local V2 directory source adapter.
+//! Fail-closed local YAML directory source adapters.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -32,6 +33,107 @@ pub(super) fn snapshot_local(
     authoring_policy: Option<&Path>,
     projections: &[(&str, &str)],
 ) -> Result<(CueRegistry, DiagnosticMessages), DiagnosticMessages> {
+    let LocalDirectory {
+        models,
+        manifest,
+        policy,
+    } = scan(path, require_manifest)?;
+    require_models(&models, "V2")?;
+    if require_manifest && manifest.is_none() {
+        return Err(super::Error::PackagingRequiresManifest {
+            registry: path.display().to_string(),
+        }
+        .into());
+    }
+    let stage = tempfile::tempdir().map_err(cue_error)?;
+    let temp = stage.path();
+    let mut inputs = decode_models(temp, &models, "_directoryDefinitions")?;
+    if let Some(manifest) = manifest {
+        inputs.push(decode_yaml(
+            temp,
+            &manifest,
+            "manifest",
+            &["_directoryManifests"],
+        )?);
+    }
+    if let Some(authoring_policy) = authoring_policy {
+        super::cue_authoring_policy::check(temp, &inputs, path, authoring_policy)?;
+    }
+    let data_policy = policy
+        .as_deref()
+        .map(|file| isolate_policy(temp, file))
+        .transpose()?;
+    let mut contract = vec![
+        (
+            "import_v2.cue",
+            include_str!("../../cue-native/import-v2.cue"),
+        ),
+        (
+            "directory_check.cue",
+            include_str!("../../cue-native/directory-check.cue"),
+        ),
+    ];
+    contract.extend_from_slice(projections);
+    let mut registry = CueRegistry::snapshot(&inputs, data_policy.as_deref(), &contract)?;
+    if let Some(policy) = policy {
+        registry.set_policy_provenance(policy);
+    }
+    // Keep the stock warning and its authored path on successful V2 loads.
+    let mut warnings = DiagnosticMessages::empty();
+    for (_, model) in models {
+        warnings.extend(DiagnosticMessages::from(
+            weaver_resolver::Error::FailToResolveDefinition(
+                weaver_semconv::Error::UnstableFileFormat {
+                    file_format: "definition/2".to_owned(),
+                    provenance: model.display().to_string(),
+                },
+            ),
+        ));
+    }
+    Ok((registry, warnings))
+}
+
+/// Normalize local V1 source and check the resulting canonical model.
+pub(super) fn check_v1(path: &Path) -> Result<Option<DiagnosticMessages>, DiagnosticMessages> {
+    let LocalDirectory {
+        models,
+        manifest,
+        policy,
+    } = scan(path, false)?;
+    require_models(&models, "V1")?;
+    if manifest.is_some() || policy.is_some() {
+        return Err(cue_error(
+            "CUE V1 directory check does not accept a manifest or policy sidecar",
+        ));
+    }
+    let stage = tempfile::tempdir().map_err(cue_error)?;
+    let temp = stage.path();
+    let inputs = decode_models(temp, &models, "_legacyDirectoryDocuments")?;
+    let staged = normalize_v1(temp, &models, &inputs)?;
+    CueRegistry::snapshot(
+        &[staged],
+        None,
+        &[
+            (
+                "import_v2.cue",
+                include_str!("../../cue-native/import-v2.cue"),
+            ),
+            (
+                "mixed_result.cue",
+                include_str!("../../cue-native/import-mixed-result.cue"),
+            ),
+        ],
+    )?
+    .validate()
+}
+
+struct LocalDirectory {
+    models: Vec<(String, PathBuf)>,
+    manifest: Option<PathBuf>,
+    policy: Option<PathBuf>,
+}
+
+fn scan(path: &Path, require_manifest: bool) -> Result<LocalDirectory, DiagnosticMessages> {
     let mut models = Vec::new();
     let mut manifest = None;
     let mut policy = None;
@@ -84,72 +186,101 @@ pub(super) fn snapshot_local(
             ));
         }
     }
+    Ok(LocalDirectory {
+        models,
+        manifest,
+        policy,
+    })
+}
+
+fn require_models(models: &[(String, PathBuf)], version: &str) -> Result<(), DiagnosticMessages> {
     if models.is_empty() || models.len() > MAX_DEFINITIONS {
         return Err(cue_error(format!(
-            "directory check requires 1 to {MAX_DEFINITIONS} authored V2 definition files"
+            "directory check requires 1 to {MAX_DEFINITIONS} authored {version} definition files"
         )));
     }
-    if require_manifest && manifest.is_none() {
-        return Err(super::Error::PackagingRequiresManifest {
-            registry: path.display().to_string(),
-        }
-        .into());
-    }
-    let stage = tempfile::tempdir().map_err(cue_error)?;
-    let temp = stage.path();
-    let mut inputs = Vec::with_capacity(models.len() + usize::from(manifest.is_some()));
-    for (index, (name, model)) in models.iter().enumerate() {
-        let label = serde_json::to_string(name).map_err(cue_error)?;
-        inputs.push(decode_yaml(
-            temp,
-            model,
-            &format!("definition_{index}"),
-            &["_directoryDefinitions", &label],
-        )?);
-    }
-    if let Some(manifest) = manifest {
-        inputs.push(decode_yaml(
-            temp,
-            &manifest,
-            "manifest",
-            &["_directoryManifests"],
-        )?);
-    }
-    if let Some(authoring_policy) = authoring_policy {
-        super::cue_authoring_policy::check(temp, &inputs, path, authoring_policy)?;
-    }
-    let data_policy = policy
-        .as_deref()
-        .map(|file| isolate_policy(temp, file))
-        .transpose()?;
-    let mut contract = vec![
+    Ok(())
+}
+
+fn decode_models(
+    temp: &Path,
+    models: &[(String, PathBuf)],
+    label: &str,
+) -> Result<Vec<PathBuf>, DiagnosticMessages> {
+    models
+        .iter()
+        .enumerate()
+        .map(|(index, (name, model))| {
+            let basename = serde_json::to_string(name).map_err(cue_error)?;
+            decode_yaml(
+                temp,
+                model,
+                &format!("definition_{index}"),
+                &[label, &basename],
+            )
+        })
+        .collect()
+}
+
+fn normalize_v1(
+    temp: &Path,
+    models: &[(String, PathBuf)],
+    inputs: &[PathBuf],
+) -> Result<PathBuf, DiagnosticMessages> {
+    let mut contract = vec![];
+    for (name, content) in [
         (
-            "import_v2.cue",
-            include_str!("../../cue-native/import-v2.cue"),
+            "legacy_registry.cue",
+            include_str!("../../cue-native/registry.cue"),
         ),
         (
-            "directory_check.cue",
-            include_str!("../../cue-native/directory-check.cue"),
+            "legacy_import.cue",
+            include_str!("../../cue-native/import-mixed.cue"),
         ),
-    ];
-    contract.extend_from_slice(projections);
-    let mut registry = CueRegistry::snapshot(&inputs, data_policy.as_deref(), &contract)?;
-    if let Some(policy) = policy {
-        registry.set_policy_provenance(policy);
+        (
+            "legacy_directory.cue",
+            include_str!("../../cue-native/directory-legacy-stage.cue"),
+        ),
+    ] {
+        let destination = temp.join(name);
+        fs::write(&destination, content).map_err(cue_error)?;
+        contract.push(destination);
     }
-    // Keep the stock warning and its authored path on successful V2 loads.
-    let mut warnings = DiagnosticMessages::empty();
-    for (_, model) in models {
-        warnings.extend(DiagnosticMessages::from(
-            weaver_resolver::Error::FailToResolveDefinition(
-                weaver_semconv::Error::UnstableFileFormat {
-                    file_format: "definition/2".to_owned(),
-                    provenance: model.display().to_string(),
-                },
-            ),
-        ));
-    }
-    Ok((registry, warnings))
+    let paths = models
+        .iter()
+        .map(|(name, path)| (name, path.to_string_lossy()))
+        .collect::<BTreeMap<_, _>>();
+    let paths = serde_json::to_string(&paths).map_err(cue_error)?;
+    let map = temp.join("source_paths.cue");
+    fs::write(
+        &map,
+        format!("package registry\n_legacyDirectoryPaths: {paths}\n"),
+    )
+    .map_err(cue_error)?;
+    contract.push(map);
+
+    // Materialize the validation barrier before any canonical projection.
+    let bytes = run(
+        temp,
+        Command::new("cue")
+            .args(["export", "--out", "json", "-e", "localLegacyStage"])
+            .args(&contract)
+            .args(inputs),
+        "could not normalize authored V1 definitions",
+    )?;
+    let data = temp.join("legacy_stage.json");
+    fs::write(&data, bytes).map_err(cue_error)?;
+    let output = temp.join("legacy_stage.cue");
+    let _ = run(
+        temp,
+        Command::new("cue")
+            .args(["import", "-p", "registry", "-l", "mixedStage:"])
+            .arg(data)
+            .arg("-o")
+            .arg(&output),
+        "could not stage normalized V1 definitions",
+    )?;
+    Ok(output)
 }
 
 fn decode_yaml(

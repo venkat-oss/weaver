@@ -12,7 +12,7 @@ use clap::Args;
 use serde::Deserialize;
 use weaver_common::diagnostic::DiagnosticMessages;
 
-use crate::registry::cue::cue_error;
+use crate::registry::cue::{cue_error, CueRegistry};
 use crate::{DiagnosticArgs, ExitDirectives};
 
 /// Read independently obtained package artifacts. No remote fetch or package
@@ -56,44 +56,18 @@ pub(super) fn command(args: &VerifyDependenciesArgs) -> Result<ExitDirectives, D
         serde_json::from_slice(&fs::read(&args.request).map_err(cue_error)?).map_err(cue_error)?;
     let base = args.request.parent().unwrap_or_else(|| Path::new("."));
     let stage = tempfile::tempdir().map_err(cue_error)?;
-    let mut artifacts = Artifacts {
-        base,
-        stage: stage.path(),
-        seen: BTreeSet::new(),
-        inputs: Vec::new(),
-    };
+    let mut artifacts = Artifacts::new(base, stage.path());
     artifacts.load(&request.root_manifest, "rootManifest")?;
-    let mut rows = String::new();
-    for (i, provider) in request.providers.iter().enumerate() {
-        artifacts.load(&provider.manifest, &format!("manifest{i}"))?;
-        artifacts.load(&provider.wire, &format!("wire{i}"))?;
-        rows.push_str(&format!("{{manifest: _manifest{i}, wire: _wire{i}}},\n"));
-    }
     let symbols = serde_json::to_string(&request.symbols).map_err(cue_error)?;
-    let input = stage.path().join("request.cue");
-    fs::write(
-        &input,
-        format!("package registry\n_cliProviders: [{rows}]\nstagedDependencySymbols: {symbols}\n"),
-    )
-    .map_err(cue_error)?;
-    artifacts.inputs.push(input);
+    artifacts.load_providers(
+        &request.providers,
+        &format!("stagedDependencySymbols: {symbols}"),
+    )?;
     for (file, source) in [
-        (
-            "registry.cue",
-            include_str!("../../cue-native/registry.cue"),
-        ),
-        (
-            "staged_dependency_graph.cue",
-            include_str!("../../cue-native/staged-dependency-graph.cue"),
-        ),
-        (
-            "staged_dependency_payload.cue",
-            include_str!("../../cue-native/staged-dependency-payload.cue"),
-        ),
-        (
-            "verify_dependencies.cue",
-            include_str!("../../cue-native/verify-dependencies.cue"),
-        ),
+        REGISTRY_CONTRACT,
+        STAGED_CONTRACTS[0],
+        STAGED_CONTRACTS[1],
+        STAGED_CONTRACTS[2],
     ] {
         let destination = stage.path().join(file);
         fs::write(&destination, source).map_err(cue_error)?;
@@ -112,6 +86,66 @@ pub(super) fn command(args: &VerifyDependenciesArgs) -> Result<ExitDirectives, D
     })
 }
 
+const REGISTRY_CONTRACT: (&str, &str) = (
+    "registry.cue",
+    include_str!("../../cue-native/registry.cue"),
+);
+const STAGED_CONTRACTS: [(&str, &str); 3] = [
+    (
+        "staged_dependency_graph.cue",
+        include_str!("../../cue-native/staged-dependency-graph.cue"),
+    ),
+    (
+        "staged_dependency_payload.cue",
+        include_str!("../../cue-native/staged-dependency-payload.cue"),
+    ),
+    (
+        "verify_dependencies.cue",
+        include_str!("../../cue-native/verify-dependencies.cue"),
+    ),
+];
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StagedMetricRequest {
+    root_manifest: PathBuf,
+    root_definition: PathBuf,
+    providers: [Provider; 2],
+}
+
+/// Load only explicitly provided, independently obtained artifacts. The
+/// shared CUE contract owns all selection, provenance, and publication shape.
+pub(super) fn staged_metric_snapshot(
+    request: &Path,
+    package_projections: &[(&str, &str)],
+) -> Result<CueRegistry, DiagnosticMessages> {
+    if !fs::symlink_metadata(request).map_err(cue_error)?.is_file() {
+        return Err(cue_error(
+            "expected a regular staged metric request without symlinks",
+        ));
+    }
+    let authored: StagedMetricRequest =
+        serde_json::from_slice(&fs::read(request).map_err(cue_error)?).map_err(cue_error)?;
+    let base = request.parent().unwrap_or_else(|| Path::new("."));
+    let stage = tempfile::tempdir().map_err(cue_error)?;
+    let mut artifacts = Artifacts::new(base, stage.path());
+    artifacts.load(&authored.root_manifest, "stagedRootManifest")?;
+    artifacts.load(&authored.root_definition, "stagedRootDefinition")?;
+    artifacts.load_providers(&authored.providers, "")?;
+
+    let mut projections = STAGED_CONTRACTS.to_vec();
+    projections.extend_from_slice(package_projections);
+    projections.push((
+        "staged_metric_package.cue",
+        include_str!("../../cue-native/staged-metric-package.cue"),
+    ));
+    let snapshot = CueRegistry::snapshot(&artifacts.inputs, None, &projections)?;
+    // Force authored validation and graph safeguards that ordinary package
+    // projection does not reference. Both checks read the same snapshot.
+    let _: serde_json::Value = snapshot.export("stagedMetricPublicationChecks")?;
+    Ok(snapshot)
+}
+
 struct Artifacts<'a> {
     base: &'a Path,
     stage: &'a Path,
@@ -119,7 +153,37 @@ struct Artifacts<'a> {
     inputs: Vec<PathBuf>,
 }
 
-impl Artifacts<'_> {
+impl<'a> Artifacts<'a> {
+    fn new(base: &'a Path, stage: &'a Path) -> Self {
+        Self {
+            base,
+            stage,
+            seen: BTreeSet::new(),
+            inputs: Vec::new(),
+        }
+    }
+
+    fn load_providers(
+        &mut self,
+        providers: &[Provider],
+        symbols: &str,
+    ) -> Result<(), DiagnosticMessages> {
+        let mut rows = String::new();
+        for (i, provider) in providers.iter().enumerate() {
+            self.load(&provider.manifest, &format!("manifest{i}"))?;
+            self.load(&provider.wire, &format!("wire{i}"))?;
+            rows.push_str(&format!("{{manifest: _manifest{i}, wire: _wire{i}}},\n"));
+        }
+        let input = self.stage.join("request.cue");
+        fs::write(
+            &input,
+            format!("package registry\n_cliProviders: [{rows}]\n{symbols}\n"),
+        )
+        .map_err(cue_error)?;
+        self.inputs.push(input);
+        Ok(())
+    }
+
     fn load(&mut self, requested: &Path, name: &str) -> Result<(), DiagnosticMessages> {
         let mut path = self.base.to_path_buf();
         let mut components = requested.components().peekable();

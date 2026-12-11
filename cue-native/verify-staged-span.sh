@@ -23,7 +23,8 @@ scratch=$(mktemp -d -- "$(dirname -- "$output")/.weaver-span-owner.XXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 export CUE_REGISTRY=none CUE_CACHE_DIR="$scratch/cache"
 "$cue" export "$module/registry.cue" "$module/staged-dependency-graph.cue" \
-    "$module/staged-dependency-payload.cue" "$module/staged-span-owner.cue" "$input" \
+    "$module/staged-dependency-payload.cue" "$module/staged-span-owner.cue" \
+    "$module/staged-span-owner-input.cue" "$input" \
     -l _stagedSpanInput: -e stagedSpanOwnerReceipt --out json >"$scratch/report.json"
 # Hard-link in the same filesystem for atomic no-replacement (no race window).
 ln -T -- "$scratch/report.json" "$output"

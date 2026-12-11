@@ -86,3 +86,35 @@ The control stages the exact stock and publisher bytes, checks licenses and
 receipt, and tests denial of dynamic, wrong-machine, and corrupted artifacts
 without creating or altering a destination. This does not qualify a
 CUE-capable musl Weaver binary, Docker, or arm64 execution.
+
+## Opt-in pre-staged container recipe
+
+`cue-native/Containerfile.staged` consumes the complete staged pair as its
+build context. Keep the recipe outside that context. Select the platform
+from the stage receipt, not the builder's architecture. Supply
+`WEAVER_LOCAL_BASE` explicitly as the immutable reference for a locally
+preloaded, trusted base for that platform; it must provide `/bin/sh`.
+Verify the loaded base identity and OS/architecture before building. Use an
+isolated offline builder and refuse missing local inputs rather than pulling.
+Disabling networking for build steps alone does not prevent the builder from
+resolving a missing base from the network. The recipe has no package
+installation, remote frontend, or target execution during image construction.
+
+Use only the six staged files as input: the launcher, receipt, two executables,
+and their two licenses. Their digests must still match the stage receipt; do
+not use a writable shared context after verification. The launcher runs as
+65532:65532 and the installed pair is root-owned. Use a writable `/tmp` tmpfs
+and a separately mounted output directory writable by that UID when running
+with a read-only root. A bare scratch image does not provide the launcher's
+shell. This recipe is not the default Dockerfile or a qualified release.
+
+A lightweight prerequisite smoke is available on an amd64 Linux host with
+the GNU shell and loader paths checked by the script, user/network
+namespaces, and bubblewrap. Append `--namespace-smoke` to the stock staging
+qualification command above. This runs the staged stock launcher and pinned
+CUE as a numeric nonroot user in a minimal read-only root with isolated
+network and writable tmpfs. It verifies that the installation is not
+writable, CUE emits an exact integer larger than 2^53, and a missing runtime
+refuses instead of falling back. This is not an OCI build, Alpine/BusyBox
+test, or CUE-backed Weaver package qualification. The latter still needs a
+real CUE-capable static candidate and the matching locally imported base.

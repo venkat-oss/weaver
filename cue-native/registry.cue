@@ -1170,6 +1170,8 @@ registry: close({
 	association_provider?: #SchemaURL
 	attributes: [string]:              #LocalAttribute
 	attribute_groups: [string & !=""]: #AttributeGroup
+	// Exact V1 private helper reference flags, consumed only by span bindings.
+	legacy_helper_sampling?: [string & !=""]: [string & !=""]: bool
 	metrics: {[string]: #Metric}
 	metric_refinements: [string & !=""]: #MetricRefinement
 	spans: {[string & !=""]: #Span}
@@ -1712,6 +1714,7 @@ _requiredSignals: [string, ...string] & list.Concat([
 	[for id, _ in registry.metrics {id}],
 	[for id, _ in registry.events {id}],
 	[for id, _ in registry.spans {id}],
+	[if _usesVerifiedStagedSpan {_verifiedStagedSpanImport.binding.symbol.id}],
 	[for candidate in _importedMetrics {candidate.name}],
 	_metricSelectorPatterns,
 	_eventSelectorPatterns,
@@ -1983,13 +1986,17 @@ _renameExternalMetrics: {
 #BindGroupUse: {
 	references: [...#ExpandedGroupAttribute]
 	consumer: string
+	preserveSampling: *false | bool
 	value: {
 		for item in references {
 			let attrKey = item.ref
 			(attrKey): {
 				if item.provider_base != _|_ {
 					let base = (#SelectGroupBase & {groupKey: attrKey, input: item.provider_base}).value
-					(#OverlayAttributeUse & {original: base, patch: item}).value
+					(#OverlayAttributeUse & {
+						original: base
+						patch: {for field, val in item if field != "sampling_relevant" || preserveSampling {(field): val}}
+					}).value
 				}
 				if item.provider_base == _|_ && !list.Contains(_declaredAttributeKeys, attrKey) {
 					error("unresolved attribute \(attrKey) used in \(consumer)")
@@ -2003,7 +2010,7 @@ _renameExternalMetrics: {
 					// each use of a shared group. This retains exact CUE values.
 					let sourceBase = json.Unmarshal(json.Marshal(_effectiveAttributes[attrKey]))
 					(#ResolveAttribute & {base: sourceBase, key: attrKey, ref: binding}).value
-					for field, val in item if field == "sampling_relevant" {(field): val}
+					if preserveSampling {for field, val in item if field == "sampling_relevant" {(field): val}}
 				}
 			}
 		}
@@ -2012,6 +2019,19 @@ _renameExternalMetrics: {
 
 // Each pass admits only groups whose direct references were ready in the
 // previous pass. The bounded local lane never expands cyclic definitions.
+_legacyHelperSampling: {
+	for field, tags in registry if field == "legacy_helper_sampling" {tags}
+}
+_legacyHelperSamplingChecks: {
+	for groupID, tags in _legacyHelperSampling {
+		(groupID): {
+			isHelper: registry.attribute_groups[groupID].retain_legacy_catalog & true
+			let refs = [for item in registry.attribute_groups[groupID].attributes
+				for field, key in item if field == "ref" {key}]
+			keys: {for key, _ in tags {(key): true & list.Contains(refs, key)}}
+		}
+	}
+}
 #GroupPass: {
 	previous: {...}
 	_ready: [for id, _ in previous {id}]
@@ -2024,7 +2044,13 @@ _renameExternalMetrics: {
 					consumer: groupID
 					public:   group.visibility == "public"
 					selfExcluded: (#IsExcluded & {input: group}).value
-					entries:   group.attributes
+					entries: [for item in group.attributes {
+						item
+						if _legacyHelperSampling[groupID] != _|_ {
+							for field, key in item if field == "ref"
+							for k, flag in _legacyHelperSampling[groupID] if key == k {sampling_relevant: flag}
+						}
+					}]
 					available: previous
 				}).result
 			}
@@ -2145,19 +2171,24 @@ _semanticMetrics: {
 	consumer:        string
 	excluded:        bool
 	localGroupsOnly: *false | bool
+	preserveSampling: *false | bool
 	// Partition before checking: an unref cannot be used to order-dependent
 	// remove and then re-add a slot through another entry or through a group.
 	_remove: [for item in instructions for key, val in item if key == "unref" {val}]
 	_removeUnique: list.UniqueItems(_remove)
 	let context = consumer
 	let ownExcluded = excluded
-	_patches: (#ExpandEntries & {
+	let wantSampling = preserveSampling
+	_expandedPatches: (#ExpandEntries & {
 		consumer:     context
 		public:       true
 		selfExcluded: ownExcluded
 		available:    _groupsForInclusion
 		entries: [for item in instructions if item.unref == _|_ {item}]
 	}).result.rows
+	_patches: [for item in _expandedPatches {
+		for field, val in item if field != "sampling_relevant" || preserveSampling {(field): val}
+	}]
 	_inheritedKeys: [for key, _ in parent {key}]
 	_patchKeys: [for patch in _patches {patch.ref}]
 	value: {
@@ -2192,6 +2223,7 @@ _semanticMetrics: {
 		(#BindGroupUse & {
 			consumer: context
 			references: [for item in _patches if !list.Contains(_inheritedKeys, item.ref) {item}]
+			preserveSampling: wantSampling
 		}).value
 	}
 }
@@ -2365,7 +2397,7 @@ _semanticSpans: {
 					// Materialize typed expansion rows before binding so repeated
 					// parent/refinement reads do not re-expand each origin.
 					let rows = json.Unmarshal(json.Marshal(expansion.rows))
-					(#BindGroupUse & {references: rows, consumer: spanType}).value
+					(#BindGroupUse & {references: rows, consumer: spanType, preserveSampling: true}).value
 				}
 				for attributeKey, use in span.attributes {
 					(attributeKey): {
@@ -2860,6 +2892,7 @@ _semanticSpanRefinements: {
 							instructions: decl.attributes
 							consumer:     "span.\(id)"
 							excluded:     false
+							preserveSampling: true
 						}).value
 					}
 				}
@@ -3138,6 +3171,21 @@ _semanticSpanRefinements: {
 }
 publication?: #Publication
 
+// Internal boundary for an explicitly checked local staged span publication.
+#VerifiedStagedSpanImport: {
+	graph: #SelectedDependencyGraph
+	binding: #DependencySymbolBinding & {symbol: {kind: "span", namespace: "base"}}
+	let id = binding.symbol.id
+	payload: #ResolvedSpan & {type: id}
+	binding_order: [...string] & list.UniqueItems()
+	explicit_requirement: {requirement_level?: #SignalRequirement}
+	if list.SortStrings(binding_order) != list.SortStrings([for k, _ in payload.attributes {k}]) {
+		error("staged span binding order differs from canonical bindings")
+	}
+}
+_verifiedStagedSpanImport?: #VerifiedStagedSpanImport
+_usesVerifiedStagedSpan: _verifiedStagedSpanImport != _|_
+
 #ResolvedRegistry: {
 	model_version: "weaver.cue/resolved/1"
 	publication?:  #Publication
@@ -3149,6 +3197,7 @@ publication?: #Publication
 	dependency_symbols?: {
 		metrics: [ID=string]: {#DependencySymbolBinding, symbol: {kind: "metric", namespace: "base", id: ID}}
 		events: [ID=string]: {#DependencySymbolBinding, symbol: {kind: "event", namespace: "base", id: ID}}
+		spans?: [ID=string]: {#DependencySymbolBinding, symbol: {kind: "span", namespace: "base", id: ID}}
 	}
 	attributes: {
 		local: [string]: #ResolvedAttributeDefinition
@@ -3160,6 +3209,7 @@ publication?: #Publication
 	external_attribute_groups?: [#SchemaURL]: [string]: [string]: #ResolvedAttributeUse
 	metric_attribute_entries?: [string]: #GroupEntries
 	span_attribute_entries?: [string]: #SpanGroupEntries
+	span_binding_order?: [string]: [...string] & list.UniqueItems()
 	event_attribute_entries?: [string]: #GroupEntries
 	span_link_declarations?: [string]: [...#SpanLink]
 	selected_event_parent?: {
@@ -3240,6 +3290,7 @@ let sourcePublication = publication
 _localEnumKeys: [for key, attr in registry.attributes if attr.type.members != _|_ {key}]
 
 resolvedRegistry: #ResolvedRegistry & {
+	if len(json.Marshal(_legacyHelperSamplingChecks)) == 0 {error("invalid V1 helper sampling metadata")}
 	for renameID, definition in registry.attributes if definition.deprecated != _|_ {
 		(#RenameTarget & {
 			kind:     "Attribute", id: renameID, source: definition
@@ -3335,7 +3386,27 @@ resolvedRegistry: #ResolvedRegistry & {
 	if !_usesMixedRelaySelectors && len([for k, _ in dependencyInputs.mixedRelayCatalogs {k}]) > 0 {
 		error("mixed relay catalogs require matching mixed relay selectors")
 	}
-	if !_pinnedMetricUsesDependencyKernel && !_usesEventSelectors && !_usesMixedRelaySelectors {
+	if _usesVerifiedStagedSpan {
+		if _pinnedMetricUsesDependencyKernel || _usesEventSelectors || _usesMixedRelaySelectors || len(_directDependencyURLs) > 0 {
+			error("staged span publication cannot combine with another dependency lane")
+		}
+		if len(_localDefinitions) + len(_declaredGroupIDs) + len(_semanticMetrics) + len(_metricRefinementIDs) +
+			len(_semanticSpans) + len(_semanticSpanRefinements) + len(_semanticEvents) +
+			len(registry.event_refinements) + len(_semanticEntities) + len(_entityRefinementIDs) > 0 {
+			error("staged span publication accepts import-only authoring")
+		}
+		let staged = _verifiedStagedSpanImport
+		let id = staged.binding.symbol.id
+		publication: schema_url: staged.graph.root_schema_url
+		dependencies: {
+			direct: staged.graph.direct
+			closure: staged.graph.closure
+			observed: staged.graph.observed
+		}
+		dependency_symbols: spans: (id): staged.binding
+		span_binding_order: (id): staged.binding_order
+	}
+	if !_pinnedMetricUsesDependencyKernel && !_usesEventSelectors && !_usesMixedRelaySelectors && !_usesVerifiedStagedSpan {
 		dependencies: {
 			direct:  _attributeOrderedDirect
 			closure: _dependencyURLs
@@ -3400,7 +3471,13 @@ resolvedRegistry: #ResolvedRegistry & {
 		}
 	}
 	metrics:  _semanticMetrics
-	spans:    _semanticSpans
+	spans: {
+		_semanticSpans
+		if _usesVerifiedStagedSpan {
+			let staged = _verifiedStagedSpanImport
+			(staged.binding.symbol.id): staged.payload
+		}
+	}
 	events:   _semanticEvents
 	entities: _semanticEntities
 	if len(json.Marshal(_associationProviderChecks)) > 0 {
@@ -3426,7 +3503,13 @@ resolvedRegistry: #ResolvedRegistry & {
 
 	explicit_requirements: {
 		metrics: _metricSourceRequirements
-		spans: {for id, item in registry.spans {(id): {for k, v in item if k == "requirement_level" {(k): v}}}}
+		spans: {
+			for id, item in registry.spans {(id): {for k, v in item if k == "requirement_level" {(k): v}}}
+			if _usesVerifiedStagedSpan {
+				let staged = _verifiedStagedSpanImport
+				(staged.binding.symbol.id): staged.explicit_requirement
+			}
+		}
 		events: {
 			for name, entry in _mixedRelayEvents {(name): entry.row.explicit_requirement}
 			if _usesEventSelectors && len(json.Marshal(_eventImportChecks)) > 0 {

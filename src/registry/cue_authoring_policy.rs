@@ -100,7 +100,7 @@ pub(super) fn check(
                 "--out",
                 "json",
                 "-e",
-                "{definitions: _directoryDefinitions, findings: directoryBeforeResolutionFindings}",
+                "{definitions: _directoryTypedDefinitions, findings: directoryBeforeResolutionFindings}",
             ])
             .args(&staged)
             .args(inputs),

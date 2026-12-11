@@ -111,6 +111,7 @@ The process exits with a code of 0 if the registry validation is successful.
 * `--cue-file <CUE_FILE>` — Standalone CUE registry source (repeat for multiple files)
 * `--cue-authoring-enum-file <CUE_AUTHORING_ENUM_FILE>` — Check enum member collisions in one authored V2 enum-only YAML definition
 * `--cue-authoring-policy-file <CUE_AUTHORING_POLICY_FILE>` — CUE policy to enforce on raw definitions in a flat local V2 registry
+* `--cue-v1-directory` — Check flat local V1 authored YAML through the V2 CUE model. Requires effective policy skipping; does not change default input routing
 * `--cue-baseline-file <CUE_BASELINE_FILE>` — Separate baseline CUE registry source for span removal checks
 * `--cue-policy-file <CUE_POLICY_FILE>` — CUE policy to enforce after materializing the registry
 * `-p`, `--policy <POLICIES>` — Optional list of policy files or directories to check against the files of the semantic convention registry.  If a directory is provided all `.rego` files in the directory will be loaded
@@ -693,6 +694,7 @@ Packages a semantic convention registry into a self-contained artifact.
 * `-o`, `--output <OUTPUT>` — Path to the directory where the package will be written. [default: output]
 * `--resolved-registry-uri <RESOLVED_REGISTRY_URI>` — URI where the resolved registry artifact will eventually be published. This value is embedded in the publication manifest as `resolved_registry_uri`
 * `--cue-file <CUE_FILE>` — CUE registry source file (repeat for multiple files). Requires CUE on PATH and either a CUE policy file or effective policy skipping
+* `--staged-metric-request <STAGED_METRIC_REQUEST>` — Publish one exact transitive metric from a local authored JSON request. Requires V2, CUE on PATH, and an explicit policy skip
 * `--cue-policy-file <CUE_POLICY_FILE>` — Standalone CUE package policy. Cannot be combined with Rego policies or policy skipping
 * `-p`, `--policy <POLICIES>` — Optional list of policy files or directories to check against the files of the semantic convention registry.  If a directory is provided all `.rego` files in the directory will be loaded
 * `--skip-policies <SKIP_POLICIES>` — Skip the policy checks. A bare `--skip-policies` means `true`; use the `=` form (e.g. `--skip-policies=false`) to override a `.weaver.toml` value from the CLI. [default: false]

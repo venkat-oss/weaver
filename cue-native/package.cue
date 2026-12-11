@@ -236,8 +236,15 @@ _metricRefinementWire: {
 	input: #ResolvedSpan
 	requirement: {requirement_level?: #SignalRequirement}
 	rows: {...}
+	owner?: #SchemaURL
+	ordering: *list.SortStrings([for key, _ in input.attributes {key}]) | ([...string] & list.UniqueItems())
+	let sorted = list.SortStrings([for key, _ in input.attributes {key}])
+	if ordering != _|_ {
+		if list.SortStrings(ordering) != sorted {error("span wire order differs from canonical bindings")}
+	}
 	value: {
 		for k, v in input if !list.Contains(["attributes", "links", "requirement_level", "entity_associations"], k) {(k): v}
+		if owner != _|_ {provenance: source: _dependencyIndices[owner]}
 		for k, v in requirement if k == "requirement_level" {(k): v}
 		for k, refs in input if k == "entity_associations" && len(refs) > 0 {
 			(k): [for association in refs {(#WireAssociation & {input: association}).value}]
@@ -258,7 +265,7 @@ _metricRefinementWire: {
 				},
 			]
 		}
-		let keys = list.SortStrings([for k, _ in input.attributes {k}])
+		let keys = ordering
 		if len(keys) > 0 {
 			attributes: [
 				for key in keys {
@@ -276,6 +283,10 @@ _resolvedSpans: [
 			input:       _publicationSpans[n]
 			requirement: resolvedRegistry.explicit_requirements.spans[n]
 			rows:        _spanUseRows[n]
+			if resolvedRegistry.dependency_symbols.spans[n] != _|_ {
+				owner: resolvedRegistry.dependency_symbols.spans[n].selected_owner
+				ordering: resolvedRegistry.span_binding_order[n]
+			}
 		}).value
 	},
 ]

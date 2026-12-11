@@ -35,6 +35,12 @@ policy, execute or translate Rego, alter `weaver registry check`, or accept a
 directory or imported dependency graph. Its scope is not a claim of stock
 before-resolution parity.
 
+For base spans, select exact authored type names with
+`explicit_span_attribute_requirements: {"my.span": true}`. A policy may
+select metrics, spans, or both. An omitted span binding requirement is
+rejected even though both stock and canonical CUE resolve it to the same
+value as authored `recommended`. Span refinements are outside this rule.
+
 ## Run the same rules in Weaver
 
 ```sh

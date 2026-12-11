@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Use the staged pair as the entire context. Supply a preloaded, trusted
+# Linux base, with /bin/sh, for the same explicitly selected platform.
+ARG WEAVER_LOCAL_BASE
+FROM ${WEAVER_LOCAL_BASE}
+COPY --chown=0:0 . /opt/weaver/
+ENV HOME=/tmp CUE_REGISTRY=none
+USER 65532:65532
+WORKDIR /tmp
+ENTRYPOINT ["/opt/weaver/weaver"]

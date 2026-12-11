@@ -9,7 +9,7 @@ _beforeResolutionConfig: #BeforeResolutionPolicy
 beforeResolutionReport: {
 	phase: "before_resolution"
 	findings: (#CheckBeforeResolution & {
-		source: _beforeResolutionDocuments[0]
+		raw:    _beforeResolutionRawDocuments[0]
 		policy: _beforeResolutionConfig
 	}).findings
 	passed: len(findings) == 0
