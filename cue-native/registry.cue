@@ -317,7 +317,7 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	stability?: {policy_exceptions: [...string]}
 }
 
-#SpanRefinement: {
+#V2SpanRefinement: {
 	brief?:     string
 	note?:      string
 	stability?: #V2SignalStability
@@ -327,6 +327,13 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	name?:        #SpanName
 	attributes?:  #SpanRefinementEntries
 	annotations?: #SpanPolicyAnnotations
+}
+
+// Internal adapter input, not part of the V2 authored source grammar.
+#SpanRefinement: {
+	#V2SpanRefinement
+	legacy_omit_parent_note?: true
+	if legacy_omit_parent_note != _|_ {note?: _|_}
 }
 
 // Keep authored patterns distinct from the parsed name that consumers see.
@@ -2859,7 +2866,8 @@ _semanticSpanRefinements: {
 				declaration: decl
 				resolved: {
 					let metadata = [for k, v in decl if list.Contains(["brief", "note", "stability", "deprecated"], k) if k != "brief" || v != "" {k}]
-					for k, v in base if !list.Contains(["annotations", "name", "attributes"], k) && !list.Contains(metadata, k) {(k): v}
+					for k, v in base if !list.Contains(["annotations", "name", "attributes"], k) && !list.Contains(metadata, k)
+					if k != "note" || decl.legacy_omit_parent_note == _|_ {(k): v}
 					for k, v in decl if list.Contains(metadata, k) {(k): v}
 					if len(mergedAnnotations) > 0 {annotations: mergedAnnotations}
 					attributes: bound

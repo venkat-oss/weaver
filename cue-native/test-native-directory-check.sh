@@ -68,6 +68,29 @@ with tempfile.TemporaryDirectory(prefix="native-directory-policy-") as td:
     # No --v2, --cue-file, policy, or skip flag: qualification in each build.
     assert observed.returncode == 0 and observed.stderr == expected.stderr, observed
 
+    # Split untouched declarations across two files. The second file owns the
+    # references to attributes in the first, so per-file validation is wrong.
+    header = b"file_format: definition/2\n"
+    declarations, _, uses = model.partition(b"attribute_groups:\n")
+    assert uses
+    split = work / "split"
+    split.mkdir()
+    use_file = split / "a usages.yml"
+    use_file.write_bytes(header + b"attribute_groups:\n" + uses)
+    (split / "z-attributes.yaml").write_bytes(declarations)
+    expected_split = run(stock, split)
+    observed_split = run(candidate, split)
+    assert expected_split.returncode == observed_split.returncode == 0, (expected_split, observed_split)
+    # Stock loads files concurrently and can reverse the warning order.
+    def authored_path(row):
+        return row["error"]["FailToResolveDefinition"]["UnstableFileFormat"]["provenance"]
+    stock_warnings = sorted(json.loads(expected_split.stderr), key=authored_path)
+    native_warnings = json.loads(observed_split.stderr)
+    assert sorted(native_warnings, key=authored_path) == stock_warnings
+    assert [authored_path(row) for row in stock_warnings] == [str(use_file), str(split / "z-attributes.yaml")]
+    if mode:
+        assert native_warnings == stock_warnings, native_warnings
+
     before = make("pristine-before")
     (before / "before_resolution_error.rego").write_bytes(rego)
     stock_before = run(stock, before, "--v2")
@@ -128,9 +151,37 @@ with tempfile.TemporaryDirectory(prefix="native-directory-policy-") as td:
     symlink = make("symlink")
     (symlink / "extra.yaml").symlink_to(plain / "test.yaml")
     expect_error(run(candidate, symlink), "requires regular files")
-    extra_model = make("multi-file")
-    (extra_model / "also.yml").write_bytes(model)
-    expect_error(run(candidate, extra_model), "exactly one authored V2 definition")
+    duplicate_model = make("multi-file-duplicate")
+    (duplicate_model / "also.yml").write_bytes(model)
+    # Equal declarations still collide by identity before map materialization.
+    expect_error(run(candidate, duplicate_model), "_attributeKeys")
+
+    malformed = split / "broken.yaml"
+    malformed.write_bytes(header + b"unknown_top_level_member: true\n")
+    expect_error(run(candidate, split), "broken.yaml")
+    malformed.write_bytes(header + b"---\n" + header)
+    expect_error(run(candidate, split), "broken.yaml")
+    malformed.unlink()
+
+    too_many = work / "too-many"
+    too_many.mkdir()
+    for index in range(33):
+        (too_many / f"{index}.yaml").write_bytes(header)
+    expect_error(run(candidate, too_many), "requires 1 to 32 authored V2 definition files")
+    empty = work / "empty"
+    empty.mkdir()
+    expect_error(run(candidate, empty), "requires 1 to 32 authored V2 definition files")
+
+    valid_model = use_file.read_bytes()
+    use_file.write_bytes(valid_model.replace(b"A count of something.", b"A count of something"))
+    (split / "registry-policy.cue").write_bytes(policy.read_bytes())
+    denied = run(candidate, split)
+    finding, = [row["error"] for row in json.loads(denied.stderr)]
+    assert denied.returncode == 1 and finding["violation"]["signal_name"] == "my.metric", denied
+    assert finding["provenance"] == str(split / "registry-policy.cue"), denied
+    use_file.write_bytes(valid_model)
+    policy_accepted = run(candidate, split)
+    assert policy_accepted.returncode == 0 and policy_accepted.stderr == observed_split.stderr, policy_accepted
 
     unsupported = make("unsupported-policy")
     (unsupported / policy.name).write_text('package rules\npackagePolicy: metric_brief_period: true\n'

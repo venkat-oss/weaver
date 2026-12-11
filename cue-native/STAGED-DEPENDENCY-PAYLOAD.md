@@ -46,3 +46,31 @@ or unwitnessed original explicit requirements fails before output. Older
 manifest/2.0 artifacts whose transitive claims lack independently witnessed
 direct edges remain unsupported. These boundaries are explicit rather than
 silently treating incomplete evidence as an empty graph or ignored payload.
+
+## Local CLI readback
+
+`weaver registry verify-dependencies --request request.json` reads local artifacts
+and prints the verified staged payload as JSON. This is opt-in and does not
+change `registry package`, follow manifest URIs, or fetch missing artifacts.
+The request is JSON:
+
+```json
+{
+  "root_manifest": "root/manifest.yaml",
+  "providers": [
+    {"manifest": "base/manifest.yaml", "wire": "base/resolved.yaml"},
+    {"manifest": "relay/manifest.yaml", "wire": "relay/resolved.yaml"}
+  ],
+  "symbols": [{"kind": "metric", "namespace": "base", "id": "base.uptime"}]
+}
+```
+
+Include a provider pair for every owner in the observed original closure,
+even when a newer version wins. Paths are relative to the request directory;
+repeated artifact paths, nonregular artifacts, parent traversal and symlinks
+along those relative paths are rejected. Manifest authored direct edges and
+wire physical closure order are read separately from the actual snapshot
+bytes. The request names exact base metrics and spans, not wildcards or
+refinement IDs. The adapter writes no package files and prints no JSON on
+failure. It verifies graph/payload consistency rather than authenticating the
+publisher; the caller is responsible for obtaining trusted artifacts.

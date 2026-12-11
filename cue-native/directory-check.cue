@@ -2,10 +2,20 @@
 
 package registry
 
-// Decode as a one-element list to prevent YAML multi-document inputs from
-// being combined or silently narrowed to the first document.
-_directoryDefinitions: [#V2Source]
-source: _directoryDefinitions[0]
+import "list"
+
+// Keep each file's original basename in errors and require exactly one typed
+// document per file. Build a single declaration stream before resolving any
+// references; merging the resolved maps would mask equivalent duplicates.
+_directoryDefinitions: [string]: [#V2Source]
+_directoryFiles: list.SortStrings([for path, _ in _directoryDefinitions {path}])
+source: {
+	file_format: "definition/2"
+	for field in ["attributes", "attribute_groups", "metrics", "spans", "events", "entities",
+		"metric_refinements", "event_refinements", "span_refinements", "entity_refinements"] {
+		(field): list.Concat([for path in _directoryFiles {_directoryDefinitions[path][0][field]}])
+	}
+}
 
 _directoryManifests?: [{
 	file_format:  "definition_manifest/2.0"

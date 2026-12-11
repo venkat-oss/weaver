@@ -10,11 +10,12 @@ use crate::registry::cue::{cue_error, CueRegistry};
 use weaver_common::diagnostic::DiagnosticMessages;
 
 const SOURCE_POLICY: &str = "registry-policy.cue";
+const MAX_DEFINITIONS: usize = 32;
 
 /// Consume a flat directory in which every entry is accounted for. Never open
 /// a registry archive, use an external resolver, or fall back to Rego here.
 pub(super) fn check(path: &Path) -> Result<Option<DiagnosticMessages>, DiagnosticMessages> {
-    let mut model = None;
+    let mut models = Vec::new();
     let mut manifest = None;
     let mut policy = None;
     if !fs::symlink_metadata(path).map_err(cue_error)?.is_dir() {
@@ -44,7 +45,10 @@ pub(super) fn check(path: &Path) -> Result<Option<DiagnosticMessages>, Diagnosti
                     candidate.display()
                 )))
             }
-            Some(name) if name.ends_with(".yaml") || name.ends_with(".yml") => &mut model,
+            Some(name) if name.ends_with(".yaml") || name.ends_with(".yml") => {
+                models.push((name.to_owned(), candidate));
+                continue;
+            }
             _ => {
                 return Err(cue_error(format!(
                     "unsupported local directory check entry: {}",
@@ -54,26 +58,33 @@ pub(super) fn check(path: &Path) -> Result<Option<DiagnosticMessages>, Diagnosti
         };
         if slot.replace(candidate).is_some() {
             return Err(cue_error(
-                "directory check supports exactly one authored V2 definition and at most one manifest",
+                "directory check supports at most one manifest and one CUE policy",
             ));
         }
     }
-    let model =
-        model.ok_or_else(|| cue_error("expected one authored V2 definition in directory"))?;
+    if models.is_empty() || models.len() > MAX_DEFINITIONS {
+        return Err(cue_error(format!(
+            "directory check requires 1 to {MAX_DEFINITIONS} authored V2 definition files"
+        )));
+    }
     let stage = tempfile::tempdir().map_err(cue_error)?;
     let temp = stage.path();
-    let mut inputs = vec![decode_yaml(
-        temp,
-        &model,
-        "definition",
-        "_directoryDefinitions",
-    )?];
+    let mut inputs = Vec::with_capacity(models.len() + usize::from(manifest.is_some()));
+    for (index, (name, model)) in models.iter().enumerate() {
+        let label = serde_json::to_string(name).map_err(cue_error)?;
+        inputs.push(decode_yaml(
+            temp,
+            model,
+            &format!("definition_{index}"),
+            &["_directoryDefinitions", &label],
+        )?);
+    }
     if let Some(manifest) = manifest {
         inputs.push(decode_yaml(
             temp,
             &manifest,
             "manifest",
-            "_directoryManifests",
+            &["_directoryManifests"],
         )?);
     }
     let data_policy = policy
@@ -99,12 +110,17 @@ pub(super) fn check(path: &Path) -> Result<Option<DiagnosticMessages>, Diagnosti
     }
     let extra = registry.validate()?;
     // Keep the stock warning and its authored path on successful V2 loads.
-    let mut warnings = DiagnosticMessages::from(weaver_resolver::Error::FailToResolveDefinition(
-        weaver_semconv::Error::UnstableFileFormat {
-            file_format: "definition/2".to_owned(),
-            provenance: model.display().to_string(),
-        },
-    ));
+    let mut warnings = DiagnosticMessages::empty();
+    for (_, model) in models {
+        warnings.extend(DiagnosticMessages::from(
+            weaver_resolver::Error::FailToResolveDefinition(
+                weaver_semconv::Error::UnstableFileFormat {
+                    file_format: "definition/2".to_owned(),
+                    provenance: model.display().to_string(),
+                },
+            ),
+        ));
+    }
     if let Some(extra) = extra {
         warnings.extend(extra);
     }
@@ -115,30 +131,30 @@ fn decode_yaml(
     temp: &Path,
     path: &Path,
     stem: &str,
-    field: &str,
+    labels: &[&str],
 ) -> Result<PathBuf, DiagnosticMessages> {
-    let bytes = fs::read(path).map_err(cue_error)?;
+    let bytes = fs::read(path).map_err(|err| cue_error(format!("{}: {err}", path.display())))?;
     // Only a key/tag preflight; CUE receives the original file bytes, not
     // a serde round trip that could change numeric or authored values.
     let mut options = serde_saphyr::Options::default();
     options.duplicate_keys = serde_saphyr::DuplicateKeyPolicy::Error;
     options.merge_keys = serde_saphyr::MergeKeyPolicy::Error;
     options.reject_unsupported_tags = true;
-    let _: serde_json::Value =
-        serde_saphyr::from_slice_with_options(&bytes, options).map_err(cue_error)?;
+    let _: serde_json::Value = serde_saphyr::from_slice_with_options(&bytes, options)
+        .map_err(|err| cue_error(format!("{}: {err}", path.display())))?;
     let source = temp.join(format!("{stem}.yaml"));
     let output = temp.join(format!("{stem}.cue"));
     fs::write(&source, bytes).map_err(cue_error)?;
+    let mut command = Command::new("cue");
+    let _ = command.args(["import", "-p", "registry", "--list"]);
+    for label in labels {
+        let _ = command.args(["-l", &format!("{label}:")]);
+    }
+    let _ = command.arg("yaml:").arg(source).arg("-o").arg(&output);
     let _ = run(
         temp,
-        Command::new("cue")
-            .args(["import", "-p", "registry", "--list", "-l"])
-            .arg(format!("{field}:"))
-            .arg("yaml:")
-            .arg(source)
-            .arg("-o")
-            .arg(&output),
-        "could not decode directory YAML",
+        &mut command,
+        &format!("could not decode directory YAML {}", path.display()),
     )?;
     Ok(output)
 }

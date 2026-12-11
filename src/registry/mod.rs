@@ -49,6 +49,7 @@ mod resolve;
 mod search;
 mod stats;
 mod update_markdown;
+mod verify_dependencies;
 
 /// Errors emitted by the `registry` sub-commands
 #[derive(thiserror::Error, Debug, Serialize, Diagnostic)]
@@ -206,6 +207,9 @@ pub enum RegistrySubCommand {
     /// Packages a semantic convention registry into a self-contained artifact.
     #[clap(verbatim_doc_comment)]
     Package(RegistryPackageArgs),
+
+    /// Verify named base metric/span payloads from staged local dependency packages using CUE.
+    VerifyDependencies(verify_dependencies::VerifyDependenciesArgs),
 }
 
 /// Set of parameters used to specify a semantic convention registry.
@@ -464,6 +468,7 @@ impl RegistrySubCommand {
             Self::Mcp(args) => &args.diagnostic,
             Self::Infer(args) => &args.diagnostic,
             Self::Package(args) => &args.diagnostic,
+            Self::VerifyDependencies(args) => &args.diagnostic,
         }
     }
 }
@@ -495,6 +500,7 @@ pub fn semconv_registry(
         RegistrySubCommand::Mcp(args) => mcp::command(args, cfg, vdir_loader),
         RegistrySubCommand::Infer(args) => infer::command(args, cfg, vdir_loader),
         RegistrySubCommand::Package(args) => package::command(args, cfg, vdir_loader),
+        RegistrySubCommand::VerifyDependencies(args) => verify_dependencies::command(args),
     };
     CmdResult::new(result, diagnostic)
 }

@@ -19,6 +19,7 @@ This document contains the help content for the `weaver` command-line program.
 * [`weaver registry mcp`↴](#weaver-registry-mcp)
 * [`weaver registry infer`↴](#weaver-registry-infer)
 * [`weaver registry package`↴](#weaver-registry-package)
+* [`weaver registry verify-dependencies`↴](#weaver-registry-verify-dependencies)
 * [`weaver diagnostic`↴](#weaver-diagnostic)
 * [`weaver diagnostic init`↴](#weaver-diagnostic-init)
 * [`weaver completion`↴](#weaver-completion)
@@ -71,6 +72,7 @@ Please use 'weaver registry generate' or 'weaver registry package' instead.
 * `mcp` — Run an MCP (Model Context Protocol) server for the semantic convention registry.
 * `infer` — Generates a schema file by inferring the schema from a OTLP message.
 * `package` — Packages a semantic convention registry into a self-contained artifact.
+* `verify-dependencies` — Verify named base metric/span payloads from staged local dependency packages using CUE
 
 
 
@@ -701,6 +703,24 @@ Packages a semantic convention registry into a self-contained artifact.
   Possible values: `true`, `false`
 
 * `--policy-timeout <DURATION>` — Maximum wall-clock execution duration for Rego policy evaluation. Accepts duration strings (e.g. `30s`, `500ms`, `2m`), integer seconds, or `unlimited` / `0` to disable. [default: 30s]
+* `--diagnostic-format <DIAGNOSTIC_FORMAT>` — Format used to render the diagnostic messages. Predefined formats are: ansi, json, gh_workflow_command. [default: ansi]
+* `--diagnostic-template <DIAGNOSTIC_TEMPLATE>` — Path to the directory where the diagnostic templates are located. [default: diagnostic_templates]
+* `--diagnostic-stdout <DIAGNOSTIC_STDOUT>` — Send the output to stdout instead of stderr. [default: false]
+
+  Possible values: `true`, `false`
+
+
+
+
+## `weaver registry verify-dependencies`
+
+Verify named base metric/span payloads from staged local dependency packages using CUE
+
+**Usage:** `weaver registry verify-dependencies [OPTIONS] --request <REQUEST>`
+
+###### **Options:**
+
+* `--request <REQUEST>` — JSON request with root_manifest, providers, and symbols. Artifact paths are relative to the request directory
 * `--diagnostic-format <DIAGNOSTIC_FORMAT>` — Format used to render the diagnostic messages. Predefined formats are: ansi, json, gh_workflow_command. [default: ansi]
 * `--diagnostic-template <DIAGNOSTIC_TEMPLATE>` — Path to the directory where the diagnostic templates are located. [default: diagnostic_templates]
 * `--diagnostic-stdout <DIAGNOSTIC_STDOUT>` — Send the output to stdout instead of stderr. [default: false]

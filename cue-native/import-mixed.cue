@@ -444,6 +444,52 @@ if len(_legacyPrivateHelpers) > 0 && !_mixedRetainsAuthoredSources {
 	}
 }
 
+// V1 identifies same-kind extends by the exact authored parent group ID.
+// The result is a refinement, not another base span or a private helper.
+_legacySpans: {
+	for input in _mixedInputs
+	for field, groups in input.definition if field == "groups"
+	for i, group in groups if group.type == "span" {
+		(group.id): input.validated.groups[i]
+	}
+}
+_legacySpanIDs: [for id, _ in _legacySpans {id}]
+#LegacyIsSpanRefinement: {
+	span: {...}
+	parents: [for field, value in span if field == "extends" {value}]
+	value: len([for id in parents if list.Contains(_legacySpanIDs, id) {id}]) > 0
+}
+_legacySpanRefinements: {
+	for rawID, candidate in _legacySpans if (#LegacyIsSpanRefinement & {span: candidate}).value {
+		let parent = _legacySpans[candidate.extends]
+		(rawID): {
+			if (#LegacyIsSpanRefinement & {span: parent}).value {
+				error("nested or cyclic V1 same-kind span extension is not supported: \(rawID)")
+			}
+
+			// The V2 base-refinement contract inherits kind, explicit signal
+			// requirement, and unpatched metadata. Refuse legacy shapes
+			// requiring a different override rather than dropping data.
+			if candidate.span_kind != parent.span_kind {
+				error("V1 span refinement changes the parent kind: \(rawID)")
+			}
+			if candidate.requirement_level != _|_ || parent.requirement_level != _|_ {
+				error("explicit V1 same-kind span signal requirement is not supported: \(rawID)")
+			}
+			id:  rawID
+			ref: strings.TrimPrefix(parent.id, "span.")
+			name: {for k, v in candidate if k == "name" {note: v}}
+			for k, v in candidate if k == "brief" || k == "stability" || k == "note" {(k): v}
+			let entries = [for k, attrs in candidate if k == "attributes" for entry in attrs {entry}]
+			let keys = [for entry in entries {entry.ref}]
+			if !list.UniqueItems(keys) {
+				error("duplicate V1 span refinement attribute reference: \(rawID)")
+			}
+			attributes: entries
+		}
+	}
+}
+
 // Share the checked parent projection between normalization and the stage
 // witness. Runtime list concatenation alone can hide an inner CUE error.
 _legacyParentInclusions: {
@@ -460,7 +506,8 @@ _normalizedSources: [
 			entities: []
 			metrics: input.validated.metrics
 			spans:   input.validated.spans
-			events:  input.validated.events
+			span_refinements: []
+			events: input.validated.events
 		}
 		if !list.Contains(input.versions, "definition/2") {
 			let file = input.validated
@@ -534,7 +581,8 @@ _normalizedSources: [
 				},
 			]
 			spans: [
-				for i, group in file.groups if group.type == "span" {
+				for i, group in file.groups if group.type == "span"
+				if !(#LegacyIsSpanRefinement & {span: group}).value {
 					// Strip only the leading legacy namespace. A string V1
 					// name documents naming; braces there are not templates.
 					type: strings.TrimPrefix(group.id, "span.")
@@ -545,6 +593,10 @@ _normalizedSources: [
 						attributes: group.attributes
 					}
 				},
+			]
+			span_refinements: [
+				for group in file.groups if group.type == "span"
+				if (#LegacyIsSpanRefinement & {span: group}).value {_legacySpanRefinements[group.id]},
 			]
 			events: [
 				for i, group in file.groups if group.type == "event" {
@@ -563,7 +615,7 @@ _normalizedSources: [
 // projection would silently coalesce identical declarations across files.
 _normalizedDefinition: {
 	file_format: "definition/2"
-	for field in ["attributes", "attribute_groups", "entities", "metrics", "spans", "events"] {
+	for field in ["attributes", "attribute_groups", "entities", "metrics", "spans", "span_refinements", "events"] {
 		(field): list.Concat([for entry in _normalizedSources {entry[field]}])
 	}
 }
@@ -571,9 +623,15 @@ _normalizedDefinition: {
 // The mixed V1 ingress carries ordered inherited bindings into the shared
 // resolver. The ordinary V2 source grammar is not widened by this adapter.
 _legacyRegistryOverlays: {
+	// Unlike a V2 authoring refinement, an absent note in the V1 child
+	// must not copy the parent's authored note into the wire refinement.
+	for _, span in _legacySpanRefinements if span.note == _|_ {
+		span_refinements: (span.id): legacy_omit_parent_note: true
+	}
 	for input in _mixedInputs
 	for field, groups in input.definition if field == "groups"
 	for i, original in groups if original.type == "span" || original.type == "event"
+	if !(#LegacyIsSpanRefinement & {span: original}).value || original.type != "span"
 	if (#LegacyNeedsOrderedSignalEntries & {signal: original}).value {
 		let originalSignal = input.validated.groups[i]
 		let entries = (#LegacyPrivateSignalEntries & {signal: original}).value
@@ -596,6 +654,7 @@ mixedStage: {
 		paths:                _mixedPaths
 		group_ids:            _legacyIDs
 		public_parent_checks: _legacyParentInclusions
+		span_parent_checks:   _legacySpanRefinements
 		document_counts: [for input in _mixedInputs {input.document_count}]
 		documents: [for input in _mixedInputs {input.validated}]
 		losses: _mixedLosses

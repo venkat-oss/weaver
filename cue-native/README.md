@@ -3,6 +3,13 @@
 [Shared CUE registry model](MODEL.md): the resolved contract behind
 publication, docs, checks, stats, and comparisons.
 
+For an offline Linux installation, see [installing the paired Weaver and CUE
+runtime](LINUX-RUNTIME-INSTALL.md). The [staged dependency CLI](STAGED-DEPENDENCY-PAYLOAD.md#local-cli-readback)
+verifies named metric and span payloads from explicit local artifacts. The
+[historical wire witness](PUBLISHED-DEPENDENCY-WITNESS.md) is a separate
+readback, not a declaration or selection. For V2 source checks that must
+run before defaults, see the [explicit authoring policy](BEFORE-RESOLUTION-POLICY.md).
+
 Author a metric and reusable attribute definitions directly in CUE, check them,
 and emit instrumentation-oriented JSON with the CUE CLI:
 

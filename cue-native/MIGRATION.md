@@ -24,6 +24,7 @@ their semantic-convention decisions to CUE where they actually consume them.
 | `weaver registry mcp` | Partial; Rust protocol | Local CUE package backs read-only stdio browse/search; registry switching and live checking stay out of this lane. |
 | `weaver registry infer` | Partial; Rust sample collection | Explicit CUE output validates the exact inferred proposal before writing, distinct from authoritative definitions. Default YAML is unchanged; wider telemetry shapes remain. |
 | `weaver registry package` | Partial | Pinned CUE v2 dependency, signal, override, provenance, and exact published event-parent fixtures. General graphs, other imports, rich attributes, and ordinary default policy selection remain. |
+| `weaver registry verify-dependencies` | Scoped CUE readback | Checks named base metric/span payloads from explicit local staged package artifacts; does not resolve missing dependencies or generate a package. |
 | `weaver diagnostic` | Partial | Built-in lowercase JSON, GitHub workflow commands, and ANSI for object-valued policy context do not use templates. Non-object ANSI policy context, custom templates, and other formats remain. |
 | `weaver diagnostic init` | Rust host, optional legacy assets | Stock and default extract identical legacy assets. The Jinja-free profile omits them and refuses extraction without writing; built-in diagnostics stay available. |
 | `weaver completion` | Rust host | Regenerate and verify against the final command surface. |
@@ -41,8 +42,10 @@ type invariant. External Rego policies and wider default selection are
 separate migration work.
 
 In a build without Rego, ordinary `registry check -r DIR` can check a
-flat local directory containing one V2 YAML definition, an optional
-dependency-free V2 manifest, and an optional `registry-policy.cue`.
+flat local directory containing one to 32 V2 YAML definition files, an
+optional dependency-free V2 manifest, and an optional `registry-policy.cue`.
+Files are decoded separately, then resolved as one declaration stream so
+cross-file references work and duplicate declarations are still rejected.
 The policy must export only a `packagePolicy` object; it cannot supply
 registry data. The default legacy build retains its old route. This
 does not replace arbitrary authored Rego, archives, dependency graphs,
@@ -67,7 +70,10 @@ both branches; direct manifest order remains distinct from the wire closure. Gen
 dependency discovery and graph shapes remain open. The
 [staged payload binder](STAGED-DEPENDENCY-PAYLOAD.md) now reads exact metric
 and span payloads from independently witnessed original and selected owners.
-It does not load dependencies or re-export a production CLI package.
+The bounded local CLI readback loads explicitly supplied files; it does not
+fetch dependencies or re-export a production package. Separately, the
+[published witness](PUBLISHED-DEPENDENCY-WITNESS.md) checks historical wire
+ownership without turning it into an authored manifest edge.
 The mixed YAML importer
 normalizes supported local V1/V2 attributes, metrics, base spans, named events,
 and V1 base entities with local attribute references through the same CUE
@@ -97,8 +103,13 @@ V1 reference-only private attribute groups can supply inherited metric,
 span, and event bindings through the same ordered CUE group resolver.
 The private group itself is never published; its catalog variants retain
 their semantic values even when not referenced by a published signal.
-Unmodified CLI/process/error files qualify real span inheritance. This
-does not implement same-kind span inheritance or public-to-private extends.
+Unmodified CLI/process/error files qualify real private-helper inheritance.
+A direct local V1 span extending another span can import as a refinement
+with exact parent and child IDs, inherited binding requirements and sampling,
+and child-specific names and notes. This covers one edge, unchanged kind,
+and no explicit signal requirement. The locked small case matches both stock
+base and refinement wire data. Full GenAI scale, nested span inheritance,
+and public-to-private extends remain unqualified.
 For scoped V1 metric, span, and event bindings, an authored brief override
 changes the consumer, not the shared attribute definition. The nearest
 override wins and unchanged sibling consumers retain their briefs. Untouched

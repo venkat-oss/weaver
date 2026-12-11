@@ -97,7 +97,7 @@ import "list"
 }
 
 #SourceSpanRefinement: {
-	#SpanRefinement
+	#V2SpanRefinement
 	id: string & !=""
 }
 
