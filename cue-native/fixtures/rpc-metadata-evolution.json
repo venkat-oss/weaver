@@ -1,0 +1,136 @@
+{
+  "fixture_version": "weaver.cue/rpc-metadata-source-excerpts/1",
+  "attribution": "OpenTelemetry Authors",
+  "license": "Apache-2.0",
+  "sources": {
+    "baseline": {
+      "original_url": "https://github.com/open-telemetry/semantic-conventions/blob/v1.38.0/model/rpc/registry.yaml",
+      "license_url": "https://github.com/open-telemetry/semantic-conventions/blob/v1.38.0/LICENSE",
+      "original_sha256": "c71c2b0ebd3b0141bb81d70ac1a64b6189bb6e3b2479ee8b37a98d5d4d84bab2",
+      "rows": [
+        {
+          "sha256": "8fe5bb043cf8f179bf284b0cae23458125bebd8a5cf1ecff47274745a073cdc8",
+          "value": {
+            "id": "rpc.connect_rpc.request.metadata",
+            "type": "template[string[]]",
+            "stability": "development",
+            "brief": "Connect request metadata, `<key>` being the normalized Connect Metadata key (lowercase), the value being the metadata values.\n",
+            "note": "Instrumentations SHOULD require an explicit configuration of which metadata values are to be captured.\nIncluding all request metadata values can be a security risk - explicit configuration helps avoid leaking sensitive information.\n\nFor example, a property `my-custom-key` with value `[\"1.2.3.4\", \"1.2.3.5\"]` SHOULD be recorded as\nthe `rpc.connect_rpc.request.metadata.my-custom-key` attribute with value `[\"1.2.3.4\", \"1.2.3.5\"]`\n",
+            "examples": [
+              [
+                "1.2.3.4",
+                "1.2.3.5"
+              ]
+            ]
+          }
+        },
+        {
+          "sha256": "6cddf24d4b3addc7a074727745fb46ba2622f374c2c0d9c6a5824a122204c55e",
+          "value": {
+            "id": "rpc.grpc.request.metadata",
+            "type": "template[string[]]",
+            "stability": "development",
+            "brief": "gRPC request metadata, `<key>` being the normalized gRPC Metadata key (lowercase), the value being the metadata values.\n",
+            "note": "Instrumentations SHOULD require an explicit configuration of which metadata values are to be captured.\nIncluding all request metadata values can be a security risk - explicit configuration helps avoid leaking sensitive information.\n\nFor example, a property `my-custom-key` with value `[\"1.2.3.4\", \"1.2.3.5\"]` SHOULD be recorded as\n`rpc.grpc.request.metadata.my-custom-key` attribute with value `[\"1.2.3.4\", \"1.2.3.5\"]`\n",
+            "examples": [
+              [
+                "1.2.3.4",
+                "1.2.3.5"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    "head": {
+      "original_url": "https://github.com/open-telemetry/semantic-conventions/blob/v1.39.0/model/rpc/registry.yaml",
+      "license_url": "https://github.com/open-telemetry/semantic-conventions/blob/v1.39.0/LICENSE",
+      "original_sha256": "76501fe68e812cc6b8f40810e58118ce8d9c1655ae30e72f3185264150d3eb74",
+      "rows": [
+        {
+          "sha256": "aa5f309dc6b7a270d9b80babf7f8d20c26135f313a7925ab7da02f7ef68f97f8",
+          "value": {
+            "id": "rpc.request.metadata",
+            "type": "template[string[]]",
+            "stability": "development",
+            "brief": "RPC request metadata, `<key>` being the normalized RPC metadata key (lowercase), the value being the metadata values.\n",
+            "note": "Instrumentations SHOULD require an explicit configuration of which metadata values are to be captured.\nIncluding all request metadata values can be a security risk - explicit configuration helps avoid leaking sensitive information.\n\nFor example, a property `my-custom-key` with value `[\"1.2.3.4\", \"1.2.3.5\"]` SHOULD be recorded as\n`rpc.request.metadata.my-custom-key` attribute with value `[\"1.2.3.4\", \"1.2.3.5\"]`\n",
+            "examples": [
+              [
+                "1.2.3.4",
+                "1.2.3.5"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    "retired": {
+      "original_url": "https://github.com/open-telemetry/semantic-conventions/blob/v1.39.0/model/rpc/deprecated/registry-deprecated.yaml",
+      "license_url": "https://github.com/open-telemetry/semantic-conventions/blob/v1.39.0/LICENSE",
+      "original_sha256": "3d48dc9cde50eca21c5e7ee10332c3e78118ed671dd811f1779b7f37497ea06b",
+      "rows": [
+        {
+          "sha256": "cee99403331d5496ec74623e6a6dbc74659980605b59b7105f2ca73175ce88d4",
+          "value": {
+            "id": "rpc.connect_rpc.request.metadata",
+            "type": "template[string[]]",
+            "stability": "development",
+            "brief": "Deprecated, use `rpc.request.metadata` instead.\n",
+            "deprecated": {
+              "reason": "renamed",
+              "renamed_to": "rpc.request.metadata"
+            },
+            "examples": [
+              [
+                "1.2.3.4",
+                "1.2.3.5"
+              ]
+            ]
+          }
+        },
+        {
+          "sha256": "a3254228881ece7d5940e1349cbe11e77ddf148a0cd81dd6b13a0b15dfb8c54a",
+          "value": {
+            "id": "rpc.grpc.request.metadata",
+            "type": "template[string[]]",
+            "stability": "development",
+            "brief": "Deprecated, use `rpc.request.metadata` instead.\n",
+            "examples": [
+              [
+                "1.2.3.4",
+                "1.2.3.5"
+              ]
+            ],
+            "deprecated": {
+              "reason": "renamed",
+              "renamed_to": "rpc.request.metadata"
+            }
+          }
+        }
+      ]
+    },
+    "schema": {
+      "original_url": "https://github.com/open-telemetry/semantic-conventions/blob/v1.39.0/schemas/1.39.0",
+      "license_url": "https://github.com/open-telemetry/semantic-conventions/blob/v1.39.0/LICENSE",
+      "original_sha256": "b6f76bce2155c888736aeb5065f798ed12047671cbc99551eeafb43231500481",
+      "rows": [
+        {
+          "sha256": "03f226f7a7a7db58004226d4dff41a129648b5b9101f500ea1669920335a70c5",
+          "value": {
+            "from": "rpc.connect_rpc.request.metadata",
+            "to": "rpc.request.metadata"
+          }
+        },
+        {
+          "sha256": "f3d10eea450aebefe73fdcb3c0c572b18a2792a0f6ed503e513b7cd1f63bca1f",
+          "value": {
+            "from": "rpc.grpc.request.metadata",
+            "to": "rpc.request.metadata"
+          }
+        }
+      ],
+      "schema_url": "https://opentelemetry.io/schemas/1.39.0"
+    }
+  }
+}

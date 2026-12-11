@@ -267,6 +267,7 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	// V1 packages retain catalog variants from private inheritance helpers
 	// even when no public signal binds that intermediate projection.
 	retain_legacy_catalog?: true
+	legacy_clear_binding_notes?: [string & !=""]: true
 } | {
 	visibility: "public"
 	attributes: *[] | #GroupEntries
@@ -1177,7 +1178,7 @@ registry: close({
 	attributes: [string]:              #LocalAttribute
 	attribute_groups: [string & !=""]: #AttributeGroup
 	// Exact V1 private helper reference flags, consumed only by span bindings.
-	legacy_helper_sampling?: [string & !=""]: [string & !=""]: bool
+	legacy_helper_sampling?: [string & !=""]: [string & !=""]:                      bool
 	legacy_helper_replace_attribute_annotations?: [string & !=""]: [string & !=""]: #AttributeUseAnnotations
 	metrics: {[string]: #Metric}
 	metric_refinements: [string & !=""]: #MetricRefinement
@@ -2007,8 +2008,21 @@ _renameExternalMetrics: {
 
 #BindGroupUse: {
 	references: [...#ExpandedGroupAttribute]
-	consumer: string
+	consumer:         string
 	preserveSampling: *false | bool
+	clearLegacyNotes: [string]: true
+	for key, _ in clearLegacyNotes {
+		let rows = [for item in references if item.ref == key {item}]
+		if len(rows) != 1 {error("V1 note clear requires a bound local reference: \(consumer)/\(key)")}
+		if len(rows) == 1 {
+			if rows[0].provider_base != _|_ || rows[0].note == _|_ {
+				error("V1 note clear requires an explicitly empty local note: \(consumer)/\(key)")
+			}
+			if rows[0].note != _|_ && rows[0].note != "" {
+				error("V1 note clear cannot discard a nonempty note: \(consumer)/\(key)")
+			}
+		}
+	}
 	value: {
 		for item in references {
 			let attrKey = item.ref
@@ -2028,10 +2042,13 @@ _renameExternalMetrics: {
 						requirement_level: *"recommended" | #Requirement
 						for field, val in item if field != "ref" && field != "sampling_relevant" {(field): val}
 					}
+
 					// Snapshot the already typed base before binding it again for
 					// each use of a shared group. This retains exact CUE values.
 					let sourceBase = json.Unmarshal(json.Marshal(_effectiveAttributes[attrKey]))
-					(#ResolveAttribute & {base: sourceBase, key: attrKey, ref: binding}).value
+					let resolved = (#ResolveAttribute & {base: sourceBase, key: attrKey, ref: binding}).value
+					let isClear = list.Contains([for key, _ in clearLegacyNotes {key}], attrKey)
+					for field, val in resolved if field != "note" || !isClear {(field): val}
 					if preserveSampling {for field, val in item if field == "sampling_relevant" {(field): val}}
 				}
 			}
@@ -2106,7 +2123,12 @@ _semanticAttributeGroups: {
 			declaration: group
 			exclusions:  expansion.exclusions
 			if registry.legacy_helper_replace_attribute_annotations[groupID] == _|_ {
-				attributes: (#BindGroupUse & {references: expansion.rows, consumer: groupID}).value
+				attributes: (#BindGroupUse & {
+					references: expansion.rows, consumer: groupID
+					if group.visibility == "internal" {
+						for field, val in group if field == "legacy_clear_binding_notes" {clearLegacyNotes: val}
+					}
+				}).value
 			}
 			if registry.legacy_helper_replace_attribute_annotations[groupID] != _|_ {
 				if group.visibility != "internal" || group.retain_legacy_catalog == _|_ {
@@ -2121,7 +2143,7 @@ _semanticAttributeGroups: {
 }
 
 #BindLegacyMetricAnnotations: {
-	name: string
+	name:        string
 	declaration: #Metric
 	let authored = declaration.legacy_replace_attribute_annotations
 	let bound = {
@@ -2219,7 +2241,11 @@ _semanticMetrics: {
 						selfExcluded: (#IsExcluded & {input: metric}).value
 						entries: metric.attribute_entries
 					}).result
-					attributes: (#BindGroupUse & {references: expansion.rows, consumer: metricName}).value
+					attributes: (#BindGroupUse & {
+						references: expansion.rows, consumer: metricName
+						for groupID in (#EntryTargets & {entries: metric.attribute_entries}).value if list.Contains(_declaredGroupIDs, groupID)
+						for field, val in registry.attribute_groups[groupID] if field == "legacy_clear_binding_notes" {clearLegacyNotes: val}
+					}).value
 				}
 				attributes: {
 					for attributeKey, use in metric.attributes {
@@ -2255,10 +2281,10 @@ _semanticMetrics: {
 }
 #RefineSignalAttributes: {
 	parent: {...}
-	instructions:    #SpanRefinementEntries
-	consumer:        string
-	excluded:        bool
-	localGroupsOnly: *false | bool
+	instructions:     #SpanRefinementEntries
+	consumer:         string
+	excluded:         bool
+	localGroupsOnly:  *false | bool
 	preserveSampling: *false | bool
 	// Partition before checking: an unref cannot be used to order-dependent
 	// remove and then re-add a slot through another entry or through a group.
@@ -2673,9 +2699,9 @@ _semanticEvents: {
 			attributes: {
 				if event.attribute_entries != _|_ {
 					let expansion = (#ExpandEntries & {
-						consumer: "event.\(eventName)"
+						consumer:  "event.\(eventName)"
 						available: _groupsForInclusion
-						public: true
+						public:    true
 						selfExcluded: (#IsExcluded & {input: event}).value
 						entries: event.attribute_entries
 					}).result
@@ -2993,14 +3019,14 @@ _spanRefinementInputs: {
 	}
 }
 #LocalSpanRefinementInput: {
-	sourceID: string & !=""
-	parent: string & !=""
+	sourceID:    string & !=""
+	parent:      string & !=""
 	declaration: #SpanRefinement
 }
 #ApplyLocalSpanRefinement: {
-	id: string & !=""
-	entry: #LocalSpanRefinementInput
-	input: #ResolvedSpan
+	id:           string & !=""
+	entry:        #LocalSpanRefinementInput
+	input:        #ResolvedSpan
 	selectedName: #ResolvedSpanName
 	let decl = entry.declaration
 	let base = input
@@ -3009,10 +3035,10 @@ _spanRefinementInputs: {
 		if decl.attributes == _|_ {base.attributes}
 		if decl.attributes != _|_ {
 			(#RefineSignalAttributes & {
-				parent: base.attributes
-				instructions: decl.attributes
-				consumer: "span.\(id)"
-				excluded: false
+				parent:           base.attributes
+				instructions:     decl.attributes
+				consumer:         "span.\(id)"
+				excluded:         false
 				preserveSampling: true
 			}).value
 		}
@@ -3047,7 +3073,7 @@ _baseSpanRefinements: {
 			if list.Contains(_localSpanTypes, selected.parent) {
 				(#ApplyLocalSpanRefinement & {
 					entry: selected
-					id: refinementID
+					id:    refinementID
 					input: _semanticSpans[selected.parent]
 					selectedName: {
 						if decl.name == _|_ {(#ResolveSpanName & {authored: registry.spans[selected.parent].name}).value}
@@ -3081,7 +3107,7 @@ _semanticSpanRefinements: {
 				}
 				(#ApplyLocalSpanRefinement & {
 					entry: selected
-					id: refinementID
+					id:    refinementID
 					input: parent.resolved
 					selectedName: (#ResolveSpanName & {authored: decl.name}).value
 				}).value
@@ -3363,8 +3389,8 @@ publication?: #Publication
 	}
 }
 _verifiedStagedSpanImport?: #VerifiedStagedSpanImport
-_usesVerifiedStagedSpan: _verifiedStagedSpanImport != _|_
-_usesPairedStagedMetric: _usesVerifiedStagedSpan && _verifiedStagedSpanImport.metric != _|_
+_usesVerifiedStagedSpan:    _verifiedStagedSpanImport != _|_
+_usesPairedStagedMetric:    _usesVerifiedStagedSpan && _verifiedStagedSpanImport.metric != _|_
 
 // Import-only checked base selections from one staged declaration graph.
 #VerifiedStagedBaseSelectors: {
@@ -3385,7 +3411,7 @@ _usesPairedStagedMetric: _usesVerifiedStagedSpan && _verifiedStagedSpanImport.me
 	}
 }
 _verifiedStagedBaseSelectors?: #VerifiedStagedBaseSelectors
-_usesStagedBaseSelectors: _verifiedStagedBaseSelectors != _|_
+_usesStagedBaseSelectors:      _verifiedStagedBaseSelectors != _|_
 
 #ResolvedRegistry: {
 	model_version: "weaver.cue/resolved/1"
@@ -3409,7 +3435,7 @@ _usesStagedBaseSelectors: _verifiedStagedBaseSelectors != _|_
 	}
 	external_attribute_groups?: [#SchemaURL]: [string]: [string]: #ResolvedAttributeUse
 	metric_attribute_entries?: [string]: #GroupEntries
-	span_attribute_entries?: [string]: #SpanGroupEntries
+	span_attribute_entries?: [string]:   #SpanGroupEntries
 	span_binding_order?: [string]: [...string] & list.UniqueItems()
 	event_attribute_entries?: [string]: #GroupEntries
 	span_link_declarations?: [string]: [...#SpanLink]
@@ -3496,6 +3522,7 @@ _localEnumKeys: [for key, attr in registry.attributes if attr.type.members != _|
 	if !list.Contains(_declaredGroupIDs, marked) {
 		error("V1 annotation replacement has no declared private helper: \(marked)")
 	}
+
 	// Evaluate only on the V1 marker path. Do not perturb the generic
 	// binders or schedule any of these checks on ordinary V2 inputs.
 	for id, group in registry.attribute_groups {
@@ -3640,17 +3667,17 @@ resolvedRegistry: #ResolvedRegistry & {
 		if _pinnedMetricUsesDependencyKernel || _usesEventSelectors || _usesMixedRelaySelectors || len(_directDependencyURLs) > 0 {
 			error("staged span publication cannot combine with another dependency lane")
 		}
-		if len(_localDefinitions) + len(_declaredGroupIDs) + len(_semanticMetrics) + len(_metricRefinementIDs) +
-			len(_semanticSpans) + len(_semanticSpanRefinements) + len(_semanticEvents) +
-			len(registry.event_refinements) + len(_semanticEntities) + len(_entityRefinementIDs) > 0 {
+		if len(_localDefinitions)+len(_declaredGroupIDs)+len(_semanticMetrics)+len(_metricRefinementIDs)+
+			len(_semanticSpans)+len(_semanticSpanRefinements)+len(_semanticEvents)+
+			len(registry.event_refinements)+len(_semanticEntities)+len(_entityRefinementIDs) > 0 {
 			error("staged span publication accepts import-only authoring")
 		}
 		let staged = _verifiedStagedSpanImport
 		let id = staged.binding.symbol.id
 		publication: schema_url: staged.graph.root_schema_url
 		dependencies: {
-			direct: staged.graph.direct
-			closure: staged.graph.closure
+			direct:   staged.graph.direct
+			closure:  staged.graph.closure
 			observed: staged.graph.observed
 		}
 		dependency_symbols: spans: (id): staged.binding
@@ -3670,27 +3697,27 @@ resolvedRegistry: #ResolvedRegistry & {
 			_usesVerifiedStagedSpan || len(_directDependencyURLs) > 0 {
 			error("staged base selectors cannot combine with another dependency lane")
 		}
-		if len(_localDefinitions) + len(_declaredGroupIDs) + len(_semanticMetrics) + len(_metricRefinementIDs) +
-			len(_semanticSpans) + len(_semanticSpanRefinements) + len(_semanticEvents) +
-			len(registry.event_refinements) + len(_semanticEntities) + len(_entityRefinementIDs) > 0 {
+		if len(_localDefinitions)+len(_declaredGroupIDs)+len(_semanticMetrics)+len(_metricRefinementIDs)+
+			len(_semanticSpans)+len(_semanticSpanRefinements)+len(_semanticEvents)+
+			len(registry.event_refinements)+len(_semanticEntities)+len(_entityRefinementIDs) > 0 {
 			error("staged base selectors accept import-only authoring")
 		}
 		let source = _verifiedStagedBaseSelectors
 		publication: schema_url: source.graph.root_schema_url
 		dependencies: {
-			direct: source.graph.direct
-			closure: source.graph.closure
+			direct:   source.graph.direct
+			closure:  source.graph.closure
 			observed: source.graph.observed
 		}
 		for id, entry in source.metrics {
 			metrics: (id): entry.payload
 			explicit_requirements: metrics: (id): entry.explicit_requirement
-			dependency_symbols: metrics: (id): entry.binding
+			dependency_symbols: metrics: (id):    entry.binding
 		}
 		for id, entry in source.spans {
 			spans: (id): entry.payload
 			explicit_requirements: spans: (id): entry.explicit_requirement
-			dependency_symbols: spans: (id): entry.binding
+			dependency_symbols: spans: (id):    entry.binding
 			span_binding_order: (id): entry.binding_order
 		}
 	}

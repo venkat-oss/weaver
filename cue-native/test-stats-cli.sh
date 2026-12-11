@@ -61,4 +61,29 @@ fi
 test ! -s "$tmp/out"
 test ! -e "$tmp/invalid"
 grep -F unknown.port "$tmp/err" >/dev/null
+# The same flat YAML feeds stock and native; no pre-imported authority exists.
+mkdir "$tmp/events"
+cp "$fixtures/events/model.yaml" "$tmp/events/model.yaml"
+cat >"$tmp/events/manifest.yaml" <<'YAML'
+file_format: definition_manifest/2.0
+schema_url: https://example.test/schemas/1.0.0
+stability: stable
+YAML
+"$ref" --quiet --config "$tmp/config.toml" registry stats --v2 --format json \
+    -r "$tmp/events" >"$tmp/stock-events.json"
+stats --format json --cue-local-directory -r "$tmp/events" >"$tmp/native-events.json"
+cue import -f -p registry -l actual: "$tmp/native-events.json" -o "$tmp/actual.cue"
+cue import -f -p registry -l expected: "$tmp/stock-events.json" -o "$tmp/expected.cue"
+# Stock event-name order can vary; the oracle normalizes only name-list order.
+cue export "$fixtures/stats-cli/oracle.cue" "$tmp/actual.cue" "$tmp/expected.cue" -e parity >/dev/null
+
+sed 's/ref: app.status/ref: app.absent/' "$tmp/events/model.yaml" >"$tmp/invalid-event.yaml"
+mv "$tmp/invalid-event.yaml" "$tmp/events/model.yaml"
+if stats --format json --cue-local-directory -r "$tmp/events" --diagnostic-format json \
+    >"$tmp/invalid-event.stdout" 2>"$tmp/invalid-event.stderr"; then
+    printf '%s\n' 'Expected local CUE stats to refuse a dangling reference' >&2
+    exit 1
+fi
+test ! -s "$tmp/invalid-event.stdout"
+grep -F 'app.absent' "$tmp/invalid-event.stderr" >/dev/null
 printf '%s\n' 'CUE stats CLI: stock parity in text, JSON, YAML, JSONL, and mute.'

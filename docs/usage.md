@@ -309,6 +309,7 @@ Calculate a set of general statistics on a semantic convention registry
   Possible values: `true`, `false`
 
 * `--cue-file <CUE_FILE>` — Standalone CUE registry source (repeat for multiple files)
+* `--cue-local-directory` — Report statistics for a flat local V2 YAML registry through CUE. Requires explicit -r, --v2 and --format json; stdout only, without policies
 * `--format <FORMAT>` — Output format for the stats. Predefined formats are: text, json, yaml, jsonl, mute. [default: text]
 * `--templates <TEMPLATES>` — Path to the directory where the stats templates are located. [default: stats_templates]
 * `-o`, `--output <OUTPUT>` — Path to the directory where the generated artifacts will be saved. If not specified, the stats are printed to stdout
@@ -704,7 +705,7 @@ Packages a semantic convention registry into a self-contained artifact.
 * `--cue-v1-directory` — Publish a flat local V1-authored directory through the V2 CUE model. Requires effective policy skipping and CUE on PATH
 * `--cue-v1-recursive` — Include bounded nested directories in explicit local V1 input
 * `--cue-file <CUE_FILE>` — CUE registry source file (repeat for multiple files). Requires CUE on PATH and either a CUE policy file or effective policy skipping
-* `--staged-metric-request <STAGED_METRIC_REQUEST>` — Publish one exact transitive metric from a local authored JSON request. Requires V2, CUE on PATH, and an explicit policy skip
+* `--staged-metric-request <STAGED_METRIC_REQUEST>` — Publish one exact transitive metric from a local authored JSON request. Requires V2, CUE on PATH, and either policy skipping or --cue-policy-file
 * `--staged-span-request <STAGED_SPAN_REQUEST>` — Publish one exact span from a local authored staged dependency diamond. Requires V2, CUE on PATH, and either policy skipping or --cue-policy-file
 * `--staged-paired-request <STAGED_PAIRED_REQUEST>` — Publish one exact metric and span from a local authored staged diamond. Shares the staged artifact request format and requires V2 and policy skipping
 * `--staged-base-selectors-request <STAGED_BASE_SELECTORS_REQUEST>` — Publish bounded metric and span selectors from exact local staged packages. Accepts two direct leaves or a five-provider relay. Requires V2, CUE on PATH, and an explicit policy skip

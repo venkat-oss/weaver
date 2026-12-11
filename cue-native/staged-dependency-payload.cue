@@ -7,7 +7,7 @@ import "list"
 // A readback projection, not a second schema for semantic payloads. All
 // returned fields are checked against the canonical resolved types.
 #StagedBaseKey: #DependencySymbolKey & {
-	kind:      "metric" | "span"
+	kind:      "metric" | "span" | "event"
 	namespace: "base"
 }
 #StagedWire: {
@@ -19,6 +19,7 @@ import "list"
 		attributes: [...(int & >=0)] & list.UniqueItems()
 		metrics: [...{name: string, ...}]
 		spans: [...{type: string, ...}]
+		events?: [...{name: string, ...}]
 		...
 	}
 	...
@@ -75,6 +76,9 @@ _stagedPayloadPackages: {
 	if key.kind == "span" {
 		rows: [for span in document.registry.spans if span.type == key.id {span}]
 	}
+	if key.kind == "event" {
+		rows: [for event in document.registry.events if event.name == key.id {event}]
+	}
 }
 
 #StagedWireUse: {base: int & >=0, requirement_level: #Requirement, sampling_relevant?: bool}
@@ -83,7 +87,7 @@ _stagedPayloadPackages: {
 	use: {...}
 	document:    #StagedWire
 	signalOwner: #DependencyGraphURL
-	kind:        "metric" | "span"
+	kind:        "metric" | "span" | "event"
 	let bound = document.attribute_catalog[use.base]
 	let owner = (#StagedWireSource & {
 		container: document.schema_url
@@ -105,8 +109,8 @@ _stagedPayloadPackages: {
 		if kind == "span" {
 			for k, v in use if k == "sampling_relevant" {sampling_relevant: v}
 		}
-		if kind == "metric" && use.sampling_relevant != _|_ {
-			error("metric binding cannot carry span sampling metadata")
+		if kind != "span" && use.sampling_relevant != _|_ {
+			error("\(kind) binding cannot carry span sampling metadata")
 		}
 	}
 	localUse: use.base
@@ -148,6 +152,9 @@ _stagedPayloadPackages: {
 		payload: #ResolvedMetric & shape & {provenance: source: owner}
 	}
 	if key.kind == "span" {payload: #ResolvedSpan & shape}
+	if key.kind == "event" {
+		payload: #ResolvedEvent & shape & {name: key.id, provenance: source: owner}
+	}
 	if document.schema_url == owner {
 		// Every selected/defining local binding must be independently
 		// rooted in a public catalog index, not only an alias use row.
@@ -176,6 +183,10 @@ _stagedPayloadPackages: {
 		let aliases = [for row in wire.refinements.spans if row.id == key.id {row}]
 		_alias: (aliases & [{type: key.id, ...}])[0]
 	}
+	if key.kind == "event" {
+		let aliases = [for row in wire.refinements.events if row.id == key.id {row}]
+		_alias: (aliases & [{name: key.id, ...}])[0]
+	}
 	let view = #StagedReadSignal & {key: symbol, row: base, document: wire}
 	let aliasView = #StagedReadSignal & {
 		key: symbol
@@ -191,7 +202,7 @@ _stagedPayloadPackages: {
 		payload:              view.payload
 		binding_order:        view.binding_order
 		explicit_requirement: view.wire_requirement
-		if symbol.kind == "span" {refinement_id: _alias.id}
+		if symbol.kind == "span" || symbol.kind == "event" {refinement_id: _alias.id}
 	}
 }
 

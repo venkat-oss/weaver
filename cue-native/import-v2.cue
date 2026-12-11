@@ -14,6 +14,9 @@ import "list"
 #SourceAttributeGroup: {
 	#AttributeGroup
 	id: string & !=""
+	// Only verified legacy source normalization can supply these markers.
+	legacy_clear_binding_notes?: error("authored V2 attribute groups reject legacy_clear_binding_notes")
+	retain_legacy_catalog?: error("authored V2 attribute groups reject retain_legacy_catalog")
 }
 #SourceMetric: {
 	annotations?: #MetricPolicyAnnotations

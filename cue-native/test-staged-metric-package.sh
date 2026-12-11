@@ -33,16 +33,35 @@ with tempfile.TemporaryDirectory(prefix="weaver-staged-metric-package-") as dire
     published = root / "native"
     manifest, model = (fixture / name for name in ("manifest.yaml", "imports.yaml"))
 
-    def publish(output, root_manifest=manifest, root_model=model, a=middle, b=leaf, error=None):
+    # Capture the exact verified seed emitted by the unmodified staged publisher.
+    wrapper = root / "cue-wrapper"
+    seed = root / "metric-seed.json"
+    wrapper.write_text("""#!/bin/sh
+set -eu
+for arg in "$@"; do
+    if [ "$arg" = "stagedPublicationSeed" ]; then
+        "$REAL_CUE" "$@" >"$CAPTURED_SEED"
+        cat "$CAPTURED_SEED"
+        exit
+    fi
+done
+exec "$REAL_CUE" "$@"
+""")
+    wrapper.chmod(0o700)
+
+    def publish(output, root_manifest=manifest, root_model=model, a=middle, b=leaf, error=None,
+                capture=False):
+        env = dict(os.environ, CUE=str(wrapper) if capture else cue,
+                   REAL_CUE=cue, CAPTURED_SEED=str(seed))
         got = subprocess.run([publisher, output, root_manifest, root_model, a, b],
-                             capture_output=True, timeout=30, env={**os.environ, "CUE": cue})
+                             capture_output=True, timeout=30, env=env)
         assert not got.stdout, got
         if error:
             assert got.returncode != 0 and error.encode() in got.stderr, got
         else:
             assert got.returncode == 0 and not got.stderr, got
 
-    publish(published)
+    publish(published, capture=True)
     repeat = root / "reversed"
     publish(repeat, a=leaf, b=middle)
     before = {}
@@ -70,6 +89,80 @@ with tempfile.TemporaryDirectory(prefix="weaver-staged-metric-package-") as dire
             assert wire["dependencies"][row["provenance"]["source"]] == "https://example.com/base/1.0.0"
 
     assert_binding(decode(published / "resolved.yaml"))
+    canonical = root / "canonical.cue"
+    canonical.write_text(
+        "package registry\n_stagedPublication: " + seed.read_text()
+        + "\npublication: _stagedPublication.publication"
+        + "\nregistry: metric_import: _stagedPublication.verified.metric_import"
+        + "\ndependencyInputs: metricProvider: _stagedPublication.verified.metric_provider\n"
+    )
+    source_policy = root / "metric-policy.cue"
+    source_policy.write_text("""package registry
+let host = "base.host"
+packagePolicy: rules: metric_host_binding: {
+    select: {
+        kind: "metric_binding"
+        attribute: host + ".id"
+        requirement: "recommended"
+    }
+    diagnostic: {level: "violation", message: "Staged metric binding denied."}
+}
+""")
+    allowed_policy = root / "allowed-policy.cue"
+    allowed_policy.write_text(source_policy.read_text().replace('"recommended"', '"required"'))
+    foreign = root / "foreign-policy.cue"
+    foreign.write_text(source_policy.read_text() + '\nregistry: spans: {}\n')
+    hidden = root / "hidden-policy.cue"
+    hidden.write_text(source_policy.read_text() + '\n_stagedPublication: 0\n')
+    detached = root / "detached-reference.cue"
+    detached.write_text(source_policy.read_text().replace(
+        'host + ".id"', 'resolvedRegistry.metrics["base.uptime"].name'))
+
+    def normalize(file):
+        completed = subprocess.run(
+            [cue, "export", "--out", "json", file], cwd=root, timeout=20, capture_output=True,
+            env=dict(os.environ, CUE_REGISTRY="none", CUE_CACHE_DIR=str(root / "policy-cache")),
+        )
+        if completed.returncode != 0:
+            raise ValueError(completed.stderr)
+        parsed = json.loads(completed.stdout)
+        if set(parsed) != {"packagePolicy"} or not isinstance(parsed["packagePolicy"], dict):
+            raise ValueError("expected only the packagePolicy object")
+        return b"package registry\n" + completed.stdout
+
+    assert normalize(hidden) == normalize(source_policy)
+    for invalid_policy in (foreign, detached):
+        try:
+            normalize(invalid_policy)
+            raise AssertionError("cross-stage input unexpectedly survived")
+        except ValueError:
+            pass
+    policy_data = root / "policy-data.cue"
+    inputs = [repo / "cue-native" / (module + ".cue")
+              for module in ("registry", "materialized", "package-policy")]
+    inputs += [canonical, policy_data]
+    policy_data.write_bytes(normalize(source_policy))
+    subprocess.run([cue, "vet", "-c", *inputs], check=True, timeout=20)
+    findings = json.loads(subprocess.check_output(
+        [cue, "export", *inputs, "-e", "packageFindings"], timeout=20))
+    assert findings == [{
+        "id": "metric_host_binding", "level": "violation", "context": {"attr": "base.host.id"},
+        "message": "Staged metric binding denied.", "signal_type": "metric", "signal_name": "base.uptime",
+    }], findings
+    policy_data.write_bytes(normalize(allowed_policy))
+    assert json.loads(subprocess.check_output(
+        [cue, "export", *inputs, "-e", "packageFindings"], timeout=20)) == []
+    instrument_policy = root / "instrument-policy.cue"
+    for instrument, expected in (("gauge", findings), ("counter", [])):
+        instrument_policy.write_text(source_policy.read_text().replace(
+            'requirement: "recommended"', f'requirement: "recommended"\n        instrument: "{instrument}"'))
+        policy_data.write_bytes(normalize(instrument_policy))
+        assert json.loads(subprocess.check_output(
+            [cue, "export", *inputs, "-e", "packageFindings"], timeout=20)) == expected
+    instrument_policy.write_text(source_policy.read_text().replace(
+        'requirement: "recommended"', 'requirement: "recommended"\n        instrument: true'))
+    policy_data.write_bytes(normalize(instrument_policy))
+    assert subprocess.run([cue, "vet", "-c", *inputs], timeout=20, capture_output=True).returncode != 0
 
     # Stock must consume each independently emitted root through the same
     # authored downstream import and explicit local overrides.
@@ -143,7 +236,7 @@ with tempfile.TemporaryDirectory(prefix="weaver-staged-metric-package-") as dire
         config.touch()
 
         def cli(output, data=plan, error=None, skip=True, request_path=request,
-                resolved_uri="resolved.yaml"):
+                resolved_uri="resolved.yaml", policy=None):
             if request_path == request:
                 request.write_text(json.dumps(data))
             cmd = [
@@ -153,6 +246,8 @@ with tempfile.TemporaryDirectory(prefix="weaver-staged-metric-package-") as dire
             ]
             if skip:
                 cmd.append("--skip-policies")
+            if policy:
+                cmd.extend(["--cue-policy-file", policy])
             got = subprocess.run(cmd, capture_output=True, timeout=30)
             assert not got.stdout, got
             if error:
@@ -188,6 +283,20 @@ with tempfile.TemporaryDirectory(prefix="weaver-staged-metric-package-") as dire
         ]}
         cli(missing, data=forged_plan, error="staged offer payload differs")
         cli(cli_output, error="Failed to write output file")
+        allowed = root / "native-allowed"
+        cli(allowed, skip=False, policy=allowed_policy)
+        for name in before:
+            assert (allowed / name).read_bytes() == (cli_output / name).read_bytes()
+        refused = root / "not-created" / "output"
+        cli(refused, skip=False, policy=source_policy, error="Staged metric binding denied.")
+        cli(refused, policy=allowed_policy, error="not both")
+        cli(refused, skip=False, policy=foreign, error="expected only the packagePolicy object")
+        cli(refused, skip=False, policy=detached, error="could not evaluate standalone staged CUE policy")
+        cli(refused, skip=False, policy=allowed_policy, data=forged_plan, error="staged offer payload differs")
+        cli(allowed, skip=False, policy=hidden, error="Staged metric binding denied.")
+        assert not refused.parent.exists()
+        for name in before:
+            assert (allowed / name).read_bytes() == (cli_output / name).read_bytes()
         assert not missing.exists()
         assert {n: decode(cli_output / n) for n in before} == {n: decode(published / n) for n in before}
 

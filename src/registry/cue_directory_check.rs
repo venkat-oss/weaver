@@ -56,6 +56,13 @@ pub(super) fn snapshot_local_for_emit(
     snapshot_local_with_policy(path, true, None, &[], Some("local CUE emit"))
 }
 
+pub(super) fn snapshot_local_for_stats(
+    path: &Path,
+    projections: &[(&str, &str)],
+) -> Result<(CueRegistry, DiagnosticMessages), DiagnosticMessages> {
+    snapshot_local_with_policy(path, true, None, projections, Some("local CUE stats"))
+}
+
 fn snapshot_local_with_policy(
     path: &Path,
     require_manifest: bool,

@@ -124,6 +124,21 @@ with tempfile.TemporaryDirectory(prefix="directory-publication-") as temporary:
         sys.exit(0)
 
     output = work / "should-not-exist"
+    injected = work / "injected-v1-note-provenance"
+    injected.mkdir()
+    (injected / "manifest.yaml").write_text(manifest)
+    group_model = (repo / "cue-native/testdata/attribute-groups/model.yaml").read_bytes()
+    assert group_model.count(b"  - id: lab.internal\n") == 1
+    for field, value in (("legacy_clear_binding_notes", b"{lab.code: true}"),
+                         ("retain_legacy_catalog", b"true")):
+        injected_model = group_model.replace(b"note: Included.", b'note: ""').replace(
+            b"  - id: lab.internal\n",
+            b"  - id: lab.internal\n    " + field.encode() + b": " + value + b"\n")
+        (injected / "model.yaml").write_bytes(injected_model)
+        refusal(injected, output, f"authored V2 attribute groups reject {field}")
+        refusal(injected, work / "stable-candidate", f"authored V2 attribute groups reject {field}")
+        assert (injected / "model.yaml").read_bytes() == injected_model
+
     plain = create("guards", "stable")
     staged_manifest = plain / "manifest.yaml"
     original_manifest = staged_manifest.read_bytes()

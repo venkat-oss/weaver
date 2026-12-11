@@ -1150,7 +1150,7 @@ _declarativePolicyFindings: [
 		if selector.kind == "metric_binding"
 		for name in list.SortStrings([for id, _ in resolvedRegistry.metrics {id}])
 		let metric = resolvedRegistry.metrics[name]
-		if selector.instrument == _|_ || metric.instrument == selector.instrument
+		if len([for field, requested in selector if field == "instrument" if requested != metric.instrument {true}]) == 0
 		for key, binding in metric.attributes
 		if key == selector.attribute && binding.requirement_level == selector.requirement {
 			id:          ruleID

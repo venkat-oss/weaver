@@ -15,7 +15,7 @@ their semantic-convention decisions to CUE where they actually consume them.
 | `weaver registry generate` | Partial | Bounded CUE targets render pinned stock Markdown trees. `multi-upstream` preserves three exact direct owner pins. Local CUE packages support typed optional attribute output a two-file conditional Markdown contract, and a bounded text/acronym projection with explicit parameter precedence. Arbitrary dependency graphs, richer namespace pages, and general template compatibility remain. |
 | `weaver registry resolve` | Deprecated; scoped CUE compatibility | Materialized v2 browse/export view for a dependency-free CUE registry, using built-in YAML, JSON, JSONL, or mute. Reports policy failures before writing. The engine-free profile keeps stock structured V1/V2 stdout and files and rejects other formats before registry discovery; it does not discover or invoke templates. Prefer `registry package` for distribution. |
 | `weaver registry search` | Deprecated; scoped CUE compatibility | Literal case-sensitive search of sorted unique local attribute keys from the canonical CUE registry. The v1 interactive path remains; dependency catalog and full signal search are out of scope. |
-| `weaver registry stats` | Partial | CUE v2 metric, span, and event fixtures across output formats. Engine-free legacy V1/V2 supports built-in JSON, YAML, JSONL, mute, and CUE text rendering over typed compatibility stats. The retained legacy loader still resolves ordinary YAML. Custom overrides still refuse without Jinja; this does not migrate arbitrary stats templates. |
+| `weaver registry stats` | Partial | CUE v2 metric, span, and event fixtures across output formats. Engine-free legacy V1/V2 supports built-in JSON, YAML, JSONL, mute, and CUE text rendering over typed compatibility stats. Explicit `--cue-local-directory --v2 -r DIR --format json` instead loads a flat local V2 YAML directory through the shared CUE snapshot. The name-list ordering is normalized for the stock parity test. That route is stdout-only and rejects policy and template overrides; ordinary YAML and arbitrary stats templates are not migrated by it. |
 | `weaver registry update-markdown` | Partial | Exact stock span, metric, event, entity, and public attribute-group markers reuse the CUE documentation bodies. The pinned five-marker `snippets` fixture also matches its complete eight-file generated tree; the separate pinned footnotes fixture covers ten markers and 15 unique anchors. Other marker shapes, jq queries, and broad downstream parity remain. |
 | `weaver registry json-schema` | Rust schema output | Preserve diagnostic/config/registry schema output and verify it against the new authoritative CUE contract. |
 | `weaver registry diff` | Partial | Local v2 JSON and built-in Markdown, ANSI, and ANSI summary reports cover add/remove/deprecation with deterministic ordering. Local public group identities use the same subject projection. Versioned mappings can also check the inverse domain of a declared rollback cohort without attesting to external fences or authorizing deployment rollback. Bounded reversible metric rename batches preserve record identity, order, and decoded payload in both directions. Engine-free ordinary V2 `ansi-stats` and `ansi` use native CUE rendering over the retained typed comparison path. Dependency-backed comparisons, rich group diffs, and custom formats remain. |
@@ -100,13 +100,25 @@ selected owner, binding order, requirement presence, and the same-ID alias
 as independent readback. A [separate span publisher](STAGED-SPAN-PACKAGE.md)
 uses that proof for a single authored exact span, even on the tested version
 upgrade. A [strict staged metric CLI](STAGED-METRIC-PACKAGE.md)
-reuses the same CUE projection and requires explicit policy skipping; neither
-path changes default package discovery or supports arbitrary queries. The
+reuses the same CUE projection. The exact metric and span request lanes
+accept an explicit offline [CUE package policy](SPAN-SAMPLING-PRESENCE-POLICY.md)
+or explicit policy skipping, but not both. Neither changes default package
+discovery or supports arbitrary queries. The
 [paired metric-and-span oracle](STAGED-PAIRED-PACKAGE.md) also checks a shared
 typed catalog and exact selected owner for one authored diamond, through its
 shell or strict host request. A separately qualified span-only graph has two
 unequal authored routes to the same independently verified leaf; one offer
 without matching evidence is still refused in that lane.
+The shared staged snapshot can also validate an event-only exact base offer,
+including an owner-qualified same-ID alias. This receipt does not enable an
+event publisher or expand the mixed selector.
+
+The [V1 body preview](V1-EVENT-BODY-PREVIEW.md) retains ordered Browser or
+GenAI event authoring and points to fields that V2 cannot represent. It
+refuses publication; the preview is not an inverse. The separate
+[RPC metadata migration](RPC-METADATA-EVOLUTION.md) declares a specific
+forward-only data mapping. It does not grant rollback or Rust CLI support.
+
 The mixed YAML importer
 normalizes supported local V1/V2 attributes, metrics, base spans, named events,
 and V1 base entities with local attribute references through the same CUE

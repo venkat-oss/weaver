@@ -35,8 +35,9 @@ instead of `--skip-policies`. The policy must export exactly one object
 named `packagePolicy`. It is evaluated independently and offline; only
 concrete policy data enters the verified staged snapshot. A denial occurs
 before the publisher creates the output parent or writes either file.
-Other staged routes still require a skip. No stock Rego rule is claimed
-to implement this selector.
+The exact staged metric route also accepts a standalone policy. Paired and
+base-selector routes still require a skip. No stock Rego rule is claimed to
+implement this sampling selector.
 
 Set `WEAVER_CLI` to the compiled candidate when qualifying the host attachment
 and its allow, deny, ambiguity, and no-output behaviors end to end.

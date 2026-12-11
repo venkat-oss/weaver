@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 #[cfg(not(feature = "legacy-jinja"))]
 use std::process::Command;
 use weaver_common::diagnostic::DiagnosticMessages;
-use weaver_common::vdir::VirtualDirectoryLoader;
+use weaver_common::vdir::{VirtualDirectoryLoader, VirtualDirectoryPath};
 use weaver_config::{WeaverCommand, WeaverConfig};
 use weaver_forge::config::Params;
 use weaver_forge::{OutputProcessor, OutputTarget};
@@ -26,6 +26,8 @@ use weaver_macros::weaver_command;
 /// Embedded default stats templates.
 #[cfg(feature = "legacy-jinja")]
 static DEFAULT_STATS_TEMPLATES: Dir<'_> = include_dir!("defaults/stats_templates");
+
+const STATS_PROJECTION: (&str, &str) = ("stats.cue", include_str!("../../cue-native/stats.cue"));
 
 /// Compute and display statistics about a semantic convention registry.
 #[weaver_command(section = "stats", no_policy)]
@@ -40,6 +42,11 @@ pub struct RegistryStatsArgs {
     #[arg(long, conflicts_with = "registry")]
     #[config]
     cue_file: Option<Vec<PathBuf>>,
+
+    /// Report statistics for a flat local V2 YAML registry through CUE.
+    /// Requires explicit -r, --v2 and --format json; stdout only, without policies.
+    #[arg(long, conflicts_with_all = ["cue_file", "output", "templates"])]
+    cue_local_directory: bool,
 
     /// Output format for the stats.
     /// Predefined formats are: text, json, yaml, jsonl, mute.
@@ -86,11 +93,7 @@ fn cue_stats(
         "mute" => None,
         _ => return Err(cue_error(format!("unsupported CUE stats format: {format}"))),
     };
-    let cue = CueRegistry::snapshot(
-        files,
-        None,
-        &[("stats.cue", include_str!("../../cue-native/stats.cue"))],
-    )?;
+    let cue = CueRegistry::snapshot(files, None, &[STATS_PROJECTION])?;
     let warnings = cue.validate()?;
     if let Some((expression, encoding, file_name)) = renderer {
         let bytes = cue.export_raw(expression, encoding)?;
@@ -174,6 +177,56 @@ pub(crate) fn command(
     vdir_loader: &VirtualDirectoryLoader,
 ) -> Result<ExitDirectives, DiagnosticMessages> {
     let cmd_config = load_config(args, cfg)?;
+    if args.cue_local_directory {
+        let Some(VirtualDirectoryPath::LocalFolder { path }) = &args.registry.registry else {
+            return Err(cue_error(
+                "local CUE stats requires explicit -r with a flat local directory",
+            ));
+        };
+        if args.registry.v2 != Some(true)
+            || cmd_config.registry.follow_symlinks
+            || cmd_config.registry.include_unreferenced
+            || !cmd_config.resolve.schema_url_overrides.is_empty()
+            || cmd_config.config.cue_file.is_some()
+            || cfg.is_some_and(|config| config.registry.path.is_some())
+            || weaver_common::diagnostic::is_future_mode_enabled()
+        {
+            return Err(cue_error(
+                "local CUE stats requires explicit --v2 and does not accept source or resolution overrides",
+            ));
+        }
+        if args.format.as_deref() != Some("json")
+            || cmd_config.config.output.is_some()
+            || cmd_config.config.templates != Path::new("stats_templates")
+            || args.diagnostic.to_effective(cfg).diagnostic_stdout
+        {
+            return Err(cue_error(
+                "local CUE stats requires explicit --format json, no output path or templates, and diagnostics on stderr",
+            ));
+        }
+        if cfg.is_some_and(|config| {
+            config.policy.skip == Some(false)
+                || config.policy.paths.is_some()
+                || config.policy.timeout.is_some()
+                || config.policy.display_policy_coverage.is_some()
+                || config.policy.finding_filters.is_some()
+        }) {
+            return Err(cue_error("local CUE stats does not accept policy settings"));
+        }
+        let (cue, mut warnings) = super::cue_directory_check::snapshot_local_for_stats(
+            Path::new(path),
+            &[STATS_PROJECTION],
+        )?;
+        if let Some(extra) = cue.validate()? {
+            warnings.extend(extra);
+        }
+        let bytes = cue.export_raw("statsStructured", "json")?;
+        io::stdout().lock().write_all(&bytes).map_err(cue_error)?;
+        return Ok(ExitDirectives {
+            exit_code: 0,
+            warnings: Some(warnings),
+        });
+    }
     if let Some(files) = &cmd_config.config.cue_file {
         guard_cue_inputs(files, cmd_config.registry.v2, &args.registry, cfg)?;
         if cmd_config.config.templates != Path::new("stats_templates") {

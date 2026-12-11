@@ -60,8 +60,8 @@ pub struct RegistryPackageArgs {
     cue_file: Option<Vec<PathBuf>>,
 
     /// Publish one exact transitive metric from a local authored JSON request.
-    /// Requires V2, CUE on PATH, and an explicit policy skip.
-    #[arg(long, conflicts_with_all = ["registry", "cue_file", "cue_policy_file", "cue_v1_directory"])]
+    /// Requires V2, CUE on PATH, and either policy skipping or --cue-policy-file.
+    #[arg(long, conflicts_with_all = ["registry", "cue_file", "cue_v1_directory"])]
     #[config]
     staged_metric_request: Option<PathBuf>,
 
@@ -317,13 +317,17 @@ pub(crate) fn command(
         ));
     }
     if let Some((request, kind)) = staged {
-        // Only the staged span lane accepts an explicit standalone policy.
+        // Only exact staged metric and span lanes accept an explicit standalone policy.
         // Existing config-based skip behavior is preserved. A config-only
         // policy path cannot silently opt a staged request in.
         let policy = args.cue_policy_file.as_deref();
         if cmd_config.config.cue_file.is_some()
             || (cmd_config.config.cue_policy_file.is_some() && policy.is_none())
-            || (policy.is_some() && !matches!(kind, StagedPublicationKind::Span))
+            || (policy.is_some()
+                && !matches!(
+                    kind,
+                    StagedPublicationKind::Metric | StagedPublicationKind::Span
+                ))
             || args.registry.registry.is_some()
             || cfg.is_some_and(|c| c.registry.path.is_some())
             || (policy.is_some() == cmd_config.policy.skip_policies)
@@ -332,7 +336,7 @@ pub(crate) fn command(
             || unsupported_local_options()
         {
             return Err(cue_error(
-                "staged publication requires --skip-policies, or an explicit --cue-policy-file for a staged span (not both); other registry, resolution, and policy inputs are unsupported",
+                "staged publication requires --skip-policies, or an explicit --cue-policy-file for a staged metric or span (not both); other registry, resolution, and policy inputs are unsupported",
             ));
         }
         let uri = publication_uri(&resolved_registry_uri)?;

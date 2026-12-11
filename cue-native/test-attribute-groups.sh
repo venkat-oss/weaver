@@ -150,6 +150,23 @@ for case_name in cycle missing collision duplicate-group dangling-attribute; do
     esac
     grep -F "$pattern" "$tmp/log" >/dev/null
 done
+
+# V1-only provenance metadata must not be accepted in authored V2 groups.
+sed 's/note: Included\./note: ""/' "$fixture" >"$tmp/empty-note.yaml"
+note='resolvedRegistry.metrics["lab.requests"].attributes["lab.code"].note'
+test "$("$cue_bin" export "$model" "$importer" "$tmp/empty-note.yaml" -l source: -e "$note")" = '""'
+for metadata in 'legacy_clear_binding_notes: {lab.code: true}' 'retain_legacy_catalog: true'; do
+    sed "/  - id: lab.internal/a\\    $metadata" "$tmp/empty-note.yaml" >"$tmp/injected.yaml"
+    if "$cue_bin" export "$model" "$importer" "$tmp/injected.yaml" -l source: -e resolvedRegistry \
+        >"$tmp/injected.stdout" 2>"$tmp/injected.stderr"; then
+        printf 'Authored V2 must not accept V1-only metadata: %s\n' "$metadata" >&2
+        exit 1
+    fi
+    test ! -s "$tmp/injected.stdout"
+    grep -F "authored V2 attribute groups reject ${metadata%%:*}" "$tmp/injected.stderr" >/dev/null
+done
+printf '%s\n' 'Authored V2 retains explicit empty notes and rejects internal V1 note and catalog metadata.'
+
 # Local group packages also work without any signals. Exercise more than two
 # edges; the staged expansion must not depend on recursion limits of CUE.
 python3 - "$tmp/groups-only.yaml" <<'PYTEST'

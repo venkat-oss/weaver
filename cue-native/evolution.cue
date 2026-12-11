@@ -5,6 +5,7 @@ package registry
 import (
 	"encoding/json"
 	"list"
+	"strings"
 )
 
 #MetricRename: {
@@ -19,29 +20,42 @@ import (
 } & ({
 	mode: "reversible" | "rollout_only"
 	metric_renames: [#MetricRename, ...#MetricRename]
-	span_attribute_rename?:  _|_
-	histogram_coarsening?:   _|_
-	integer_gauge_widening?: _|_
+	rpc_request_metadata_fan_in?: _|_
+	span_attribute_rename?:       _|_
+	histogram_coarsening?:        _|_
+	integer_gauge_widening?:      _|_
 } | {
-	mode:                    "rollout_only"
-	metric_renames?:         _|_
-	histogram_coarsening:    #HistogramCoarsening
-	span_attribute_rename?:  _|_
-	integer_gauge_widening?: _|_
+	mode:                         "rollout_only"
+	metric_renames?:              _|_
+	histogram_coarsening:         #HistogramCoarsening
+	rpc_request_metadata_fan_in?: _|_
+	span_attribute_rename?:       _|_
+	integer_gauge_widening?:      _|_
 } | {
-	mode:                   "conditionally_reversible"
-	metric_renames?:        _|_
-	histogram_coarsening?:  _|_
-	integer_gauge_widening: #IntegerGaugeWidening
-	span_attribute_rename?: _|_
+	mode:                         "conditionally_reversible"
+	metric_renames?:              _|_
+	histogram_coarsening?:        _|_
+	integer_gauge_widening:       #IntegerGaugeWidening
+	rpc_request_metadata_fan_in?: _|_
+	span_attribute_rename?:       _|_
 } | {
-	mode:                    "reversible"
-	baseline:                "https://opentelemetry.io/schemas/1.29.0"
-	head:                    "https://opentelemetry.io/schemas/1.30.0"
-	span_attribute_rename:   #CodeLocationNames
-	metric_renames?:         _|_
-	histogram_coarsening?:   _|_
-	integer_gauge_widening?: _|_
+	mode:                         "reversible"
+	baseline:                     "https://opentelemetry.io/schemas/1.29.0"
+	head:                         "https://opentelemetry.io/schemas/1.30.0"
+	span_attribute_rename:        #CodeLocationNames
+	metric_renames?:              _|_
+	histogram_coarsening?:        _|_
+	integer_gauge_widening?:      _|_
+	rpc_request_metadata_fan_in?: _|_
+} | {
+	mode:                        "rollout_only"
+	baseline:                    "https://opentelemetry.io/schemas/1.38.0"
+	head:                        "https://opentelemetry.io/schemas/1.39.0"
+	metric_renames?:             _|_
+	histogram_coarsening?:       _|_
+	integer_gauge_widening?:     _|_
+	span_attribute_rename?:      _|_
+	rpc_request_metadata_fan_in: #RPCRequestMetadataTemplateNames
 }) & ({
 	mode: "reversible"
 } | {
@@ -56,7 +70,7 @@ import (
 // projected report unchanged; mode describes inverse availability, not the
 // identity of the transformation.
 #MetricEvolutionOperationKind: "metric_rename" | "histogram_coarsen" | "integer_gauge_widen"
-#EvolutionOperationKind:       #MetricEvolutionOperationKind | "span_attribute_rename"
+#EvolutionOperationKind:       #MetricEvolutionOperationKind | "span_attribute_rename" | "rpc_request_metadata_fan_in"
 #MetricEvolutionOperation: {
 	kind: #MetricEvolutionOperationKind
 } & ({
@@ -73,8 +87,13 @@ import (
 	kind: "span_attribute_rename" & #EvolutionOperationKind
 	mode: "reversible"
 }
-_evolutionOperation: (#MetricEvolutionOperation | #SpanEvolutionOperation) & {
+#RPCMetadataEvolutionOperation: {
+	kind: "rpc_request_metadata_fan_in" & #EvolutionOperationKind
+	mode: "rollout_only"
+}
+_evolutionOperation: (#MetricEvolutionOperation | #SpanEvolutionOperation | #RPCMetadataEvolutionOperation) & {
 	mode: evolutionMapping.mode
+	if evolutionMapping.rpc_request_metadata_fan_in != _|_ {kind: "rpc_request_metadata_fan_in"}
 	if evolutionMapping.metric_renames != _|_ {
 		kind: "metric_rename"
 	}
@@ -174,8 +193,10 @@ _unmappedEvolutionRequirements: {
 		}
 	}
 }
-_evolutionBaselineFields: (#UnmappedEvolutionFields & {snapshot: evolutionBaseline, omit_attributes: _evolutionOperation.kind == "span_attribute_rename"}).fields
-_evolutionHeadFields: (#UnmappedEvolutionFields & {snapshot: evolutionHead, omit_attributes: _evolutionOperation.kind == "span_attribute_rename"}).fields
+_attributeEvolution: _evolutionOperation.kind == "span_attribute_rename" || _evolutionOperation.kind == "rpc_request_metadata_fan_in"
+
+_evolutionBaselineFields: (#UnmappedEvolutionFields & {snapshot: evolutionBaseline, omit_attributes: _attributeEvolution}).fields
+_evolutionHeadFields: (#UnmappedEvolutionFields & {snapshot: evolutionHead, omit_attributes: _attributeEvolution}).fields
 
 _rolloutReady: bool
 if evolutionMapping.mode == "reversible" {
@@ -238,6 +259,16 @@ evolutionPlan: {
 				forward: evolutionMapping.span_attribute_rename
 				reverse: {for edge in _codeLocationPlan.edges {(edge.to): edge.from}}
 				inverse_scope:              "total_on_declared_record_domain"
+				deployment_rollback_proven: false
+			})
+		}
+		if _evolutionOperation.kind == "rpc_request_metadata_fan_in" {
+			operation: close({
+				kind:                       "rpc_request_metadata_fan_in"
+				scope:                      "bounded_rpc_request_metadata_projection"
+				forward:                    evolutionMapping.rpc_request_metadata_fan_in
+				inverse_scope:              "none"
+				reconstruction_requires:    "independently_retained_old_key_per_instance"
 				deployment_rollback_proven: false
 			})
 		}
@@ -594,5 +625,82 @@ if _evolutionOperation.kind == "span_attribute_rename" && evolutionSpanRecord !=
 			if len(destination) == 1 {key: destination[0]}
 			value: attribute.value
 		}]
+	}
+}
+
+// A deliberately bounded attribute projection, not an OTLP record or
+// registry-wide converter. Do not widen the shared CLI record dispatch.
+#RPCRequestMetadataTemplateNames: {
+	"rpc.connect_rpc.request.metadata"!: "rpc.request.metadata"
+	"rpc.grpc.request.metadata"!:        "rpc.request.metadata"
+}
+#RPCRequestMetadataAttribute: {
+	key!: =~"^rpc[.](connect_rpc|grpc)[.]request[.]metadata[.][a-z0-9_-]+$"
+	values!: [...string]
+}
+#RPCRequestMetadataRecord: {
+	direction!: "forward"
+	value!: {
+		schema_url!: #SchemaURL
+		attributes!: [#RPCRequestMetadataAttribute, ...#RPCRequestMetadataAttribute] & list.MaxItems(64)
+	}
+}
+evolutionRPCRequestMetadataRecord?: #RPCRequestMetadataRecord
+if _evolutionOperation.kind != "rpc_request_metadata_fan_in" {
+	evolutionRPCRequestMetadataRecord?: _|_
+}
+if _evolutionOperation.kind == "rpc_request_metadata_fan_in" {
+	evolutionRecordInput?: _|_
+	evolutionRecord?:      _|_
+	// Scope to the authentic two baseline definitions and the target plus
+	// its two renamed aliases in head; no unrelated definitions or uses.
+	let renames = evolutionMapping.rpc_request_metadata_fan_in
+	_payloadMappingReady: true &
+		(len(evolutionBaseline.metrics) == 0) &
+		(len(evolutionHead.metrics) == 0) &
+		(len(evolutionBaseline.spans) == 0) &
+		(len(evolutionHead.spans) == 0) &
+		(len(evolutionBaseline.events) == 0) &
+		(len(evolutionHead.events) == 0) &
+		(len(evolutionBaseline.entities) == 0) &
+		(len(evolutionHead.entities) == 0) &
+		(evolutionBaseline.attributes.local == evolutionBaseline.attributes.visible) &
+		(evolutionHead.attributes.local == evolutionHead.attributes.visible) &
+		(len(evolutionBaseline.attributes.local) == 2) &
+		(len(evolutionHead.attributes.local) == 3) &
+		([for old, target in renames {
+			let before = evolutionBaseline.attributes.local[old]
+			let retired = evolutionHead.attributes.local[old]
+			let after = evolutionHead.attributes.local[target]
+			{
+				old_type:      before.type == "template[string[]]"
+				retired_alias: retired.type == before.type && retired.deprecated.reason == "renamed" &&
+						retired.deprecated.renamed_to == target
+				new_type: after.type == before.type
+				active: !list.Contains([for name, _ in before {name}], "deprecated") &&
+					!list.Contains([for name, _ in after {name}], "deprecated")
+			}
+		}] == [for _ in renames {{old_type: true, retired_alias: true, new_type: true, active: true}}])
+	if evolutionRPCRequestMetadataRecord != _|_ && _evolutionReady {
+		evolutionRPCRequestMetadataRecord: value: schema_url: evolutionMapping.baseline
+		let source = evolutionRPCRequestMetadataRecord.value.attributes
+		let projected = [
+			for row in source
+			for old, target in renames
+			if strings.HasPrefix(row.key, old+".") {
+				key:    target + "." + strings.TrimPrefix(row.key, old+".")
+				values: row.values
+			},
+		]
+		let concreteRecord = json.Marshal(evolutionRPCRequestMetadataRecord)
+		if len(concreteRecord) > 0 {
+			evolvedRPCRequestMetadata: {
+				schema_url: evolutionMapping.head
+				attributes: projected
+			}
+		}
+		if len(projected) != len(source) || !list.UniqueItems([for row in projected {row.key}]) {
+			evolvedRPCRequestMetadata: error("RPC request metadata fan-in would collide; values are not merged")
+		}
 	}
 }

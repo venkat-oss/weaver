@@ -5,16 +5,26 @@ weaver registry check --cue-v1-event-body-preview browser-events.yaml
 ```
 
 This explicit check-only mode prints a private JSON receipt with the typed
-authored event and the loss it would incur in a V2 package. It supports the
-single named, map-bodied V1 event shape exercised by the SemConv
-`browser.web_vital` fixture: ordered enum, double, and string fields, their
-typed examples, and exact requirements. It does not accept other inputs or
-policy controls, derive names from prefixes, publish, or provide a V2
-event body.
+authored source and the loss it would incur in a V2 package. The
+`browser.web_vital` fixture still emits its original singleton /1 receipt.
+The original SemConv V1.40 GenAI deprecated event document is the bounded
+multi-event case:
+
+```sh
+weaver registry check --cue-v1-event-body-preview model/gen-ai/deprecated/events-deprecated.yaml
+```
+
+That /2 receipt retains the helper and all five named events in authored
+order. It keeps nested maps, map arrays, string enum members, typed examples,
+and the V1 literal `undefined` without coercion. Each loss record points to
+the exact body within the single typed source document, reports
+`publication_refused`, and has no reverse mapping from V2. This checks
+authored syntax and types, not dependency resolution or rollout. Arbitrary
+multi-event inputs and deeper body shapes are not admitted.
 
 The same strict YAML staging used by local directory checks rejects
 duplicate keys; a prefix cannot substitute for a missing V1 event name when
-a body is present. On success, `projection_loss.disposition` is still
+a body is present. On success, the loss disposition is still
 `publication_refused`. A success status means the preview was produced,
 not that the source can be published losslessly. The default importer and
 package behavior remain unchanged. The receipt is not a migration

@@ -160,7 +160,8 @@ import (
 }
 #LegacyPublicAttributeGroup: #LegacyPublicGroupDefinition | #LegacyPublicGroupExtension
 #LegacyMetricGroup: {
-	#LegacyGroupBase
+	#LegacyGroupIdentity
+	stability:    "stable" | "development" | "release_candidate"
 	extends?:     string & !=""
 	type:         "metric"
 	annotations?: #MetricPolicyAnnotations
@@ -668,9 +669,8 @@ _normalizedSources: [
 				for group in file.groups if group.type == "attribute_group"
 				if list.Contains([for id, _ in _legacyPrivateHelpers {id}], group.id) {
 					let helper = _legacyPrivateHelpers[group.id]
-					id:                    helper.id
-					visibility:            "internal"
-					retain_legacy_catalog: true
+					id:         helper.id
+					visibility: "internal"
 					attributes: [
 						for item in (#LegacyPrivateSignalEntries & {signal: helper}).value {
 							for field, val in item if field != "sampling_relevant" && field != "annotations" && field != "tag" {(field): val}
@@ -840,12 +840,76 @@ if len(_legacySpanBindingStability) > 0 {
 		_mixedLosses: span_binding_refinement_stability: error("V1 span refinement use-site stability is outside the qualified source lane")
 	}
 }
+
+// In the qualified V1 lane, an explicitly empty helper note clears an
+// inherited note. Keep the declaration intact and tag its exact owner/key;
+// an omitted note or a V2 empty string is not a clear operation.
+_legacyReleaseCandidateMetricParents: [
+	for input in _mixedInputs
+	for field, groups in input.definition if field == "groups"
+	for group in groups if group.type == "metric" if group.stability == "release_candidate"
+	for key, parent in group if key == "extends" {parent},
+]
+_legacyHelperNoteClears: {
+	for id, helper in _legacyPrivateHelpers if list.Contains(_legacyReleaseCandidateMetricParents, id) {
+		let clear = {
+			for field, attrs in helper if field == "attributes"
+			for attr in attrs for key, value in attr if key == "note" && value == "" {(attr.ref): true}
+		}
+		if len(clear) > 0 {(id): clear}
+	}
+}
+_legacyHelperNoteClearChecks: [
+	for id, clear in _legacyHelperNoteClears {
+		if !_mixedRetainsAuthoredSources || _mixedDirectoryWireOnlyPublication {
+			error("V1 private helper note clears require retained authored sources")
+		}
+		let helper = _legacyPrivateHelpers[id]
+		if helper.extends == _|_ {
+			error("V1 private helper note clears require an inherited helper: \(id)")
+		}
+		if helper.extends != _|_ {
+			let parent = _legacyPrivateHelpers[helper.extends]
+			let inherited = [for field, attrs in parent if field == "attributes" for attr in attrs {attr.ref}]
+			for key, _ in clear if !list.Contains(inherited, key) {
+				error("V1 private helper note clear requires an immediate inherited reference: \(id)/\(key)")
+			}
+		}
+		if _legacyHelperAnnotationMaps[id] != _|_ {
+			error("V1 private helper note clears cannot combine annotation replacement: \(id)")
+		}
+		for field, attrs in helper if field == "attributes"
+		for attr in attrs if clear[attr.ref] != _|_ {
+			if len([for key, _ in attr if !list.Contains(["ref", "note", "requirement_level"], key) {key}]) > 0 {
+				error("unsupported fields on V1 private helper note clear: \(id)/\(attr.ref)")
+			}
+		}
+	},
+	for input in _mixedInputs
+	for field, groups in input.definition if field == "groups"
+	for group in groups for key, parent in group
+	if key == "extends" && _legacyHelperNoteClears[parent] != _|_ {
+		if group.type != "metric" {
+			error("V1 private helper note clears support only direct metric consumers: \(group.id)")
+		}
+		if group.type == "metric" {
+			for field, attrs in group if field == "attributes" if len(attrs) > 0 {
+				error("V1 private helper note clear metric consumers cannot add inline overrides: \(group.id)")
+			}
+		}
+	},
+]
 _legacyRegistryOverlays: {
+	for helper, keys in _legacyHelperNoteClears {
+		attribute_groups: (helper): legacy_clear_binding_notes: keys
+	}
+
 	for binding in _legacySpanBindingStability if binding.value != null && !binding.refinement {
 		spans: (binding.span): legacy_binding_stability: (binding.attribute): binding.value
 	}
 
 	for groupID, helper in _legacyPrivateHelpers {
+		attribute_groups: (groupID): retain_legacy_catalog: true
 		let tags = {
 			for _, attrs in {for k, v in helper if k == "attributes" {(k): v}}
 			for entry in attrs
@@ -903,6 +967,7 @@ mixedStage: {
 		public_parent_checks: _legacyParentInclusions
 		span_parent_checks:   _legacySpanRefinements
 		annotation_checks:    _legacyAnnotationChecks
+		note_clear_checks:    _legacyHelperNoteClearChecks
 		document_counts: [for input in _mixedInputs {input.document_count}]
 		documents: [for input in _mixedInputs {input.validated}]
 		losses: _mixedLosses
