@@ -167,6 +167,7 @@ utoipa = { workspace = true, features = ["axum_extras"] }
 serde.workspace = true
 serde-saphyr.workspace = true
 serde_json.workspace = true
+sha2 = "=0.10.9"
 convert_case.workspace = true
 walkdir.workspace = true
 include_dir.workspace = true

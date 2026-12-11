@@ -38,7 +38,7 @@ def browse(root, args, use_cue, disabled_build=False, caller_view=None):
     base = "http://" + address
     logfile = root / ("native.log" if use_cue else "stock.log")
 
-    def request(path, *, expected=200, method="GET", raw=False):
+    def request(path, *, expected=200, method="GET", raw=False, receipt=None):
         try:
             response = opener.open(Request(base + path, method=method), timeout=2)
         except HTTPError as e:
@@ -46,6 +46,10 @@ def browse(root, args, use_cue, disabled_build=False, caller_view=None):
         with response:
             assert response.status == expected, (path, response.status, expected)
             body = response.read()
+            if receipt is not None:
+                observed_headers = (response.headers.get("Weaver-View-Id"),
+                                    response.headers.get("Weaver-Browse-Snapshot-Sha256"))
+                receipt.append(observed_headers)
             if raw:
                 assert response.headers.get("Content-Type") == "application/json"
                 return body
@@ -132,13 +136,19 @@ def browse(root, args, use_cue, disabled_build=False, caller_view=None):
                 assert request(projection + "/.schema_url", expected=404) == unknown
                 if caller_view is not None:
                     url = projection + "/stable-events"
-                    payload = request(url, raw=True)
+                    receipts = []
+                    payload = request(url, raw=True, receipt=receipts)
                     assert payload == b'[{"name":"app.completed","stability":"stable"}]'
-                    assert request(url + "?filter=.", expected=400) == {
+                    view_id, digest = receipts[0]
+                    assert view_id == "stable-events" and re.fullmatch(r"[a-f0-9]{64}", digest)
+                    assert request(projection + "/schema-url", receipt=receipts) == schema_url
+                    assert request(url + "?filter=.", expected=400, receipt=receipts) == {
                         "error": "Configured CUE views do not accept query parameters"}
-                    assert request(url, expected=405, method="POST") == b""
+                    assert request(url, expected=405, method="POST", receipt=receipts) == b""
                     caller_view.write_text("changed after startup")
-                    assert request(url, raw=True) == payload
+                    assert request(url, raw=True, receipt=receipts) == payload
+                    assert receipts == [(view_id, digest), (None, digest), (None, None),
+                                        (None, None), (view_id, digest)]
             elif disabled_build:
                 assert jq_path not in api["paths"]
                 assert projection_doc not in api["paths"]

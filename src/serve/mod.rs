@@ -160,10 +160,15 @@ fn run_serve(
             ));
         }
         let warnings = cue.validate()?;
+        let bytes = cue.export_raw("serveBrowseSnapshot", "json")?;
         let CueServeSnapshot {
             wire,
             mut projections,
-        } = cue.export("serveBrowseSnapshot")?;
+        } = serde_json::from_slice(&bytes).map_err(cue_error)?;
+        if cue_views.is_some() {
+            projections.browse_snapshot_digest = Some(caller_views::browse_digest(&bytes)?);
+        }
+        drop(bytes);
         if let Some(path) = cue_views {
             projections.caller_views = caller_views::prepare(&mut cue, path)?;
         }

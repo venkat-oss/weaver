@@ -9,8 +9,9 @@ use std::io::Read;
 use std::path::Path;
 use std::process::Command;
 
-use axum::body::Bytes;
+use axum::{body::Bytes, http::HeaderValue};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use weaver_common::diagnostic::DiagnosticMessages;
 
 use crate::registry::cue::{cue_error, CueRegistry};
@@ -107,6 +108,13 @@ fn load(path: &Path) -> Result<ViewFile, DiagnosticMessages> {
         ));
     }
     Ok(value)
+}
+
+pub(super) fn browse_digest(bytes: &[u8]) -> Result<HeaderValue, DiagnosticMessages> {
+    let mut hash = Sha256::new();
+    hash.update(b"weaver:serve-browse-json:v1\n");
+    hash.update(bytes);
+    HeaderValue::from_str(&format!("{:x}", hash.finalize())).map_err(cue_error)
 }
 
 pub(super) fn prepare(

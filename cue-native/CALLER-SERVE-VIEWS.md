@@ -37,3 +37,21 @@ variable names are deployment-specific and are not individual OpenAPI
 operations. Run `test-serve-cli.sh` with stock and the separately built
 default/all-off candidate for runtime HTTP tests; direct CUE comparisons
 alone do not qualify the compiled route.
+
+### Browse snapshot readback
+
+A configured-view success identifies the exact configured name in
+`Weaver-View-Id` and its startup browse export in
+`Weaver-Browse-Snapshot-Sha256`. In configured mode the existing
+`schema-url` projection returns the same digest header alongside the
+exact schema URL as JSON; it does not identify itself as a configured
+view. No conditional HTTP caching or ETag behavior is added.
+
+The digest covers the ASCII prefix `weaver:serve-browse-json:v1`, one
+newline, and the exact JSON bytes from the startup CUE
+`serveBrowseSnapshot` export, including the resolved wire registry and
+its built-in projections. It requires no additional registry export.
+Compute the comparison value using the same trusted input snapshot and
+pinned CUE/export format. Matching headers from two requests alone do
+not authenticate the server. The digest does not identify values absent
+from the browse export, the caller's selector, or its exact body bytes.

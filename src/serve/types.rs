@@ -91,6 +91,8 @@ pub(super) struct BrowseProjections {
     pub(super) metric_inventory: Vec<MetricInventoryRow>,
     #[serde(skip)]
     pub(super) caller_views: std::collections::BTreeMap<String, axum::body::Bytes>,
+    #[serde(skip)]
+    pub(super) browse_snapshot_digest: Option<axum::http::HeaderValue>,
 }
 
 /// Public identity and stability for a resolved base event.

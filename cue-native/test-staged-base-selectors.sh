@@ -63,10 +63,13 @@ spans:
 """
 root_imports = """imports:
   metrics: [lab.*, lab.request, lab.hidden]
-  spans: [lab.request]
+  spans: [lab.request, lab.missing]
 """
 files = ("manifest.yaml", "resolved.yaml")
-expected_warning = [{"UnmatchedImport": {"pattern": "lab.hidden", "signal": "metrics"}}]
+expected_warning = [
+    {"UnmatchedImport": {"pattern": "lab.hidden", "signal": "metrics"}},
+    {"UnmatchedImport": {"pattern": "lab.missing", "signal": "spans"}},
+]
 
 
 def canonical_indices(raw):
@@ -142,6 +145,34 @@ with TemporaryDirectory(prefix="weaver-staged-base-selectors-") as temp:
         assert got.returncode == 0 and {p.name for p in output.iterdir()} == set(files), got
         return json.loads(got.stderr) if got.stderr else []
 
+    candidate = os.getenv("WEAVER_CLI")
+    request = work / "selector.json"
+
+    def cli(output, pairs=pair_dirs, definition=root / "model.yaml", *,
+            failure=None, skip=True, v2=True, uri="resolved.yaml"):
+        request.write_text(json.dumps({
+            "root_manifest": str((root / "manifest.yaml").relative_to(work)),
+            "root_definition": str(definition.relative_to(work)),
+            "providers": [{k: str((pair / n).relative_to(work))
+                           for k, n in (("manifest", "manifest.yaml"), ("wire", "resolved.yaml"))}
+                          for pair in pairs],
+        }))
+        cmd = [candidate, "--quiet", "--config", "weaver.toml", "registry", "package",
+               "--diagnostic-format", "json", "--staged-base-selectors-request", request,
+               "--resolved-registry-uri", uri, "-o", output]
+        if v2:
+            cmd.append("--v2")
+        if skip:
+            cmd.append("--skip-policies")
+        got = subprocess.run(cmd, cwd=work, env={**os.environ, "PATH": str(cue.parent) + os.pathsep + os.environ["PATH"]},
+                             capture_output=True, timeout=25)
+        assert not got.stdout, got
+        if failure:
+            assert got.returncode != 0 and failure in got.stderr.decode(), got
+            return None
+        assert got.returncode == 0 and {p.name for p in output.iterdir()} == set(files), got
+        return json.loads(got.stderr)
+
     results = {}
     for lane, names in (("forward", ["metric", "span"]), ("reverse", ["span", "metric"])):
         (root / "manifest.yaml").write_text(base_manifest + "dependencies:\n" + "".join(
@@ -151,6 +182,11 @@ with TemporaryDirectory(prefix="weaver-staged-base-selectors-") as temp:
         assert got.returncode == 0, got
         stock_warnings = [row["error"] for row in json.loads(got.stderr) if "UnmatchedImport" in row["error"]]
         assert publish(native, pair_dirs if lane == "forward" else pair_dirs[::-1]) == stock_warnings == expected_warning
+        if candidate:
+            cli_output = work / ("cli-" + lane)
+            warnings = cli(cli_output, pair_dirs if lane == "forward" else pair_dirs[::-1])
+            assert warnings == [row for row in json.loads(got.stderr) if "UnmatchedImport" in row["error"]]
+            assert {n: decode(cli_output / n) for n in files} == {n: decode(native / n) for n in files}
         assert decode(native / "manifest.yaml") == decode(expected / "manifest.yaml")
         assert decode(native / "manifest.yaml")["dependencies"] == [{"schema_url": urls[k]} for k in names]
         wire = decode(native / "resolved.yaml")
@@ -214,6 +250,25 @@ with TemporaryDirectory(prefix="weaver-staged-base-selectors-") as temp:
     forged_wire["refinements"]["spans"][0]["annotations"] = {"dependency_resolution": {"exclude": True}}
     (forged / "resolved.yaml").write_text(json.dumps(forged_wire))
     publish(forbidden, (pair_dirs[0], forged), failure="aliasView.payload.annotations.dependency_resolution: field not allowed")
+    if candidate:
+        accepted = work / "cli-reverse"
+        before_cli = {p.name: (p.read_bytes(), p.stat().st_ino, p.stat().st_mtime_ns) for p in accepted.iterdir()}
+        cli(forbidden, (older, pair_dirs[1]), failure="require the exact authored provider set")
+        cli(forbidden, (pair_dirs[0], forged), failure="aliasView.payload.annotations.dependency_resolution: field not allowed")
+        cli(forbidden, definition=unsupported, failure="invalid value")
+        cli(forbidden, pairs=pair_dirs[:1], failure="array of length 2")
+        cli(forbidden, skip=False, failure="requires --skip-policies")
+        cli(forbidden, v2=False, failure="V2")
+        duplicate = work / "duplicate.yaml"
+        duplicate.write_bytes((root / "model.yaml").read_bytes() + b"\nfile_format: definition/2\n")
+        cli(forbidden, definition=duplicate, failure="duplicate")
+        cli(accepted, failure="Failed to write output file")
+        assert before_cli == {p.name: (p.read_bytes(), p.stat().st_ino, p.stat().st_mtime_ns) for p in accepted.iterdir()}
+        alternate = work / "cli-uri"
+        cli(alternate, uri="alternate.yaml")
+        assert decode(alternate / "manifest.yaml")["resolved_registry_uri"] == "alternate.yaml"
+        assert decode(alternate / "resolved.yaml") == decode(accepted / "resolved.yaml")
+
     assert not forbidden.exists() and not list(work.glob(".weaver-cue.*"))
     assert before == {p.name: (p.read_bytes(), p.stat().st_ino, p.stat().st_mtime_ns) for p in existing.iterdir()}
 print("Scoped staged mixed selectors preserve stock owner-qualified catalog, visibility, and selector warnings.")

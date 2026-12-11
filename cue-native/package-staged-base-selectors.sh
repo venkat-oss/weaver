@@ -37,11 +37,14 @@ done
 printf ']\n' >>"$tmp/providers.cue"
 "$cue" export "$module/registry.cue" "$module/staged-dependency-graph.cue" \
     "$module/staged-dependency-payload.cue" "$module/verify-dependencies.cue" \
-    "$module/staged-base-selectors.cue" "$tmp/"*.cue -e stagedBaseSelectorSeed >"$tmp/seed.json"
-"$cue" import -p registry -l _scopedSelectorsChecked: json: "$tmp/seed.json" -o "$tmp/seed.cue"
-printf 'package registry\npublication: _scopedSelectorsChecked.publication\n_verifiedStagedBaseSelectors: _scopedSelectorsChecked.verified\n' >"$tmp/canonical.cue"
+    "$module/staged-base-selectors.cue" "$tmp/"*.cue -e stagedPublicationSeed >"$tmp/seed.json"
+{
+    printf 'package registry\n_stagedPublication: '
+    cat "$tmp/seed.json"
+    printf '\npublication: _stagedPublication.publication\n_verifiedStagedBaseSelectors: _stagedPublication.verified\n'
+} >"$tmp/canonical.cue"
 if [ "$("$cue" export "$tmp/seed.json" -e 'len(warnings)')" -gt 0 ]; then
     "$cue" export "$tmp/seed.json" -e warnings >"$tmp/warnings.json"
 fi
-CUE="$cue" "$module/package.sh" "$output" "$tmp/seed.cue" "$tmp/canonical.cue"
+CUE="$cue" "$module/package.sh" "$output" "$tmp/canonical.cue"
 if [ -f "$tmp/warnings.json" ]; then cat "$tmp/warnings.json" >&2; fi

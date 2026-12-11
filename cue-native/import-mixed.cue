@@ -196,6 +196,7 @@ import (
 #LegacySpanAttributeReference: {
 	#LegacyAttributeReference
 	sampling_relevant?: bool
+	stability?:         #V2SignalStability | null
 }
 #LegacySpanGroup: {
 	#LegacyGroupBase
@@ -715,7 +716,9 @@ _normalizedSources: [
 					name: {for k, v in group if k == "name" {note: v}}
 					for k, v in group if k != "id" && k != "type" && k != "span_kind" && k != "name" && k != "extends" && k != "attributes" {(k): v}
 					if !(#LegacyNeedsOrderedSignalEntries & {signal: input.definition.groups[i]}).value {
-						attributes: group.attributes
+						attributes: [for item in group.attributes {
+							for field, value in item if field != "stability" {(field): value}
+						}]
 					}
 				},
 			]
@@ -810,7 +813,31 @@ _legacyMetricAnnotationMaps: {
 
 // The mixed V1 ingress carries ordered inherited bindings into the shared
 // resolver. The ordinary V2 source grammar is not widened by this adapter.
+_legacySpanBindingStability: [
+	for input in _mixedInputs
+	for field, groups in input.definition if field == "groups"
+	for i, group in groups if group.type == "span"
+	for k, attrs in group if k == "attributes"
+	for attr in attrs for key, v in attr if key == "stability" {
+		span:      strings.TrimPrefix(input.validated.groups[i].id, "span.")
+		attribute: attr.ref
+		value:     v
+		refinement: (#LegacyIsSpanRefinement & {span: group}).value
+	},
+]
+if len(_legacySpanBindingStability) > 0 {
+	if !_mixedRetainsAuthoredSources || _mixedDirectoryWireOnlyPublication {
+		_mixedLosses: span_binding_stability: error("V1 span use-site stability presence requires retained authored sources")
+	}
+	for binding in _legacySpanBindingStability if binding.refinement {
+		_mixedLosses: span_binding_refinement_stability: error("V1 span refinement use-site stability is outside the qualified source lane")
+	}
+}
 _legacyRegistryOverlays: {
+	for binding in _legacySpanBindingStability if binding.value != null && !binding.refinement {
+		spans: (binding.span): legacy_binding_stability: (binding.attribute): binding.value
+	}
+
 	for groupID, helper in _legacyPrivateHelpers {
 		let tags = {
 			for _, attrs in {for k, v in helper if k == "attributes" {(k): v}}
@@ -847,7 +874,9 @@ _legacyRegistryOverlays: {
 		let originalSignal = input.validated.groups[i]
 		let entries = (#LegacyPrivateSignalEntries & {signal: original}).value
 		if original.type == "span" {
-			spans: (strings.TrimPrefix(originalSignal.id, "span.")): attribute_entries: entries
+			spans: (strings.TrimPrefix(originalSignal.id, "span.")): attribute_entries: [for item in entries {
+				for field, value in item if field != "stability" {(field): value}
+			}]
 		}
 		if original.type == "event" {
 			events: (originalSignal.name): attribute_entries: entries

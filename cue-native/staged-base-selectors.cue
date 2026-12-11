@@ -102,7 +102,7 @@ let chosenRows = [for item in staged.symbols {
 	explicit_requirement: checked.explicit_requirement
 }]
 let authoredPublication = publication
-stagedBaseSelectorSeed: {
+stagedPublicationSeed: {
 	proof: {
 		root_manifest:   _stagedSelectorsManifest
 		root_definition: _stagedSelectorsDefinition

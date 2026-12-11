@@ -10,7 +10,7 @@ use std::process::Command;
 
 use clap::Args;
 use serde::Deserialize;
-use weaver_common::diagnostic::DiagnosticMessages;
+use weaver_common::diagnostic::{DiagnosticMessage, DiagnosticMessages};
 
 use crate::registry::cue::{cue_error, import_yaml_documents, strict_yaml_preflight, CueRegistry};
 use crate::{DiagnosticArgs, ExitDirectives};
@@ -112,6 +112,21 @@ pub(super) enum StagedPublicationKind {
     Span,
     /// One named metric and span on a shared authored diamond.
     Paired,
+    /// Exact or bounded trailing-wildcard imports from two direct leaves.
+    BaseSelectors,
+}
+
+#[derive(Deserialize)]
+struct StagedPublicationFindings {
+    // Read only diagnostics. The original seed bytes, not a reserialized
+    // representation of the payload, are handed to the canonical publisher.
+    #[serde(default)]
+    warnings: Vec<StagedPublicationWarning>,
+}
+
+#[derive(Deserialize)]
+enum StagedPublicationWarning {
+    UnmatchedImport { pattern: String, signal: String },
 }
 
 /// Load only explicitly provided, independently obtained artifacts. The
@@ -120,7 +135,7 @@ pub(super) fn staged_publication_snapshot(
     request: &Path,
     kind: StagedPublicationKind,
     package_projections: &[(&str, &str)],
-) -> Result<CueRegistry, DiagnosticMessages> {
+) -> Result<(CueRegistry, DiagnosticMessages), DiagnosticMessages> {
     if !fs::symlink_metadata(request).map_err(cue_error)?.is_file() {
         return Err(cue_error(
             "expected a regular staged publication request without symlinks",
@@ -144,6 +159,11 @@ pub(super) fn staged_publication_snapshot(
             "stagedPairRoot",
             include_str!("../../cue-native/staged-paired-package.cue"),
         ),
+        StagedPublicationKind::BaseSelectors => (
+            2,
+            "stagedSelectors",
+            include_str!("../../cue-native/staged-base-selectors.cue"),
+        ),
     };
     if authored.providers.len() != count {
         return Err(cue_error(format!(
@@ -159,11 +179,14 @@ pub(super) fn staged_publication_snapshot(
         &format!("{root_label}Definition"),
     )?;
     artifacts.load_providers(&authored.providers, "")?;
-    let is_metric = matches!(kind, StagedPublicationKind::Metric);
+    let needs_span_owner = matches!(
+        kind,
+        StagedPublicationKind::Span | StagedPublicationKind::Paired
+    );
     artifacts.attach_contracts(
         std::iter::once(REGISTRY_CONTRACT)
             .chain(STAGED_CONTRACTS)
-            .chain((!is_metric).then_some((
+            .chain(needs_span_owner.then_some((
                 "staged_span_owner.cue",
                 include_str!("../../cue-native/staged-span-owner.cue"),
             )))
@@ -175,25 +198,48 @@ pub(super) fn staged_publication_snapshot(
         Command::new("cue")
             .args(["export", "-e", "stagedPublicationSeed", "--out", "json"])
             .args(&artifacts.inputs),
-        if is_metric {
-            "could not verify staged metric publication"
-        } else {
-            "could not verify staged diamond publication"
+        match kind {
+            StagedPublicationKind::Metric => "could not verify staged metric publication",
+            StagedPublicationKind::Span | StagedPublicationKind::Paired => {
+                "could not verify staged diamond publication"
+            }
+            StagedPublicationKind::BaseSelectors => "could not verify staged base selectors",
         },
     )?;
     let seed = String::from_utf8(seed).map_err(cue_error)?;
-    let canonical_fields = if is_metric {
-        "registry: metric_import: _stagedPublication.verified.metric_import\n\
-         dependencyInputs: metricProvider: _stagedPublication.verified.metric_provider"
-    } else {
-        "_verifiedStagedSpanImport: _stagedPublication.verified"
+    let findings: StagedPublicationFindings = serde_json::from_str(&seed).map_err(cue_error)?;
+    let warnings = DiagnosticMessages::new(
+        findings
+            .warnings
+            .into_iter()
+            .map(|warning| match warning {
+                StagedPublicationWarning::UnmatchedImport { pattern, signal } => {
+                    DiagnosticMessage::new(weaver_resolver::Error::UnmatchedImport {
+                        pattern,
+                        signal,
+                    })
+                }
+            })
+            .collect(),
+    );
+    let canonical_fields = match kind {
+        StagedPublicationKind::Metric => {
+            "registry: metric_import: _stagedPublication.verified.metric_import\n\
+             dependencyInputs: metricProvider: _stagedPublication.verified.metric_provider"
+        }
+        StagedPublicationKind::Span | StagedPublicationKind::Paired => {
+            "_verifiedStagedSpanImport: _stagedPublication.verified"
+        }
+        StagedPublicationKind::BaseSelectors => {
+            "_verifiedStagedBaseSelectors: _stagedPublication.verified"
+        }
     };
     let canonical = format!(
         "package registry\n_stagedPublication: {seed}\npublication: _stagedPublication.publication\n{canonical_fields}\n"
     );
     let mut projections = package_projections.to_vec();
     projections.push(("verified_staged_seed.cue", &canonical));
-    CueRegistry::snapshot(&[], None, &projections)
+    Ok((CueRegistry::snapshot(&[], None, &projections)?, warnings))
 }
 
 struct Artifacts<'a> {

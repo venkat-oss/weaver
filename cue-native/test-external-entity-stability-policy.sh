@@ -37,11 +37,12 @@ packagePolicy: rules: unstable_entity_association: {
     diagnostic: {level: "violation", message: "Stable signal"}
 }
 CUE
+model="$tmp/model.cue"
 snapshot() {
     action=$1
     shift
     "$cue" "$action" cue-native/registry.cue cue-native/materialized.cue cue-native/package-policy.cue \
-        "$tmp/model.cue" "$tmp/pin.cue" "$@"
+        "$model" "$tmp/pin.cue" "$@"
 }
 snapshot vet -c "$tmp/provider.cue" "$tmp/policy.cue"
 snapshot export "$tmp/provider.cue" "$tmp/policy.cue" -e packageFindings >"$tmp/native.json"
@@ -69,6 +70,35 @@ grep -q 'requires an exact direct provider owner' "$tmp/owner.err"
 sed 's/value: "development"/value: "stable"/' "$tmp/provider.cue" >"$tmp/stable-provider.cue"
 snapshot export "$tmp/stable-provider.cue" "$tmp/policy.cue" -e packageFindings >"$tmp/stable.json"
 
+# Introduce the same type name at the root's own schema URL while preserving
+# the actual independent provider unchanged. Stock, not a hand-authored
+# CUE provenance claim, decides which host the metric uses.
+mkdir "$tmp/shadow"
+cp "$fixture/main/registry.yaml" "$fixture/main/entity_associations.rego" "$tmp/shadow/"
+sed "s|registry_path: $fixture/dep|registry_path: $(realpath "$fixture/dep")|"     "$fixture/main/manifest.yaml" >"$tmp/shadow/manifest.yaml"
+cat >>"$tmp/shadow/registry.yaml" <<'YAML'
+entities:
+  - type: host
+    brief: A local host identity.
+    requirement_level: recommended
+    stability: stable
+    identity:
+      - ref: request.count
+YAML
+"$stock" --quiet --config "$tmp/config.toml" registry check --v2 -r "$tmp/shadow"     --diagnostic-format json --diagnostic-stdout >"$tmp/shadow-stock-check.json"
+"$stock" --quiet --config "$tmp/config.toml" registry package --v2 -r "$tmp/shadow"     --resolved-registry-uri resolved.yaml -o "$tmp/shadow-stock" 2>"$tmp/shadow-stock.err"
+"$cue" export "$tmp/shadow-stock/resolved.yaml" >"$tmp/shadow-stock-wire.json"
+"$cue" export cue-native/registry.cue cue-native/import-v2.cue "$tmp/shadow/registry.yaml"     -l source: -e registry >"$tmp/shadow-model.json"
+"$cue" import -p registry -l registry: "$tmp/shadow-model.json" -o "$tmp/shadow-model.cue"
+# Do not add a second source file to the same canonical data; resolve this
+# case independently using the same unchanged provider readback.
+(
+    model="$tmp/shadow-model.cue"
+    snapshot vet -c "$tmp/provider.cue" "$tmp/policy.cue"
+    snapshot export "$tmp/provider.cue" "$tmp/policy.cue" -e resolvedRegistry >"$tmp/shadow-native.json"
+    snapshot export "$tmp/provider.cue" "$tmp/policy.cue" -e packageFindings >"$tmp/shadow-findings.json"
+)
+
 if [ -n "${WEAVER_CLI:-}" ]; then
     status=0
     "$WEAVER_CLI" --quiet --config "$tmp/config.toml" registry package --v2 \
@@ -77,6 +107,8 @@ if [ -n "${WEAVER_CLI:-}" ]; then
         --resolved-registry-uri resolved.yaml -o "$tmp/absent/out" >"$tmp/cli.json" || status=$?
     test "$status" = 1
     test ! -e "$tmp/absent"
+    "$WEAVER_CLI" --quiet --config "$tmp/config.toml" registry package --v2         --cue-file "$tmp/shadow-model.cue" --cue-file "$tmp/pin.cue" --cue-file "$tmp/provider.cue"         --cue-policy-file "$tmp/policy.cue" --diagnostic-format json         --resolved-registry-uri resolved.yaml -o "$tmp/shadow-cli"
+    "$cue" export "$tmp/shadow-cli/resolved.yaml" >"$tmp/shadow-cli-wire.json"
 fi
 python3 - "$tmp" <<'PY'
 import json
@@ -97,6 +129,21 @@ owner = "https://example.com/entities-dep/1.0.0"
 observed = read("observed")[owner]
 assert observed["host"]["stability_evidence"] == {"value": "development", "provenance": {"source": owner}}
 assert observed["service"]["stability_evidence"] == {"value": "stable", "provenance": {"source": owner}}
+shadow_stock = read("shadow-stock-wire")
+shadow_native = read("shadow-native")
+assert diagnostics("shadow-stock-check") == read("shadow-findings") == []
+stock_metric, = shadow_stock["registry"]["metrics"]
+stock_tree, = stock_metric["entity_associations"]
+native_tree, = shadow_native["metrics"]["main.request.count"]["entity_associations"]
+assert stock_tree["all_of"] == [{"type": "service", "provenance": {"source": 0}}, {"type": "host"}]
+assert shadow_stock["dependencies"][0] == owner
+assert native_tree["all_of"] == [{"type": "service", "provenance": {"source": owner}}, {"type": "host"}]
+assert shadow_native["publication"]["schema_url"] == shadow_stock["schema_url"] != owner
+stock_host, = shadow_stock["registry"]["entities"]
+assert stock_host["type"] == "host" and stock_host["stability"] == shadow_native["entities"]["host"]["stability"] == "stable"
+assert shadow_native["external_entities"][owner]["host"]["stability_evidence"] == observed["host"]["stability_evidence"]
 if (root / "cli.json").exists():
     assert diagnostics("cli") == stock
+    candidate_metric, = read("shadow-cli-wire")["registry"]["metrics"]
+    assert candidate_metric["entity_associations"] == stock_metric["entity_associations"]
 PY

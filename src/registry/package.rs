@@ -77,6 +77,12 @@ pub struct RegistryPackageArgs {
     #[config]
     staged_paired_request: Option<PathBuf>,
 
+    /// Publish bounded metric and span selectors from two exact local leaf packages.
+    /// Requires V2, CUE on PATH, and an explicit policy skip.
+    #[arg(long, conflicts_with_all = ["registry", "cue_file", "cue_policy_file", "staged_metric_request", "staged_span_request", "staged_paired_request", "cue_v1_directory"])]
+    #[config]
+    staged_base_selectors_request: Option<PathBuf>,
+
     /// Standalone CUE package policy. Cannot be combined with Rego policies or policy skipping.
     #[arg(long)]
     #[config]
@@ -263,6 +269,7 @@ pub(crate) fn command(
             || cmd_config.config.staged_metric_request.is_some()
             || cmd_config.config.staged_span_request.is_some()
             || cmd_config.config.staged_paired_request.is_some()
+            || cmd_config.config.staged_base_selectors_request.is_some()
             || unsupported_local_options()
         {
             return Err(cue_error(
@@ -296,6 +303,10 @@ pub(crate) fn command(
             cmd_config.config.staged_paired_request.as_deref(),
             StagedPublicationKind::Paired,
         ),
+        (
+            cmd_config.config.staged_base_selectors_request.as_deref(),
+            StagedPublicationKind::BaseSelectors,
+        ),
     ]
     .into_iter()
     .filter_map(|(request, kind)| request.map(|path| (path, kind)));
@@ -319,12 +330,12 @@ pub(crate) fn command(
             ));
         }
         let uri = publication_uri(&resolved_registry_uri)?;
-        let snapshot = staged_publication_snapshot(
+        let (snapshot, warnings) = staged_publication_snapshot(
             request,
             kind,
             &[PACKAGE_PROJECTION, ("publication_uri.cue", &uri)],
         )?;
-        return publish_cue(&snapshot, &output, DiagnosticMessages::empty());
+        return publish_cue(&snapshot, &output, warnings);
     }
 
     if let Some(files) = cmd_config.config.cue_file {
@@ -462,6 +473,7 @@ mod tests {
             staged_metric_request: None,
             staged_span_request: None,
             staged_paired_request: None,
+            staged_base_selectors_request: None,
             policy: PolicyArgs {
                 skip_policies: Some(true),
                 ..Default::default()

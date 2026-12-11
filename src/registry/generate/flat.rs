@@ -85,6 +85,7 @@ mod source {
     pub(super) fn registry(
         files: &[PathBuf],
         policy: Option<&Path>,
+        projections: &[(&str, &str)],
     ) -> Result<CueRegistry, DiagnosticMessages> {
         if files.len() > 32 {
             return Err(cue_error(
@@ -105,8 +106,11 @@ mod source {
         if let Some(path) = policy {
             copy_model(path, &staged_policy)?;
         }
-        let mut result =
-            CueRegistry::snapshot_offline(&files, policy.map(|_| staged_policy.as_path()), &[])?;
+        let mut result = CueRegistry::snapshot_offline(
+            &files,
+            policy.map(|_| staged_policy.as_path()),
+            projections,
+        )?;
         if let Some(path) = policy {
             result.set_policy_provenance(path.to_path_buf());
         }
@@ -129,14 +133,15 @@ pub(super) fn read_generator(path: &Path) -> Result<String, DiagnosticMessages> 
 pub(super) fn snapshot_registry(
     files: &[PathBuf],
     policy: Option<&Path>,
+    projections: &[(&str, &str)],
 ) -> Result<CueRegistry, DiagnosticMessages> {
     #[cfg(target_os = "linux")]
     {
-        source::registry(files, policy)
+        source::registry(files, policy, projections)
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (files, policy);
+        let _ = (files, policy, projections);
         Err(cue_error(UNSUPPORTED_HOST))
     }
 }
@@ -151,24 +156,62 @@ pub(super) fn require_supported_if(enabled: bool) -> Result<(), DiagnosticMessag
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum OutputLayout<'a> {
+    Flat,
+    AttributeTree {
+        namespaces: &'a [String],
+        selected: Option<&'a str>,
+    },
+}
+
+impl OutputLayout<'_> {
+    fn version(self) -> &'static str {
+        match self {
+            Self::Flat => "weaver.generator.files/v1",
+            Self::AttributeTree { .. } => "weaver.generator.attribute-tree/v1",
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn directory(self) -> Option<&'static str> {
+        match self {
+            Self::Flat => None,
+            Self::AttributeTree { .. } => Some("attributes"),
+        }
+    }
+}
+
 pub(super) fn publish(
     output: &Path,
     version: Option<&str>,
     files: &[LocalGeneratedFile],
+    layout: OutputLayout<'_>,
 ) -> Result<(), DiagnosticMessages> {
     require_supported_if(true)?;
-    validate(version, files)?;
-    install(output, files)
+    validate(version, files, layout)?;
+    install(output, files, layout)
 }
 
-fn validate(version: Option<&str>, files: &[LocalGeneratedFile]) -> Result<(), DiagnosticMessages> {
-    if version != Some("weaver.generator.files/v1") || !(1..=16).contains(&files.len()) {
+fn validate(
+    version: Option<&str>,
+    files: &[LocalGeneratedFile],
+    layout: OutputLayout<'_>,
+) -> Result<(), DiagnosticMessages> {
+    if version != Some(layout.version()) || !(1..=16).contains(&files.len()) {
         return Err(cue_error("expected one bounded v1 generated file plan"));
     }
     let mut paths = BTreeSet::new();
     let mut bytes = 0;
     for file in files {
-        let (stem, extension) = file.path.split_once('.').unwrap_or_default();
+        let filename = match layout {
+            OutputLayout::Flat => file.path.as_str(),
+            OutputLayout::AttributeTree { .. } => file
+                .path
+                .strip_prefix("attributes/")
+                .ok_or_else(|| cue_error("expected generated path under literal attributes/"))?,
+        };
+        let (stem, extension) = filename.split_once('.').unwrap_or_default();
         let reserved = matches!(stem, "con" | "prn" | "aux" | "nul")
             || ((stem.starts_with("com") || stem.starts_with("lpt"))
                 && stem.len() == 4
@@ -182,6 +225,20 @@ fn validate(version: Option<&str>, files: &[LocalGeneratedFile]) -> Result<(), D
             || reserved
         {
             return Err(cue_error("invalid generated flat filename"));
+        }
+        if let OutputLayout::AttributeTree {
+            namespaces,
+            selected,
+        } = layout
+        {
+            if extension != "md"
+                || !namespaces.iter().any(|namespace| namespace == stem)
+                || selected.is_some_and(|namespace| namespace != stem)
+            {
+                return Err(cue_error(
+                    "generated filename does not match a selected attribute namespace",
+                ));
+            }
         }
         if !paths.insert(&file.path) {
             return Err(cue_error("duplicate output filename"));
@@ -215,13 +272,20 @@ fn enforce_output_spelling(output: &Path) -> Result<(), DiagnosticMessages> {
 }
 
 #[cfg(target_os = "linux")]
-fn install(output: &Path, files: &[LocalGeneratedFile]) -> Result<(), DiagnosticMessages> {
+fn install(
+    output: &Path,
+    files: &[LocalGeneratedFile],
+    layout: OutputLayout<'_>,
+) -> Result<(), DiagnosticMessages> {
     use super::Error;
     use rustix::fs::{fstat, open, renameat_with, Mode, OFlags, RenameFlags};
     use std::{
         fs,
         io::Write,
-        os::{fd::AsRawFd, unix::fs::PermissionsExt},
+        os::{
+            fd::AsRawFd,
+            unix::fs::{DirBuilderExt, PermissionsExt},
+        },
     };
     use weaver_common::log_success;
 
@@ -258,6 +322,14 @@ fn install(output: &Path, files: &[LocalGeneratedFile]) -> Result<(), Diagnostic
         .tempdir_in(anchor)
         .map_err(write_error)?;
     fs::set_permissions(stage.path(), fs::Permissions::from_mode(0o700)).map_err(write_error)?;
+    if let Some(name) = layout.directory() {
+        let child = stage.path().join(name);
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&child)
+            .map_err(write_error)?;
+        fs::set_permissions(&child, fs::Permissions::from_mode(0o700)).map_err(write_error)?;
+    }
     for file in files {
         fs::File::create_new(stage.path().join(&file.path))
             .and_then(|mut handle| handle.write_all(file.contents.as_bytes()))
@@ -285,13 +357,24 @@ fn install(output: &Path, files: &[LocalGeneratedFile]) -> Result<(), Diagnostic
 }
 
 #[cfg(not(target_os = "linux"))]
-fn install(_output: &Path, _files: &[LocalGeneratedFile]) -> Result<(), DiagnosticMessages> {
+fn install(
+    _output: &Path,
+    _files: &[LocalGeneratedFile],
+    _layout: OutputLayout<'_>,
+) -> Result<(), DiagnosticMessages> {
     require_supported_if(true)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{validate, LocalGeneratedFile};
+    use super::{validate, LocalGeneratedFile, OutputLayout};
+
+    fn validate_flat(
+        version: Option<&str>,
+        files: &[LocalGeneratedFile],
+    ) -> Result<(), weaver_common::diagnostic::DiagnosticMessages> {
+        validate(version, files, OutputLayout::Flat)
+    }
 
     fn file(path: &str, size: usize) -> LocalGeneratedFile {
         LocalGeneratedFile {
@@ -301,11 +384,46 @@ mod tests {
     }
 
     #[test]
+    fn attribute_tree_checks_prefix_version_and_canonical_selection() {
+        let namespaces = vec!["my".to_owned(), "attr2".to_owned()];
+        let layout = OutputLayout::AttributeTree {
+            namespaces: &namespaces,
+            selected: Some("my"),
+        };
+        let version = Some("weaver.generator.attribute-tree/v1");
+        assert!(validate(version, &[file("attributes/my.md", 0)], layout).is_ok());
+        for path in [
+            "my.md",
+            "attributes/attr2.md",
+            "attributes/unknown.md",
+            "attributes/my.txt",
+            "attributes/nested/my.md",
+            "attributes/../my.md",
+        ] {
+            assert!(
+                validate(version, &[file(path, 0)], layout).is_err(),
+                "{path}"
+            );
+        }
+        assert!(validate(
+            Some("weaver.generator.files/v1"),
+            &[file("attributes/my.md", 0)],
+            layout,
+        )
+        .is_err());
+        assert!(validate_flat(
+            Some("weaver.generator.files/v1"),
+            &[file("attributes/my.md", 0)],
+        )
+        .is_err());
+    }
+
+    #[test]
     fn host_flat_plan_validation_defends_against_unqualified_emitter() {
         let version = Some("weaver.generator.files/v1");
-        assert!(validate(version, &[file("index.txt", 65_536), file("notes.md", 0)]).is_ok());
-        assert!(validate(version, &[file("index.txt", 65_537)]).is_err());
-        assert!(validate(version, &[file("index.txt", 0), file("index.txt", 0)]).is_err());
+        assert!(validate_flat(version, &[file("index.txt", 65_536), file("notes.md", 0)]).is_ok());
+        assert!(validate_flat(version, &[file("index.txt", 65_537)]).is_err());
+        assert!(validate_flat(version, &[file("index.txt", 0), file("index.txt", 0)]).is_err());
         for path in [
             "../escape.txt",
             "c:/escape.txt",
@@ -313,9 +431,9 @@ mod tests {
             "lpt1.txt",
             "mode.CON.txt",
         ] {
-            assert!(validate(version, &[file(path, 0)]).is_err(), "{path}");
+            assert!(validate_flat(version, &[file(path, 0)]).is_err(), "{path}");
         }
-        assert!(validate(
+        assert!(validate_flat(
             version,
             &[
                 file("a.txt", 65_536),

@@ -417,6 +417,7 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 }
 
 #Span: {
+	legacy_binding_stability?: [string & !=""]: #V2SignalStability
 	attribute_entries?: #SpanGroupEntries
 	if attribute_entries != _|_ {attributes: close({})}
 	deprecated?:  #V2Deprecation
@@ -2466,21 +2467,22 @@ _semanticSpans: {
 	for spanType, span in registry.spans {
 		(spanType): {
 			type: spanType
-			for k, v in span if !list.Contains(["name", "attributes", "attribute_entries", "links", "requirement_level", "entity_associations"], k) {(k): v}
+			for k, v in span if !list.Contains(["name", "attributes", "attribute_entries", "links", "requirement_level", "entity_associations", "legacy_binding_stability"], k) {(k): v}
 			requirement_level: *"recommended" | #SignalRequirement
 			for k, v in span if k == "requirement_level" {(k): v}
 			for k, refs in span if k == "entity_associations" {
 				entity_associations: (#ResolveAssociations & {input: refs}).value
 			}
-			let bound = {
+			let initialBindings = {
 				if span.attribute_entries != _|_ {
 					let expansion = (#ExpandEntries & {
-						consumer: "span.\(spanType)"
+						consumer:  "span.\(spanType)"
 						available: _groupsForInclusion
-						public: true
+						public:    true
 						selfExcluded: (#IsExcluded & {input: span}).value
 						entries: span.attribute_entries
 					}).result
+
 					// Materialize typed expansion rows before binding so repeated
 					// parent/refinement reads do not re-expand each origin.
 					let rows = json.Unmarshal(json.Marshal(expansion.rows))
@@ -2494,6 +2496,23 @@ _semanticSpans: {
 							ref: {for k, v in use if k != "sampling_relevant" {(k): v}}
 						}).value
 						for k, v in use if k == "sampling_relevant" {(k): v}
+					}
+				}
+			}
+			let stabilityOverrides = {for k, values in span if k == "legacy_binding_stability" {values}}
+			let bound = {
+				if len(stabilityOverrides) == 0 {initialBindings}
+				if len(stabilityOverrides) > 0 {
+					for key, item in initialBindings {
+						(key): {
+							for field, value in item if field != "stability" || stabilityOverrides[key] == _|_ {
+								(field): value
+							}
+							if stabilityOverrides[key] != _|_ {stability: stabilityOverrides[key]}
+						}
+					}
+					for attrKey, _ in stabilityOverrides if initialBindings[attrKey] == _|_ {
+						error("V1 span stability override for unresolved binding \(attrKey)")
 					}
 				}
 			}

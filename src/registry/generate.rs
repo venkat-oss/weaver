@@ -138,6 +138,7 @@ const CUE_LOCAL_CONDITIONAL_MARKDOWN: &str = "cue-local-conditional-markdown";
 const CUE_LOCAL_TEXT_MARKDOWN: &str = "cue-local-text-markdown";
 const CUE_LOCAL_SCHEMA_URL_TEXT: &str = "cue-local-schema-url-text";
 const CUE_LOCAL_FLAT_FILES: &str = "cue-local-flat-files";
+const CUE_LOCAL_ATTRIBUTE_TREE: &str = "cue-local-attribute-tree";
 
 pub(crate) fn cue_otel_event_projections() -> Vec<(&'static str, &'static str)> {
     // The shared table/title helpers live with the span body. Do not add span
@@ -556,6 +557,7 @@ enum LocalGenerator {
     TextMarkdown,
     SchemaUrlText,
     FlatFiles,
+    AttributeTree,
 }
 
 impl LocalGenerator {
@@ -585,6 +587,7 @@ generatorOutput: close({
 "#
             }
             Self::TextMarkdown => include_str!("../../cue-native/local-text-markdown.cue"),
+            Self::AttributeTree => include_str!("../../cue-native/local-attribute-tree.cue"),
             Self::FlatFiles => include_str!("../../cue-native/local-flat-files.cue"),
             Self::SchemaUrlText => {
                 r#"package generator
@@ -602,21 +605,61 @@ generatorOutput: close({mode_txt!: string})
             Self::TextMarkdown => CUE_LOCAL_TEXT_MARKDOWN,
             Self::SchemaUrlText => CUE_LOCAL_SCHEMA_URL_TEXT,
             Self::FlatFiles => CUE_LOCAL_FLAT_FILES,
+            Self::AttributeTree => CUE_LOCAL_ATTRIBUTE_TREE,
         }
     }
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct GeneratorAttributeNamespace {
+    root_namespace: String,
+    attributes: Vec<GeneratorAttribute>,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct GeneratorAttribute {
+    key: String,
+    brief: String,
+}
+
+struct LocalGeneratorSnapshot {
+    input: String,
+    warnings: Option<DiagnosticMessages>,
+    namespaces: Vec<String>,
 }
 
 fn local_generator_snapshot(
     kind: LocalGenerator,
     files: &[PathBuf],
     policy: Option<&Path>,
-) -> Result<(String, Option<DiagnosticMessages>), DiagnosticMessages> {
+) -> Result<LocalGeneratorSnapshot, DiagnosticMessages> {
+    if matches!(kind, LocalGenerator::AttributeTree) {
+        let cue = flat::snapshot_registry(
+            files,
+            policy,
+            &[(
+                "grouped_attributes.cue",
+                include_str!("../../cue-native/grouped-attributes.cue"),
+            )],
+        )?;
+        let warnings = cue.validate()?;
+        let rows: Vec<GeneratorAttributeNamespace> = cue.export("groupedAttributes")?;
+        let namespaces = rows.iter().map(|row| row.root_namespace.clone()).collect();
+        let rows = serde_json::to_string(&rows).map_err(cue_error)?;
+        return Ok(LocalGeneratorSnapshot {
+            input: format!(
+                "version: \"weaver.generator.attribute-namespaces/v1\"\nnamespaces: {rows}"
+            ),
+            warnings,
+            namespaces,
+        });
+    }
     if matches!(
         kind,
         LocalGenerator::SchemaUrlText | LocalGenerator::FlatFiles
     ) {
         let cue = if matches!(kind, LocalGenerator::FlatFiles) {
-            flat::snapshot_registry(files, policy)?
+            flat::snapshot_registry(files, policy, &[])?
         } else {
             CueRegistry::snapshot_offline(files, policy, &[])?
         };
@@ -628,7 +671,11 @@ fn local_generator_snapshot(
         } else {
             ""
         };
-        return Ok((format!("{version}schema_url: {value}"), warnings));
+        return Ok(LocalGeneratorSnapshot {
+            input: format!("{version}schema_url: {value}"),
+            warnings,
+            namespaces: Vec::new(),
+        });
     }
     let cue = CueRegistry::snapshot(
         files,
@@ -650,7 +697,11 @@ generatorAttributeNames: _groupedAttributeKeys
     let warnings = cue.validate()?;
     let names: Vec<String> = cue.export("generatorAttributeNames")?;
     let names = serde_json::to_string(&names).map_err(cue_error)?;
-    Ok((format!("attribute_names: [...string] & {names}"), warnings))
+    Ok(LocalGeneratorSnapshot {
+        input: format!("attribute_names: [...string] & {names}"),
+        warnings,
+        namespaces: Vec::new(),
+    })
 }
 
 #[expect(
@@ -708,9 +759,12 @@ fn generate_cue_local(
     };
     let templates = Path::new(&path);
     let schema_url_mode = matches!(kind, LocalGenerator::SchemaUrlText);
-    let flat_files = matches!(kind, LocalGenerator::FlatFiles);
-    flat::require_supported_if(flat_files)?;
-    let generator = if flat_files {
+    let file_plan = matches!(
+        kind,
+        LocalGenerator::FlatFiles | LocalGenerator::AttributeTree
+    );
+    flat::require_supported_if(file_plan)?;
+    let generator = if file_plan {
         flat::read_generator(templates)?
     } else {
         if schema_url_mode && !fs::symlink_metadata(templates).map_err(cue_error)?.is_dir() {
@@ -737,15 +791,23 @@ fn generate_cue_local(
 
     let mut params = BTreeMap::new();
     for (key, value) in parameters.into_iter().flatten() {
-        if params.insert(key, value).is_some() {
+        if params.insert(key.as_str(), value).is_some() {
             return Err(cue_error(format!(
                 "duplicate CUE generator parameter {key}"
             )));
         }
     }
+    let selected = params
+        .get("include_namespace")
+        .and_then(|value| value.as_str())
+        .filter(|name| !name.is_empty());
     let params = serde_json::to_string(&params).map_err(cue_error)?;
 
-    let (input, warnings) = local_generator_snapshot(kind, files, policy)?;
+    let LocalGeneratorSnapshot {
+        input,
+        warnings,
+        namespaces,
+    } = local_generator_snapshot(kind, files, policy)?;
     let staging = tempfile::tempdir().map_err(cue_error)?;
     let package = staging.path().join("generator.cue");
     fs::write(&package, generator).map_err(cue_error)?;
@@ -783,12 +845,30 @@ generatorParameters: {params}
     // even when the package does not refer to them in its output expression.
     let LocalGeneratorEvaluation { output: rendered } =
         serde_json::from_slice(&rendered.stdout).map_err(cue_error)?;
-    if flat_files {
+    if file_plan {
+        if rendered.attributes_md.is_some()
+            || rendered.always_md.is_some()
+            || rendered.readme_md.is_some()
+            || rendered.out_md.is_some()
+            || rendered.mode_txt.is_some()
+        {
+            return Err(cue_error(
+                "unexpected single-file output in a generated file plan",
+            ));
+        }
         let files = rendered
             .files
             .as_deref()
             .ok_or_else(|| cue_error("flat generator returned no file plan"))?;
-        flat::publish(output, rendered.version.as_deref(), files)?;
+        let publication = if matches!(kind, LocalGenerator::AttributeTree) {
+            flat::OutputLayout::AttributeTree {
+                namespaces: &namespaces,
+                selected,
+            }
+        } else {
+            flat::OutputLayout::Flat
+        };
+        flat::publish(output, rendered.version.as_deref(), files, publication)?;
         return Ok(ExitDirectives {
             exit_code: 0,
             warnings,
@@ -850,6 +930,7 @@ pub(crate) fn command(
         CUE_LOCAL_TEXT_MARKDOWN => Some(LocalGenerator::TextMarkdown),
         CUE_LOCAL_SCHEMA_URL_TEXT => Some(LocalGenerator::SchemaUrlText),
         CUE_LOCAL_FLAT_FILES => Some(LocalGenerator::FlatFiles),
+        CUE_LOCAL_ATTRIBUTE_TREE => Some(LocalGenerator::AttributeTree),
         _ => None,
     };
     if local_generator.is_some()

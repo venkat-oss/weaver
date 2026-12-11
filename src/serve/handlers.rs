@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{header::HeaderName, HeaderValue, StatusCode},
     response::IntoResponse,
     Json,
 };
@@ -371,7 +371,12 @@ pub async fn filter_registry(
     path = "/api/v1/registry/projection/{name}",
     params(("name" = String, Path, description = "Built-in projection or a preconfigured CUE view name (not an expression)")),
     responses(
-        (status = 200, description = "Named projection", body = serde_json::Value),
+        (status = 200, description = "Named projection", body = serde_json::Value,
+            headers(
+                ("Weaver-View-Id" = String, description = "Configured view identifier, present only on configured views"),
+                ("Weaver-Browse-Snapshot-Sha256" = String, description = "Exact browse export fingerprint, present only on configured views and schema-url in configured mode")
+            )
+        ),
         (status = 400, description = "Configured views do not accept query parameters"),
         (status = 404, description = "Unknown projection")
     ),
@@ -382,14 +387,23 @@ pub async fn project_registry(
     Path(name): Path<String>,
     axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
 ) -> impl IntoResponse {
+    const BROWSE_DIGEST: HeaderName = HeaderName::from_static("weaver-browse-snapshot-sha256");
+    const VIEW_ID: HeaderName = HeaderName::from_static("weaver-view-id");
+
     if let Some(projections) = &state.browse_projections {
         match name.as_str() {
-            "schema-url" => return Json(&projections.schema_url).into_response(),
+            "schema-url" => {
+                let mut response = Json(&projections.schema_url).into_response();
+                if let Some(digest) = &projections.browse_snapshot_digest {
+                    let _ = response.headers_mut().insert(BROWSE_DIGEST, digest.clone());
+                }
+                return response;
+            }
             "event-summary" => return Json(&projections.event_summary).into_response(),
             "metric-inventory" => return Json(&projections.metric_inventory).into_response(),
             _ => {}
         }
-        if let Some(bytes) = projections.caller_views.get(&name) {
+        if let Some((configured_name, bytes)) = projections.caller_views.get_key_value(&name) {
             if uri.query().is_some() {
                 return (
                     StatusCode::BAD_REQUEST,
@@ -397,11 +411,19 @@ pub async fn project_registry(
                 )
                     .into_response();
             }
-            return (
+            let mut response = (
                 [(axum::http::header::CONTENT_TYPE, "application/json")],
                 bytes.clone(),
             )
                 .into_response();
+            if let Some(digest) = &projections.browse_snapshot_digest {
+                let _ = response.headers_mut().insert(BROWSE_DIGEST, digest.clone());
+            }
+            let view = HeaderValue::from_str(configured_name).expect(
+                "prevalidated CUE view names contain only ASCII letters, digits, and hyphens",
+            );
+            let _ = response.headers_mut().insert(VIEW_ID, view);
+            return response;
         }
         if !projections.caller_views.is_empty() {
             // Do not reflect arbitrary request data in bounded view mode.
