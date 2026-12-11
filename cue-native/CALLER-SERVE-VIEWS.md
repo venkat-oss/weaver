@@ -1,0 +1,39 @@
+# Startup-defined CUE browse views
+
+`weaver serve --cue-file registry.cue --skip-policies --cue-view-file views.cue`
+makes named, read-only projections available on the existing loopback browse
+route. You can use a supported CUE registry policy instead of skipping
+registry policies. All the existing CUE serve source and policy guards apply.
+
+```cue
+package view
+views: "stable-events": {
+    source: "event-summary"
+    stability: "stable"
+}
+```
+
+The initial contract selects the base event-summary rows with one exact
+stability (`stable` or `development`). Check the resulting view with
+`GET /api/v1/registry/projection/stable-events`. Name and stability are the
+only response fields, in the existing canonical name order. This endpoint
+does not interpret query parameters or expressions; views are not arbitrary
+jq, and the existing jq endpoint still refuses requests in CUE serve.
+
+At startup Weaver reads one regular local .cue view file of at most 32 KiB
+and exports the entire visible configuration in isolation. No CUE module
+registry is used for this configured-view mode, including canonical model,
+policy and view evaluation. The user file does not share the registry
+evaluation scope; only its validated data is attached to the same frozen
+snapshot after canonical policy checks. Use 1–8 distinct lowercase key
+names of up to 48 characters, excluding builtin view names. View results
+must fit 50 rows and 16 KiB compact JSON each, and 64 KiB total. Over-limit
+or malformed inputs stop startup; nothing is truncated or refreshed at
+request time. HTTP handlers use precomputed immutable response bytes.
+
+The three built-in projections, legacy jq behavior, other CLI modes, and
+existing CUE browse without a configured view file are unchanged. The
+variable names are deployment-specific and are not individual OpenAPI
+operations. Run `test-serve-cli.sh` with stock and the separately built
+default/all-off candidate for runtime HTTP tests; direct CUE comparisons
+alone do not qualify the compiled route.

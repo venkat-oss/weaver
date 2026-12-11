@@ -542,6 +542,7 @@ Includes: Flexible input ingestion, configurable assessment, and template-based 
 * `--cue-invalid-attribute-format-advice` — Enable CUE invalid attribute name formatting advice for scalar span replay or loopback OTLP
 * `--cue-namespace-shape-advice` — Enable CUE missing and extended namespace advice for local scalar span replay
 * `--cue-invalid-metric-format-advice` — Replay standalone metrics and scalar attributes with CUE format advice
+* `--cue-live-policy-file <CUE_LIVE_POLICY_FILE>` — Apply an external CUE exact attribute-key policy to bounded local scalar span replay
 * `-p`, `--policy <POLICIES>` — Optional list of policy files or directories to check against the files of the semantic convention registry.  If a directory is provided all `.rego` files in the directory will be loaded
 * `--skip-policies <SKIP_POLICIES>` — Skip the policy checks. A bare `--skip-policies` means `true`; use the `=` form (e.g. `--skip-policies=false`) to override a `.weaver.toml` value from the CLI. [default: false]
 
@@ -815,6 +816,7 @@ Start the API server (Experimental)
 
 * `--cue-file <CUE_FILE>` — Standalone CUE registry source for local read-only browsing (repeat for multiple files)
 * `--cue-policy-file <CUE_POLICY_FILE>` — CUE policy to enforce before serving the registry
+* `--cue-view-file <CUE_VIEW_FILE>` — Local declarative named projections, evaluated once for CUE serve
 * `-p`, `--policy <POLICIES>` — Optional list of policy files or directories to check against the files of the semantic convention registry.  If a directory is provided all `.rego` files in the directory will be loaded
 * `--skip-policies <SKIP_POLICIES>` — Skip the policy checks. A bare `--skip-policies` means `true`; use the `=` form (e.g. `--skip-policies=false`) to override a `.weaver.toml` value from the CLI. [default: false]
 

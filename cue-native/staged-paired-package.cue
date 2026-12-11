@@ -49,33 +49,7 @@ let metricRow = stagedDependencyPayload.symbols[1]
 let metricBinding = metricRow.binding
 let metricKey = metricBinding.symbol
 let selected = metricBinding.selected_owner
-#StagedPairedMetricSnapshot: {
-	key: #StagedBaseKey & {kind: "metric"}
-	wire: #StagedWire
-	let wantedMetric = key
-	let sourceWire = wire
-	let rows = (#StagedWireLookup & {key: wantedMetric, document: sourceWire}).rows
-	let base = (rows & [{...}])[0]
-	let aliases = [for row in sourceWire.refinements.metrics if row.id == key.id {row}]
-	let aliasRow = (aliases & [{id: key.id, name: key.id, ...}])[0]
-	let read = #StagedReadSignal & {key: wantedMetric, row: base, document: sourceWire}
-	let aliasRead = #StagedReadSignal & {
-		key: wantedMetric
-		row: {for k, v in aliasRow if k != "id" {(k): v}}
-		document: sourceWire
-	}
-	if read.owner != aliasRead.owner || read.payload != aliasRead.payload ||
-		read.binding_order != aliasRead.binding_order || read.wire_requirement != aliasRead.wire_requirement {
-		error("staged same-ID metric refinement differs from base: \(key.id)")
-	}
-	result: {
-		owner:                read.owner
-		payload:              #ResolvedMetric & read.payload
-		binding_order:        read.binding_order
-		explicit_requirement: read.wire_requirement
-	}
-}
-let metricSnapshot = (#StagedPairedMetricSnapshot & {key: metricKey, wire: _stagedPayloadPackages[selected]}).result
+let metricSnapshot = (#StagedBaseSnapshot & {key: metricKey, document: _stagedPayloadPackages[selected]}).result
 
 #StagedPairRoute: {
 	graph: #SelectedDependencyGraph
@@ -107,8 +81,8 @@ stagedPairPublicationChecks: {
 		error("exactly one direct branch may offer the staged metric")
 	}
 	for encounter in metricBinding.encounters {
-		let offered = (#StagedPairedMetricSnapshot & {key: metricKey, wire: _stagedPayloadPackages[encounter.via]}).result
-		let defining = (#StagedPairedMetricSnapshot & {key: metricKey, wire: _stagedPayloadPackages[encounter.original_owner]}).result
+		let offered = (#StagedBaseSnapshot & {key: metricKey, document: _stagedPayloadPackages[encounter.via]}).result
+		let defining = (#StagedBaseSnapshot & {key: metricKey, document: _stagedPayloadPackages[encounter.original_owner]}).result
 		if offered.owner != encounter.original_owner || defining != offered {
 			error("staged metric refinement offer differs from defining owner: \(metricKey.id)")
 		}
@@ -145,7 +119,7 @@ stagedPairPublicationChecks: {
 			let lookedUp = (#StagedWireLookup & {key: metricKey, document: intermediate}).rows
 			if len(lookedUp) != 1 {error("paired relay has no unique witnessed metric: \(metricKey.id)")}
 			if len(lookedUp) == 1 {
-				let relayed = (#StagedPairedMetricSnapshot & {key: metricKey, wire: intermediate}).result
+				let relayed = (#StagedBaseSnapshot & {key: metricKey, document: intermediate}).result
 				if relayed != metricSnapshot {error("paired relay metric does not match selected owner: \(metricKey.id)")}
 			}
 		}
@@ -154,7 +128,7 @@ stagedPairPublicationChecks: {
 			let lookedUp = (#StagedWireLookup & {key: spanSymbol, document: intermediate}).rows
 			if len(lookedUp) != 1 {error("paired relay has no unique witnessed span: \(spanSymbol.id)")}
 			if len(lookedUp) == 1 {
-				let relayed = (#StagedSpanSnapshot & {key: spanSymbol, document: intermediate}).result
+				let relayed = (#StagedBaseSnapshot & {key: spanSymbol, document: intermediate}).result
 				if relayed != receipt.selected_span {error("paired relay span does not match selected owner: \(spanSymbol.id)")}
 			}
 		}

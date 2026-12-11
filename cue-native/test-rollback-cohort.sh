@@ -158,4 +158,6 @@ for alternative in not-fenced not-asserted bad-window expanded-window oversize-w
     reject "$alternative" scans
 done
 reject wrong-plan-inventory wrong-plan-scans
+printf 'package registry\n_cohortOperation: kind: "span_attribute_rename"\n' >"$tmp/span-operation.cue"
+reject inventory scans "$tmp/span-operation.cue"
 printf '%s\n' 'CUE rollback cohort: exact declared offsets and old domain checked; independent completeness and release rollback unproven.'

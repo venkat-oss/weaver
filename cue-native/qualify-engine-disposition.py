@@ -21,6 +21,8 @@ BLOCKERS = {
 }
 URL = "https://example.test/engine-disposition/1.0.0"
 DENIAL = "engine_disposition_custom_denial"
+DENIAL_MESSAGE = "The explicitly authored policy denied this package."
+OTHER_URL = "https://example.test/engine-disposition/1.0.1"
 SENTINEL = b"do not replace\n"
 
 
@@ -101,7 +103,7 @@ metrics:
     guarded.joinpath("custom.rego").write_text(
         'package after_resolution\nimport rego.v1\n'
         f'deny contains {{"id": "{DENIAL}", "level": "violation", '
-        '"message": "The explicitly authored policy denied this package."}\n'
+        f'"message": "{DENIAL_MESSAGE}"}}\n'
     )
     templates = work / "templates"
     for target, expression in (("identity", "."), ("select", ".schema_url")):
@@ -120,6 +122,29 @@ metrics:
     inputs = [config, *sorted(source.iterdir()), guarded / "custom.rego",
               *sorted(p for p in templates.rglob("*") if p.is_file())]
     cues = [fixture / f"{name}.cue" for name in ("registry", "policy", "violations")]
+    # These explicitly authored CUE inputs mirror only the stock fixture's
+    # one schema owner. They are not based on parsing the Rego source code.
+    if len(binaries) > 1:
+        owner_models = [work / "owner.cue", work / "other-owner.cue"]
+        for owner_url, model in zip((URL, OTHER_URL), owner_models, strict=True):
+            model.write_text(f"""package registry
+registry: metrics: "app.mode": {{
+    brief: "Application mode."
+    requirement_level: "opt_in"
+    stability: "stable"
+    instrument: "gauge"
+    unit: "1"
+}}
+publication: {{schema_url: "{owner_url}", stability: "stable"}}
+""")
+        owner_policy = work / "owner-policy.cue"
+        owner_policy.write_text(f"""package registry
+packagePolicy: rules: "{DENIAL}": {{
+    select: {{kind: "schema_publication", schema_url: "{URL}"}}
+    diagnostic: {{level: "violation", message: "{DENIAL_MESSAGE}"}}
+}}
+""")
+        inputs.extend([*owner_models, owner_policy])
     input_hashes = {str(path.relative_to(work)): file_digest(path) for path in inputs}
     if len(binaries) > 1:
         input_hashes.update({str(path.relative_to(ROOT)): file_digest(path) for path in cues})
@@ -142,6 +167,12 @@ metrics:
             "stderrSha256": digest(result.stderr),
             "artifacts": {k: digest(data) for k, data in artifacts.items()},
         }
+
+    def authored_denial(result):
+        finding(result, DENIAL)
+        rows = [row["error"]["violation"] for row in diagnostics(result) if "violation" in row["error"]]
+        require(len(rows) == 1 and rows[0]["id"] == DENIAL, rows)
+        return rows[0]
 
     artifact = b"mode=" + URL.encode()
     for profile in binaries:
@@ -184,13 +215,57 @@ metrics:
         require((before.st_ino, before.st_mtime_ns) == (after.st_ino, after.st_mtime_ns),
                 f"{profile}: pre-existing package output was touched")
         record("custom-rego-package", profile, mode, result, outputs)
+        if profile == "stock":
+            stock_denial = authored_denial(result)
 
     # Compare actual scoped alternatives separately; never call these replacements
     # for the arbitrary legacy inputs exercised above.
     if len(binaries) > 1:
         cue_source = ("--v2", "--cue-file", fixture / "registry.cue")
         snapshots = []
+        allowed_packages = []
         for profile in (p for p in binaries if p != "stock"):
+            owner_args = ("--v2", "--resolved-registry-uri", "resolved.yaml",
+                          "--cue-policy-file", owner_policy)
+            for state in ("occupied", "absent"):
+                parent = work / f"{profile}-cue-owner-{state}"
+                output = parent / "package"
+                sentinels = {}
+                before = {}
+                if state == "occupied":
+                    output.mkdir(parents=True)
+                    sentinels = {"manifest.yaml": SENTINEL, "resolved.yaml": SENTINEL}
+                    for filename, data in sentinels.items():
+                        sentinel = output / filename
+                        sentinel.write_bytes(data)
+                        stat = sentinel.stat()
+                        before[filename] = (stat.st_ino, stat.st_mtime_ns)
+                denied = invoke(profile, "package", *owner_args, "--cue-file", owner_models[0],
+                                "-o", output)
+                require(authored_denial(denied) == stock_denial, diagnostics(denied))
+                if state == "occupied":
+                    outputs = {p.name: p.read_bytes() for p in output.iterdir()}
+                    require(outputs == sentinels, outputs)
+                    for filename, identity in before.items():
+                        stat = (output / filename).stat()
+                        require((stat.st_ino, stat.st_mtime_ns) == identity,
+                                f"{profile}: CUE pre-existing package output was touched")
+                else:
+                    require(not parent.exists(), f"{profile}: denied CUE package created a parent")
+                    outputs = {}
+                record("cue-exact-schema-freeze-" + state, profile, "scoped-native-policy-denial",
+                       denied, outputs)
+
+            output = work / f"{profile}-cue-other-owner"
+            allowed = invoke(profile, "package", *owner_args, "--cue-file", owner_models[1], "-o", output)
+            require(allowed.returncode == 0 and not allowed.stdout and not allowed.stderr, allowed)
+            outputs = {p.name: p.read_bytes() for p in output.iterdir()}
+            require(set(outputs) == {"manifest.yaml", "resolved.yaml"}, outputs)
+            require(all(OTHER_URL.encode() in payload for payload in outputs.values()), outputs)
+            allowed_packages.append(outputs)
+            record("cue-exact-schema-freeze-nonmatch", profile, "scoped-native-owner-not-denied",
+                   allowed, outputs)
+
             result = invoke(profile, "stats", *cue_source, "--format", "json")
             require(result.returncode == 0 and not result.stderr, result)
             stats = json.loads(result.stdout)
@@ -202,6 +277,8 @@ metrics:
             finding(result, "forbidden_required_metric_attribute")
             record("cue-package-policy", profile, "scoped-native-policy-denial", result, {})
         require(len(set(snapshots)) == 1, "scoped structured stats differ by profile")
+        require(all(package == allowed_packages[0] for package in allowed_packages),
+                "allowed CUE exact-schema packages differ by profile")
 
     for label, path in binaries.items():
         require(file_digest(path) == hashes[label], f"{label} executable changed")

@@ -19,6 +19,7 @@ use weaver_config::{WeaverCommand, WeaverConfig};
 use weaver_macros::weaver_command;
 use weaver_resolved_schema::v2::ResolvedTelemetrySchema;
 
+mod caller_views;
 mod handlers;
 mod server;
 mod types;
@@ -44,6 +45,11 @@ pub struct ServeCommand {
     #[arg(long)]
     #[config]
     pub cue_policy_file: Option<PathBuf>,
+
+    /// Local declarative named projections, evaluated once for CUE serve.
+    #[arg(long)]
+    #[config]
+    pub cue_view_file: Option<PathBuf>,
 
     /// Parameters to specify the policy engine.
     #[command(flatten)]
@@ -94,6 +100,7 @@ fn run_serve(
     // Always produces V2 output.
     cmd_config.registry.v2 = true;
     let cue_policy = cmd_config.config.cue_policy_file.as_deref();
+    let cue_views = cmd_config.config.cue_view_file.as_deref();
     let bind = cmd_config.config.bind;
     let cors_origins = cmd_config.config.cors_origins.as_deref();
 
@@ -134,17 +141,18 @@ fn run_serve(
                 "CUE serve does not accept legacy registry policy options",
             ));
         }
-        let cue = CueRegistry::snapshot(
-            files,
-            cue_policy,
-            &[
-                ("package.cue", include_str!("../../cue-native/package.cue")),
-                (
-                    "serve_browse.cue",
-                    include_str!("../../cue-native/serve-browse.cue"),
-                ),
-            ],
-        )?;
+        let projections = [
+            ("package.cue", include_str!("../../cue-native/package.cue")),
+            (
+                "serve_browse.cue",
+                include_str!("../../cue-native/serve-browse.cue"),
+            ),
+        ];
+        let mut cue = if cue_views.is_some() {
+            CueRegistry::snapshot_offline(files, cue_policy, &projections)?
+        } else {
+            CueRegistry::snapshot(files, cue_policy, &projections)?
+        };
         let dependencies: Vec<String> = cue.export("resolvedRegistry.dependencies.closure")?;
         if !dependencies.is_empty() {
             return Err(cue_error(
@@ -152,13 +160,22 @@ fn run_serve(
             ));
         }
         let warnings = cue.validate()?;
-        let CueServeSnapshot { wire, projections } = cue.export("serveBrowseSnapshot")?;
+        let CueServeSnapshot {
+            wire,
+            mut projections,
+        } = cue.export("serveBrowseSnapshot")?;
+        if let Some(path) = cue_views {
+            projections.caller_views = caller_views::prepare(&mut cue, path)?;
+        }
         let stats = wire.stats();
         let registry = forge_dependency_free_package(wire)?;
         (registry, stats, warnings, ServeMode::CueBrowse(projections))
     } else {
         if cue_policy.is_some() {
             return Err(cue_error("--cue-policy-file requires CUE registry files"));
+        }
+        if cue_views.is_some() {
+            return Err(cue_error("--cue-view-file requires CUE registry files"));
         }
         info!("Loading registry from `{}`", cmd_config.registry.registry);
         let mut diagnostics = DiagnosticMessages::empty();

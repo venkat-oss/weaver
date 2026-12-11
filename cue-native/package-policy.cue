@@ -21,7 +21,27 @@ import (
 	signal_names: [string & !="", ...(string & !="")]
 })
 
+// One bounded selector reads effective metric bindings, not raw authored refs.
+#PolicyMetricBindingSelector: {
+	kind:        "metric_binding"
+	attribute:   string & !=""
+	requirement: "required" | "recommended"
+	instrument?: #Instrument
+}
+#SchemaPublicationSelector: {
+	kind:       "schema_publication"
+	schema_url: #SchemaURL
+}
+#PolicyRuleID: string & =~"^[a-z][a-z0-9_.-]*$"
+#DeclarativePostResolutionRule: {
+	select: #PolicyMetricBindingSelector | #SchemaPublicationSelector
+	diagnostic: {
+		level:   "violation"
+		message: string & !=""
+	}
+}
 packagePolicy: close({
+	rules: close({[#PolicyRuleID]: #DeclarativePostResolutionRule})
 	forbidden_required_metric_attributes: {[string]: true}
 	span_retained_compatibility: *false | bool
 	signal_binding_stability:    *false | bool
@@ -102,6 +122,7 @@ policyPreflight: {
 	required_baseline_rules: requiredPolicyBaselineRules
 }
 _policy_has_enabled_rules: true & (len(packagePolicy.forbidden_required_metric_attributes) > 0 ||
+	len(packagePolicy.rules) > 0 ||
 	len(requiredPolicyBaselineRules) != 0 ||
 	packagePolicy.signal_constant_collisions || packagePolicy.attribute_constant_collisions || packagePolicy.enum_member_collisions ||
 	packagePolicy.unbounded_attributes || packagePolicy.reference_attributes ||
@@ -1010,6 +1031,40 @@ _deprecationRenameFindings: [
 	},
 ]
 
+_declarativePolicyFindings: [
+	for ruleID in list.SortStrings([for id, _ in packagePolicy.rules {id}])
+	let rule = packagePolicy.rules[ruleID]
+	for row in (#EvaluateDeclarativePostResolutionRule & {id: ruleID, policy: rule}).findings {row},
+]
+#EvaluateDeclarativePostResolutionRule: {
+	id:     #PolicyRuleID
+	policy: #DeclarativePostResolutionRule
+	let ruleID = id
+	let selector = policy.select
+	let disposition = policy.diagnostic
+	findings: [
+		if selector.kind == "schema_publication"
+		if selector.schema_url == resolvedRegistry.publication.schema_url {
+			id:      ruleID
+			level:   disposition.level
+			message: disposition.message
+		},
+		if selector.kind == "metric_binding"
+		for name in list.SortStrings([for id, _ in resolvedRegistry.metrics {id}])
+		let metric = resolvedRegistry.metrics[name]
+		if selector.instrument == _|_ || metric.instrument == selector.instrument
+		for key, binding in metric.attributes
+		if key == selector.attribute && binding.requirement_level == selector.requirement {
+			id:          ruleID
+			level:       disposition.level
+			message:     disposition.message
+			signal_type: "metric"
+			signal_name: name
+			context: attr: key
+		},
+	]
+}
+
 packageFindings: {
 	if _policyNameGlobReady && _policyNameGlobBound && _policy_requires_CUE_baseline {
 		list.Concat([_namingConventionFindings, [
@@ -1032,7 +1087,7 @@ packageFindings: {
 				]
 				if len(matches) != 0 {true}
 			]) == 0 {f},
-		], _spanRemovalFindings, _spanRetainedCompatibilityFindings, _metricShapeFindings, _metricBindingAdditionFindings, _attributeTypeFindings, _attributeCompatibilityFindings, _eventBindingRemovalFindings, _eventRemovalFindings, _eventStabilityFindings, _metricRemovalFindings, _metricStabilityFindings, _metricBriefPeriodFindings, _metricNamespaceCollisionFindings, _signalBindingStabilityFindings, _enumMemberStabilityFindings, _deprecationRenameFindings, _entityCompatibilityFindings, _attributeGroupCompatibilityFindings])
+		], _spanRemovalFindings, _spanRetainedCompatibilityFindings, _metricShapeFindings, _metricBindingAdditionFindings, _attributeTypeFindings, _attributeCompatibilityFindings, _eventBindingRemovalFindings, _eventRemovalFindings, _eventStabilityFindings, _metricRemovalFindings, _metricStabilityFindings, _metricBriefPeriodFindings, _metricNamespaceCollisionFindings, _signalBindingStabilityFindings, _enumMemberStabilityFindings, _deprecationRenameFindings, _entityCompatibilityFindings, _attributeGroupCompatibilityFindings, _declarativePolicyFindings])
 	}
 }
 

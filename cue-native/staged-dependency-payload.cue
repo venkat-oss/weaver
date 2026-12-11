@@ -157,6 +157,44 @@ _stagedPayloadPackages: {
 	}
 }
 
+// A selected or relayed base is not a local declaration. Verify its actual
+// same-ID stock refinement before returning the owner-bound snapshot. The
+// authored graph and selected route remain the caller's responsibility.
+#StagedBaseSnapshot: {
+	key:      #StagedBaseKey
+	document: #StagedWire
+	let symbol = key
+	let wire = document
+	let lookup = (#StagedWireLookup & {key: symbol, document: wire}).rows
+	let base = (lookup & [{...}])[0]
+	_alias: {id: key.id, ...}
+	if key.kind == "metric" {
+		let aliases = [for row in wire.refinements.metrics if row.id == key.id {row}]
+		_alias: (aliases & [{name: key.id, ...}])[0]
+	}
+	if key.kind == "span" {
+		let aliases = [for row in wire.refinements.spans if row.id == key.id {row}]
+		_alias: (aliases & [{type: key.id, ...}])[0]
+	}
+	let view = #StagedReadSignal & {key: symbol, row: base, document: wire}
+	let aliasView = #StagedReadSignal & {
+		key: symbol
+		row: {for k, v in _alias if k != "id" {(k): v}}
+		document: wire
+	}
+	if view.owner != aliasView.owner || view.payload != aliasView.payload ||
+		view.binding_order != aliasView.binding_order || view.wire_requirement != aliasView.wire_requirement {
+		error("staged same-ID \(key.kind) refinement differs from base: \(key.id)")
+	}
+	result: {
+		owner:                view.owner
+		payload:              view.payload
+		binding_order:        view.binding_order
+		explicit_requirement: view.wire_requirement
+		if symbol.kind == "span" {refinement_id: _alias.id}
+	}
+}
+
 #StagedBindSignal: {
 	key: #StagedBaseKey
 	let symbol = key

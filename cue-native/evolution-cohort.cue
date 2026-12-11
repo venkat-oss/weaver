@@ -69,7 +69,8 @@ _checkedWindows: [
 			([for check in rowChecks {check.metricOK && check.schemaOK && check.payloadOK}] == [for _ in rowChecks {true}])
 	},
 ]
-_cohortReady: evolutionPlan.mode == "conditionally_reversible" &&
+_cohortOperation: #MetricEvolutionOperation & _evolutionOperation & {kind: "integer_gauge_widen"}
+_cohortReady: _cohortOperation.kind == "integer_gauge_widen" &&
 	evolutionPlan.deployment_rollback_proven == false &&
 	rollbackInventory.writer_fence == "all_writers_fenced" &&
 	rollbackInventory.scope == rollbackScans.scope &&

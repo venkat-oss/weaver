@@ -99,6 +99,7 @@ pub(crate) struct CueRegistry {
     policy: Option<PathBuf>,
     required_policy_baseline_rule: Option<String>,
     policy_baseline_attached: bool,
+    offline: bool,
 }
 
 impl CueRegistry {
@@ -106,6 +107,24 @@ impl CueRegistry {
         files: &[PathBuf],
         policy: Option<&Path>,
         projections: &[(&str, &str)],
+    ) -> Result<Self, DiagnosticMessages> {
+        Self::snapshot_with_registry(files, policy, projections, false)
+    }
+
+    /// Snapshot and evaluate standalone inputs without a CUE module registry.
+    pub(crate) fn snapshot_offline(
+        files: &[PathBuf],
+        policy: Option<&Path>,
+        projections: &[(&str, &str)],
+    ) -> Result<Self, DiagnosticMessages> {
+        Self::snapshot_with_registry(files, policy, projections, true)
+    }
+
+    fn snapshot_with_registry(
+        files: &[PathBuf],
+        policy: Option<&Path>,
+        projections: &[(&str, &str)],
+        offline: bool,
     ) -> Result<Self, DiagnosticMessages> {
         let staging = tempfile::tempdir().map_err(cue_error)?;
         let mut contract = vec![
@@ -167,6 +186,7 @@ impl CueRegistry {
             policy: policy.map(Path::to_path_buf),
             required_policy_baseline_rule: None,
             policy_baseline_attached: false,
+            offline,
         };
         registry.match_dependency_selectors()?;
         if registry.policy.is_some() {
@@ -272,9 +292,15 @@ impl CueRegistry {
     }
 
     fn run(&self, args: &[&str]) -> Result<Vec<u8>, DiagnosticMessages> {
-        let result = Command::new("cue")
-            .args(args)
-            .args(&self.paths)
+        let mut command = Command::new("cue");
+        let _ = command.args(args).args(&self.paths);
+        if self.offline {
+            let _ = command
+                .current_dir(self.staging.path())
+                .env("CUE_REGISTRY", "none")
+                .env("CUE_CACHE_DIR", self.staging.path().join("cue-cache"));
+        }
+        let result = command
             .output()
             .map_err(|e| cue_error(format!("could not run cue on PATH: {e}")))?;
         if !result.status.success() {

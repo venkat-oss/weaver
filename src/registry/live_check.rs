@@ -7,8 +7,10 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Read;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -193,6 +195,24 @@ pub struct RegistryLiveCheckArgs {
         ]
     )]
     cue_invalid_metric_format_advice: bool,
+
+    /// Apply an external CUE exact attribute-key policy to bounded local scalar span replay.
+    #[arg(
+        long,
+        requires = "cue_file",
+        conflicts_with_all = [
+            "cue_skip_live_advice",
+            "cue_illegal_namespace_advice",
+            "cue_invalid_attribute_format_advice",
+            "cue_namespace_shape_advice",
+            "cue_invalid_metric_format_advice",
+            "cue_otlp_spans",
+            "cue_otlp_integer_gauge",
+            "cue_otlp_numeric_gauge",
+            "cue_otlp_cumulative_counter",
+        ]
+    )]
+    cue_live_policy_file: Option<PathBuf>,
 
     /// Policy parameters
     #[command(flatten)]
@@ -535,7 +555,74 @@ impl RegistryLiveCheckArgs {
             || self.cue_invalid_attribute_format_advice
             || self.cue_namespace_shape_advice
             || self.cue_invalid_metric_format_advice
+            || self.cue_live_policy_file.is_some()
     }
+}
+
+const LOCAL_LIVE_POLICY_BYTES: u64 = 64 * 1024;
+const LOCAL_LIVE_SAMPLE_BYTES: u64 = 1024 * 1024;
+
+fn read_bounded_local(path: &Path, limit: u64, kind: &str) -> Result<Vec<u8>, DiagnosticMessages> {
+    let metadata = fs::symlink_metadata(path).map_err(cue_error)?;
+    if !metadata.is_file() || metadata.len() > limit {
+        return Err(cue_error(format!(
+            "{kind} must be a regular local file of at most {limit} bytes"
+        )));
+    }
+    let mut data = Vec::new();
+    let _ = fs::File::open(path)
+        .map_err(cue_error)?
+        .take(limit + 1)
+        .read_to_end(&mut data)
+        .map_err(cue_error)?;
+    if data.len() as u64 > limit {
+        return Err(cue_error(format!("{kind} exceeds the {limit}-byte limit")));
+    }
+    Ok(data)
+}
+
+fn load_local_live_policy(path: &Path) -> Result<String, DiagnosticMessages> {
+    if path.extension().and_then(|ext| ext.to_str()) != Some("cue") {
+        return Err(cue_error("expected a local CUE live policy file"));
+    }
+    let data = read_bounded_local(path, LOCAL_LIVE_POLICY_BYTES, "CUE live policy")?;
+    let stage = tempfile::tempdir().map_err(cue_error)?;
+    let contract = stage.path().join("contract.cue");
+    let policy = stage.path().join("policy.cue");
+    fs::write(
+        &contract,
+        include_str!("../../cue-native/live-organization-policy-config.cue"),
+    )
+    .map_err(cue_error)?;
+    fs::write(&policy, data).map_err(cue_error)?;
+    let exported = super::cue_directory_check::run(
+        stage.path(),
+        Command::new("cue")
+            .args(["export", "--out", "json"])
+            .arg(contract)
+            .arg(policy),
+        "could not evaluate CUE live policy",
+    )?;
+    let value: Value = serde_json::from_slice(&exported).map_err(cue_error)?;
+    // Reject extra public fields instead of selecting only a permissive
+    // projection. The author file never shares the model or sample inputs.
+    let Some(envelope) = value.as_object() else {
+        return Err(cue_error("CUE live policy must export an object"));
+    };
+    let Some(rules) = envelope
+        .get("liveAdvicePolicy")
+        .and_then(|value| value.get("forbidden"))
+        .and_then(Value::as_object)
+        .filter(|rules| envelope.len() == 1 && (1..=64).contains(&rules.len()))
+    else {
+        return Err(cue_error(
+            "CUE live policy must export only liveAdvicePolicy with 1–64 forbidden keys",
+        ));
+    };
+    let concrete = serde_json::to_string(rules).map_err(cue_error)?;
+    Ok(format!(
+        "package registry\n_orgAdviceDefinition: close({{liveAdvicePolicy: close({{forbidden: close({concrete})}})}})\n"
+    ))
 }
 
 fn cue_replay_registry(
@@ -550,7 +637,7 @@ fn cue_replay_registry(
     };
     if !args.cue_skip_live_advice && !args.has_cue_live_advice() {
         return Err(cue_error(
-            "CUE replay requires --cue-skip-live-advice or explicit CUE advice via --cue-illegal-namespace-advice, --cue-invalid-attribute-format-advice, --cue-namespace-shape-advice, or --cue-invalid-metric-format-advice",
+            "CUE replay requires --cue-skip-live-advice or explicit CUE advice via --cue-illegal-namespace-advice, --cue-invalid-attribute-format-advice, --cue-namespace-shape-advice, --cue-invalid-metric-format-advice, or --cue-live-policy-file",
         ));
     }
     guard_cue_registry(
@@ -745,7 +832,25 @@ fn cue_replay_registry(
             include_str!("../../cue-native/live-advice-namespace-shape.cue"),
         ));
     }
-    let mut registry = CueRegistry::snapshot(files, None, &projections)?;
+    let live_policy = args
+        .cue_live_policy_file
+        .as_deref()
+        .map(load_local_live_policy)
+        .transpose()?;
+    if let Some(source) = &live_policy {
+        projections.extend([
+            (
+                "live_organization_policy.cue",
+                include_str!("../../cue-native/live-organization-policy.cue"),
+            ),
+            ("live_organization_policy_data.cue", source.as_str()),
+        ]);
+    }
+    let mut registry = if live_policy.is_some() {
+        CueRegistry::snapshot_offline(files, None, &projections)?
+    } else {
+        CueRegistry::snapshot(files, None, &projections)?
+    };
     let _ = registry.validate()?;
     if args.cue_otlp_spans && args.has_cue_live_advice() {
         // Run the same projection before listening. Unknown observations are
@@ -1080,7 +1185,7 @@ pub(crate) fn command(
         .into());
     }
     let config = &cmd_config.config;
-    if config.advice_preprocessor.is_some() {
+    if config.advice_preprocessor.is_some() && args.cue_live_policy_file.is_none() {
         weaver_forge::require_jq()?;
     }
     let input_source = InputSource::from(config.input_source.clone());
@@ -1233,6 +1338,12 @@ pub(crate) fn command(
 
         (InputSource::Stdin, InputFormat::Text) => TextStdinIngester::new().ingest()?,
 
+        (InputSource::File(path), InputFormat::Json) if args.cue_live_policy_file.is_some() => {
+            let bytes = read_bounded_local(path, LOCAL_LIVE_SAMPLE_BYTES, "CUE live samples")?;
+            let samples: Vec<Sample> = serde_json::from_slice(&bytes).map_err(cue_error)?;
+            Box::new(samples.into_iter()) as Box<dyn Iterator<Item = Sample>>
+        }
+
         (InputSource::File(path), InputFormat::Json) => JsonFileIngester::new(path).ingest()?,
 
         (InputSource::Stdin, InputFormat::Json) => JsonStdinIngester::new().ingest()?,
@@ -1311,6 +1422,17 @@ pub(crate) fn command(
                     "CUE namespace shape advice requires scalar replay attributes",
                 ));
             }
+            if args.cue_live_policy_file.is_some()
+                && (samples.len() >= 128
+                    || span.attributes.len() > 32
+                    || span.resource.is_some()
+                    || span.instrumentation_scope.is_some()
+                    || span.attributes.iter().any(non_scalar_attribute))
+            {
+                return Err(cue_error(
+                    "CUE live policy accepts at most 128 context-free spans with at most 32 scalar attributes each",
+                ));
+            }
             has_events |= !span.span_events.is_empty();
             samples.push(sample);
         }
@@ -1352,6 +1474,11 @@ pub(crate) fn command(
                     continue;
                 }
                 let findings: BTreeMap<String, Vec<PolicyFinding>> = snapshot.export(projection)?;
+                replay_key_coverage(&findings, &keys)?;
+                live_checker.add_advisor(Box::new(CueReplayAdvisor::ByKey(findings)));
+            }
+            if args.cue_live_policy_file.is_some() {
+                let findings = snapshot.export("organizationAdviceByAttribute")?;
                 replay_key_coverage(&findings, &keys)?;
                 live_checker.add_advisor(Box::new(CueReplayAdvisor::ByKey(findings)));
             }

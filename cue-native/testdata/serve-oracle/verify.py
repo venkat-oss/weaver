@@ -27,7 +27,7 @@ def args_for(binary, cfg, *args):
     return [binary, "--config", cfg, "serve", *args]
 
 
-def browse(root, args, use_cue, disabled_build=False):
+def browse(root, args, use_cue, disabled_build=False, caller_view=None):
     # Native prints its actual listener address; pinned stock needs a concrete port.
     if use_cue:
         address = "127.0.0.1:0"
@@ -38,7 +38,7 @@ def browse(root, args, use_cue, disabled_build=False):
     base = "http://" + address
     logfile = root / ("native.log" if use_cue else "stock.log")
 
-    def request(path, *, expected=200, method="GET"):
+    def request(path, *, expected=200, method="GET", raw=False):
         try:
             response = opener.open(Request(base + path, method=method), timeout=2)
         except HTTPError as e:
@@ -46,6 +46,9 @@ def browse(root, args, use_cue, disabled_build=False):
         with response:
             assert response.status == expected, (path, response.status, expected)
             body = response.read()
+            if raw:
+                assert response.headers.get("Content-Type") == "application/json"
+                return body
             if response.headers.get("Content-Type", "").startswith("application/json"):
                 return json.loads(body)
             return body
@@ -123,8 +126,19 @@ def browse(root, args, use_cue, disabled_build=False):
                 assert request(projection + "/metric-inventory") == expected_inventory
                 assert request(projection + "/metric-inventory", expected=405, method="POST") == b""
                 assert request(projection + "/event-summary", expected=405, method="POST") == b""
-                assert request(projection + "/.schema_url", expected=404) == {
-                    "error": "Unknown CUE registry projection", "name": ".schema_url"}
+                unknown = {"error": "Unknown CUE registry projection"}
+                if caller_view is None:
+                    unknown["name"] = ".schema_url"
+                assert request(projection + "/.schema_url", expected=404) == unknown
+                if caller_view is not None:
+                    url = projection + "/stable-events"
+                    payload = request(url, raw=True)
+                    assert payload == b'[{"name":"app.completed","stability":"stable"}]'
+                    assert request(url + "?filter=.", expected=400) == {
+                        "error": "Configured CUE views do not accept query parameters"}
+                    assert request(url, expected=405, method="POST") == b""
+                    caller_view.write_text("changed after startup")
+                    assert request(url, raw=True) == payload
             elif disabled_build:
                 assert jq_path not in api["paths"]
                 assert projection_doc not in api["paths"]
@@ -169,7 +183,10 @@ def semantic(value):
 
 
 def refused(args, diagnostic):
-    result = subprocess.run(args, cwd=repo, capture_output=True, text=True, timeout=15)
+    # ANSI diagnostics wrap depending on display width; inspect the same
+    # unwrapped message while still requiring refusal before binding.
+    result = subprocess.run([*args, "--diagnostic-format", "json"],
+                            cwd=repo, capture_output=True, text=True, timeout=15)
     combined = result.stdout + result.stderr
     assert result.returncode != 0 and diagnostic in combined, result
     assert "HTTP server listening on" not in combined, result
@@ -197,7 +214,13 @@ with tempfile.TemporaryDirectory() as directory:
     if sys.argv[2:] == ["--stock-only"]:
         print("Verified pinned stock jq output for all three named projections.")
         sys.exit(0)
-    observed = browse(root, [*local, "--skip-policies"], True)
+    views = root / "views.cue"
+    view_document = ('package view\nviews: "stable-events": '
+                     '{source: "event-summary", stability: "stable"}\n')
+    views.write_text(view_document)
+    observed = browse(root, [*local, "--skip-policies", "--cue-view-file", views], True,
+                      caller_view=views)
+    views.write_text(view_document)
     # The generated schema reflects current Rust types (including today's
     # deprecation vocabulary), not the historical stock JSON Schema.
     baseline = browse(
@@ -216,8 +239,33 @@ with tempfile.TemporaryDirectory() as directory:
     refused([*local, "--skip-policies", "--bind", "127.0.0.1:0", "--include-unreferenced"],
             "does not accept legacy resolution options")
 
+    view_inputs = [
+        (root / "missing.cue", "No such file"),
+        ("https://example.invalid/views.cue", "expected a local .cue serve view file"),
+    ]
+    invalid = root / "invalid-view.cue"
+    invalid.write_text(view_document.replace('stability: "stable"', 'stability: "stable", expression: "."'))
+    view_inputs.append((invalid, "field not allowed"))
+    remote = root / "external-import.cue"
+    remote.write_text('package view\nimport "example.invalid/views"\nviews: views.config\n')
+    view_inputs.append((remote, "could not evaluate CUE serve view"))
+    reserved = root / "reserved-view.cue"
+    reserved.write_text(view_document.replace("stable-events", "event-summary"))
+    view_inputs.append((reserved, "distinct from the built-in views"))
+    oversized = root / "oversized-config.cue"
+    oversized.write_text("//" + "x" * (32 * 1024))
+    view_inputs.append((oversized, "of at most 32 KiB"))
+    for view, diagnostic in view_inputs:
+        refused([*local, "--skip-policies", "--bind", "127.0.0.1:0", "--cue-view-file", view], diagnostic)
+    refused(args_for(native, cfg, "--skip-policies", "-r", source, "--bind", "127.0.0.1:0",
+                     "--cue-view-file", views), "requires CUE registry files")
+
     policy = repo / "cue-native/testdata/package-policy"
     refused([*local, "--bind", "127.0.0.1:0", "--cue-policy-file", policy / "policy.cue",
+             "--cue-file", policy / "registry.cue", "--cue-file", policy / "violations.cue"],
+            "forbidden_required_metric_attribute")
+    refused([*local, "--bind", "127.0.0.1:0", "--cue-view-file", views,
+             "--cue-policy-file", policy / "policy.cue",
              "--cue-file", policy / "registry.cue", "--cue-file", policy / "violations.cue"],
             "forbidden_required_metric_attribute")
 
@@ -238,3 +286,4 @@ dependencyInputs: attributeProvider: {
     refused([*local, "--skip-policies", "--bind", "127.0.0.1:0", "--cue-file", dep],
             "registries without dependencies")
     print("Verified stock/CUE HTTP browse, typed stats, fixed projections, jq refusal and startup guards.")
+    print("Verified frozen caller-defined CUE event view, pre-bind refusal, and name-only HTTP retrieval.")

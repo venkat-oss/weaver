@@ -123,14 +123,21 @@ pub(super) fn check_v1(
     path: &Path,
     recursive: bool,
 ) -> Result<Option<DiagnosticMessages>, DiagnosticMessages> {
-    let (snapshot, _) = snapshot_local_v1(path, false, recursive, &[])?;
+    let (snapshot, _) = snapshot_local_v1(path, V1DirectoryIntent::ValidateOnly, recursive, &[])?;
     snapshot.validate()
+}
+
+/// The authority boundary for a local V1 handoff.
+#[derive(Clone, Copy)]
+pub(super) enum V1DirectoryIntent {
+    ValidateOnly,
+    PublishWireOnly,
 }
 
 /// Normalize local V1 data before using the shared canonical snapshot.
 pub(super) fn snapshot_local_v1(
     path: &Path,
-    require_manifest: bool,
+    intent: V1DirectoryIntent,
     recursive: bool,
     projections: &[(&str, &str)],
 ) -> Result<(CueRegistry, DiagnosticMessages), DiagnosticMessages> {
@@ -144,23 +151,29 @@ pub(super) fn snapshot_local_v1(
         scan(path, false)?
     };
     require_models(&models, "V1")?;
-    if policy.is_some() || (!require_manifest && manifest.is_some()) {
-        return Err(cue_error(if require_manifest {
-            "CUE V1 directory publication does not accept a policy sidecar"
-        } else {
-            "CUE V1 directory check does not accept a manifest or policy sidecar"
-        }));
-    }
-    if require_manifest && manifest.is_none() {
-        return Err(super::Error::PackagingRequiresManifest {
-            registry: path.display().to_string(),
+    match intent {
+        V1DirectoryIntent::ValidateOnly if policy.is_some() || manifest.is_some() => {
+            return Err(cue_error(
+                "CUE V1 directory check does not accept a manifest or policy sidecar",
+            ));
         }
-        .into());
+        V1DirectoryIntent::PublishWireOnly if policy.is_some() => {
+            return Err(cue_error(
+                "CUE V1 directory publication does not accept a policy sidecar",
+            ));
+        }
+        V1DirectoryIntent::PublishWireOnly if manifest.is_none() => {
+            return Err(super::Error::PackagingRequiresManifest {
+                registry: path.display().to_string(),
+            }
+            .into());
+        }
+        _ => {}
     }
     let stage = tempfile::tempdir().map_err(cue_error)?;
     let temp = stage.path();
     let inputs = decode_models(temp, &models, "_legacyDirectoryDocuments")?;
-    let staged = normalize_v1(temp, &models, &inputs, require_manifest)?;
+    let staged = normalize_v1(temp, &models, &inputs, intent)?;
     let mut snapshots = vec![staged];
     if let Some(manifest) = manifest.as_deref() {
         snapshots.push(decode_manifest(temp, manifest)?);
@@ -305,7 +318,7 @@ fn normalize_v1(
     temp: &Path,
     models: &[(String, PathBuf)],
     inputs: &[PathBuf],
-    wire_only_publication: bool,
+    intent: V1DirectoryIntent,
 ) -> Result<PathBuf, DiagnosticMessages> {
     let mut contract = vec![];
     for (name, content) in [
@@ -331,6 +344,9 @@ fn normalize_v1(
         .map(|(name, path)| (name, path.to_string_lossy()))
         .collect::<BTreeMap<_, _>>();
     let paths = serde_json::to_string(&paths).map_err(cue_error)?;
+    // Match transport intent directly. The presence of a manifest cannot turn
+    // an ephemeral authored snapshot into a published source sidecar.
+    let wire_only_publication = matches!(intent, V1DirectoryIntent::PublishWireOnly);
     let map = temp.join("source_paths.cue");
     fs::write(
         &map,

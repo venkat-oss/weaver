@@ -369,9 +369,10 @@ pub async fn filter_registry(
 #[utoipa::path(
     get,
     path = "/api/v1/registry/projection/{name}",
-    params(("name" = String, Path, description = "Projection name (schema-url, event-summary, or metric-inventory)")),
+    params(("name" = String, Path, description = "Built-in projection or a preconfigured CUE view name (not an expression)")),
     responses(
         (status = 200, description = "Named projection", body = serde_json::Value),
+        (status = 400, description = "Configured views do not accept query parameters"),
         (status = 404, description = "Unknown projection")
     ),
     tag = "registry"
@@ -379,6 +380,7 @@ pub async fn filter_registry(
 pub async fn project_registry(
     State(state): State<Arc<AppState>>,
     Path(name): Path<String>,
+    axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
 ) -> impl IntoResponse {
     if let Some(projections) = &state.browse_projections {
         match name.as_str() {
@@ -386,6 +388,28 @@ pub async fn project_registry(
             "event-summary" => return Json(&projections.event_summary).into_response(),
             "metric-inventory" => return Json(&projections.metric_inventory).into_response(),
             _ => {}
+        }
+        if let Some(bytes) = projections.caller_views.get(&name) {
+            if uri.query().is_some() {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({"error": "Configured CUE views do not accept query parameters"})),
+                )
+                    .into_response();
+            }
+            return (
+                [(axum::http::header::CONTENT_TYPE, "application/json")],
+                bytes.clone(),
+            )
+                .into_response();
+        }
+        if !projections.caller_views.is_empty() {
+            // Do not reflect arbitrary request data in bounded view mode.
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({"error": "Unknown CUE registry projection"})),
+            )
+                .into_response();
         }
     }
     (

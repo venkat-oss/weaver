@@ -115,6 +115,21 @@ for case in duplicate-id wrong-release unmapped unexpected-field bad-version abs
     reject rename "$case"
 done
 reject rollout batch
+if [ "${WEAVER_EVOLUTION_BATCH_PROJECTION_ONLY:-0}" = 1 ]; then
+    run rename batch >"$tmp/confirmed-metric.json"
+    cmp "$tmp/forward.json" "$tmp/confirmed-metric.json"
+    # Keep the valid metric plan and payload; only replace the requested
+    # dispatch kind. The metric consumer must not accept a span operation.
+    printf 'package registry\n_batchOperation: kind: "span_attribute_rename"\n' >"$tmp/span-operation.cue"
+    if "$cue" export cue-native/registry.cue cue-native/materialized.cue cue-native/evolution.cue \
+            cue-native/evolution-projection-seed.cue cue-native/evolution-batch.cue \
+            "$tmp/span-operation.cue" "$tmp/input.cue" -e evolvedMetricBatch >"$tmp/refused" 2>"$tmp/error"; then
+        printf '%s\n' 'Metric batch unexpectedly accepted span operation' >&2
+        exit 1
+    fi
+    test ! -s "$tmp/refused"
+    grep -F '_batchOperation' "$tmp/error" >/dev/null
+fi
 if [ "${WEAVER_EVOLUTION_BATCH_PROJECTION_ONLY:-0}" != 1 ]; then
     reject rename wrong-release --output "$tmp/missing"
     test ! -e "$tmp/missing"

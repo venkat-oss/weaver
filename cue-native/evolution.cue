@@ -38,6 +38,36 @@ import "list"
 	}
 })
 
+// Normalize legacy mapping presence once. Keep the v1 authored map and
+// projected report unchanged; mode describes inverse availability, not the
+// identity of the transformation. Span dispatch is reserved, not accepted.
+#MetricEvolutionOperationKind: "metric_rename" | "histogram_coarsen" | "integer_gauge_widen"
+#EvolutionOperationKind:       #MetricEvolutionOperationKind | "span_attribute_rename"
+#MetricEvolutionOperation: {
+	kind: #MetricEvolutionOperationKind
+} & ({
+	kind: "metric_rename"
+	mode: "reversible" | "rollout_only"
+} | {
+	kind: "histogram_coarsen"
+	mode: "rollout_only"
+} | {
+	kind: "integer_gauge_widen"
+	mode: "conditionally_reversible"
+})
+_evolutionOperation: #MetricEvolutionOperation & {
+	mode: evolutionMapping.mode
+	if evolutionMapping.metric_renames != _|_ {
+		kind: "metric_rename"
+	}
+	if evolutionMapping.histogram_coarsening != _|_ {
+		kind: "histogram_coarsen"
+	}
+	if evolutionMapping.integer_gauge_widening != _|_ {
+		kind: "integer_gauge_widen"
+	}
+}
+
 // Both snapshots must pass resolution separately. This admission model only
 // covers local metric renames, explicit bucket coarsening and one gauge widening.
 evolutionBaseline: #ResolvedRegistry
@@ -158,18 +188,18 @@ evolutionPlan: {
 	if _evolutionReady {
 		// Reference the admission result from the exported value as well as vet.
 		mapping_version: evolutionMapping.mapping_version
-		mode:            evolutionMapping.mode
+		mode:            _evolutionOperation.mode
 		from:            evolutionMapping.baseline
 		to:              evolutionMapping.head
-		if len(_metricRenames) > 0 {
+		if _evolutionOperation.kind == "metric_rename" {
 			mapped_metrics: len(_metricRenameChecks)
 			forward: {for change in _metricRenames {(change.from): change.to}}
 		}
-		if evolutionMapping.histogram_coarsening != _|_ {
+		if _evolutionOperation.kind == "histogram_coarsen" {
 			mapped_metrics:       1
 			histogram_coarsening: evolutionMapping.histogram_coarsening
 		}
-		if evolutionMapping.integer_gauge_widening != _|_ {
+		if _evolutionOperation.kind == "integer_gauge_widen" {
 			mapped_metrics:         1
 			integer_gauge_widening: evolutionMapping.integer_gauge_widening
 			inverse_scope:          "only_values_in_int32_range"
@@ -202,14 +232,14 @@ if evolutionRecord != _|_ && _evolutionReady {
 	_evolvingMetric: #MetricEnvelope & evolutionRecord.value
 	if evolutionRecord.direction == "forward" {
 		_evolvingMetric: schema_url: evolutionPlan.from
-		if len(_metricRenames) > 0 {
+		if _evolutionOperation.kind == "metric_rename" {
 			evolvedMetric: #MetricEnvelope & {
 				schema_url: evolutionPlan.to
 				metric:     evolutionPlan.forward[_evolvingMetric.metric]
 				payload:    _evolvingMetric.payload
 			}
 		}
-		if evolutionMapping.histogram_coarsening != _|_ {
+		if _evolutionOperation.kind == "histogram_coarsen" {
 			_coarsening: evolutionMapping.histogram_coarsening
 			_evolvingMetric: metric: _coarsening.metric
 			evolvedMetric: {
@@ -222,7 +252,7 @@ if evolutionRecord != _|_ && _evolutionReady {
 			}
 		}
 	}
-	if evolutionRecord.direction == "reverse" && evolutionPlan.mode == "reversible" {
+	if evolutionRecord.direction == "reverse" && _evolutionOperation.kind == "metric_rename" && evolutionPlan.mode == "reversible" {
 		_evolvingMetric: schema_url: evolutionPlan.to
 		evolvedMetric: #MetricEnvelope & {
 			schema_url: evolutionPlan.from
@@ -230,7 +260,7 @@ if evolutionRecord != _|_ && _evolutionReady {
 			payload:    _evolvingMetric.payload
 		}
 	}
-	if evolutionMapping.integer_gauge_widening != _|_ {
+	if _evolutionOperation.kind == "integer_gauge_widen" {
 		let change = evolutionMapping.integer_gauge_widening
 		_evolvingMetric: metric: change.metric
 		if evolutionRecord.direction == "forward" {
@@ -300,10 +330,10 @@ if evolutionRecord != _|_ {
 	}
 }
 _payloadMappingReady: bool
-if len(_metricRenames) > 0 {
+if _evolutionOperation.kind == "metric_rename" {
 	_payloadMappingReady: true
 }
-if evolutionMapping.histogram_coarsening != _|_ {
+if _evolutionOperation.kind == "histogram_coarsen" {
 	let change = evolutionMapping.histogram_coarsening
 	let before = evolutionBaseline.metrics[change.metric]
 	let after = evolutionHead.metrics[change.metric]
@@ -335,7 +365,7 @@ let int32Maximum = 2147483647
 	from_type: "int32"
 	to_type:   "int64"
 }
-if evolutionMapping.integer_gauge_widening != _|_ {
+if _evolutionOperation.kind == "integer_gauge_widen" {
 	let change = evolutionMapping.integer_gauge_widening
 	let before = evolutionBaseline.metrics[change.metric]
 	let after = evolutionHead.metrics[change.metric]

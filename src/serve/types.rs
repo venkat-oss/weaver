@@ -89,13 +89,15 @@ pub(super) struct BrowseProjections {
     pub(super) schema_url: String,
     pub(super) event_summary: Vec<EventSummary>,
     pub(super) metric_inventory: Vec<MetricInventoryRow>,
+    #[serde(skip)]
+    pub(super) caller_views: std::collections::BTreeMap<String, axum::body::Bytes>,
 }
 
 /// Public identity and stability for a resolved base event.
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct EventSummary {
-    name: String,
+    pub(super) name: String,
     stability: Stability,
 }
 

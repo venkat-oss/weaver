@@ -272,7 +272,7 @@ pub(crate) fn command(
         let uri = publication_uri(&resolved_registry_uri)?;
         let (cue, warnings) = super::cue_directory_check::snapshot_local_v1(
             Path::new(path),
-            true,
+            super::cue_directory_check::V1DirectoryIntent::PublishWireOnly,
             args.cue_v1_recursive,
             &[
                 PACKAGE_PROJECTION,
