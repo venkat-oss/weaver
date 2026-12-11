@@ -64,7 +64,11 @@ _diffMarkdownSections: [
 							if row.type == "renamed" {
 								let note = {
 									if stock_report {
-										strings.Join([for field, value in row if field == "note" && value != "" {" (Note: \(value))"}], "")
+										// Stock adds a display fallback for absent/null notes.
+										// A present empty note is still an authored value.
+										let notes = [for field, value in row if field == "note" && value != null {value}]
+										if len(notes) == 0 {" (Note: Replaced by `\(row.new_name)`.)"}
+										if len(notes) == 1 {" (Note: \(notes[0]))"}
 									}
 									if !stock_report {
 										strings.Join([if row.note != "" {" (Note: \(row.note))"}], "")

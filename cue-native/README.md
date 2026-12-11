@@ -467,9 +467,10 @@ built-in renderer in a build without Jinja. It takes the existing legacy
 resolved diff as input; it does not activate CUE for default builds or
 replace custom templates. With ordinary `--output`, successful rendering
 can replace the existing report, as before. Rendering failure leaves it
-unchanged. A known preexisting difference remains: the pinned stock
-binary adds a default rename note where this legacy comparison omits an
-absent note. The bridge does not invent a note or change structured data.
+unchanged. For this engine-free stock report only, a missing rename
+note is shown with stock's fallback text, and an explicitly empty note
+is displayed as empty. The canonical note and structured diff stay
+unchanged. The Jinja compatibility report retains its prior display behavior.
 
 ## Import base events from one pinned provider
 

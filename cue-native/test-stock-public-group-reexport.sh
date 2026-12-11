@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import resource
 import runpy
+import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
@@ -232,6 +233,52 @@ with TemporaryDirectory(prefix="weaver-authored-group-reexport-stock-") as tmp:
     assert result.returncode == 1 and not result.stdout, result
     assert b"closed provider headers" in result.stderr, result
 
+    def host_admit(root, physical_pairs, failure=None):
+        intake = work / "private-host-input.cue"
+        intake.write_text("package registry\n" + "".join(f"{k}: {json.dumps(v)}\n" for k, v in {
+            "_stagedSelectorsManifest": [root],
+            "_stagedSelectorsDefinition": [decode(middle / "registry.yaml")],
+            "_cliProviders": [{"manifest": [m], "wire": [w]} for m, w in physical_pairs],
+        }.items()))
+        result = subprocess.run(
+            [cue, "export", *(module / name for name in [
+                "registry.cue", "staged-dependency-graph.cue", "staged-dependency-payload.cue",
+                "verify-dependencies.cue", "import-v2.cue", "staged-public-group-offer.cue",
+                "staged-public-group-reexport.cue", "staged-authored-direct-group.cue",
+                "staged-public-group-reexport-host.cue",
+            ]), intake, "-e", "stagedAuthoredReexportGroupSeed"],
+            cwd=work, env=env, capture_output=True, timeout=10)
+        if failure:
+            assert result.returncode and not result.stdout and failure.encode() in result.stderr, result
+            return
+        assert result.returncode == 0, result
+        return json.loads(result.stdout)
+
+    seed = host_admit(authored_root, pairs)
+    assert seed == host_admit(authored_root, tuple(reversed(pairs)))
+    assert seed["verified"]["admission"] == "exact_carrier"
+    assert seed["verified"]["binding"] == imported["binding"]
+    host_admit(silent_root, silent_artifacts, "one eligible exact re-export offer")
+    host_admit(authored_root, (pairs[0], (mid_manifest, changed_order)), "payload or member order differs")
+    fake_root = {**authored_root, "dependencies": [{"schema_url": leaf_url}]}
+    host_admit(fake_root, pairs, "staged")
+    verified = work / "private-host-seed.cue"
+    verified.write_text("package registry\n_verifiedGroupSeed: " + json.dumps(seed) +
+        "\npublication: _verifiedGroupSeed.publication\nsource: _verifiedGroupSeed.local_source\n"
+        "_verifiedStagedPublicGroupImports: [_verifiedGroupSeed.verified]\n")
+    out = work / "canonical-package"
+    got = subprocess.run([module / "package.sh", out, module / "import-v2.cue", verified],
+                         cwd=work, env=env, capture_output=True, timeout=10)
+    assert got.returncode == 0 and not got.stdout, got
+    assert (decode(out / "manifest.yaml"), decode(out / "resolved.yaml")) == (manifest, wire)
+    fuse = work / "standalone-fuse.cue"
+    fuse.write_text("package registry\n_verifiedStagedPublicGroupImports: []\n")
+    got = subprocess.run(
+        [cue, "export", module / "registry.cue", module / "import-v2.cue", module / "package.cue",
+         verified, fuse, "-e", "publicationArtifacts"],
+        cwd=work, env=env, capture_output=True, timeout=10)
+    assert got.returncode != 0 and not got.stdout, got
+
     opaque = copy.deepcopy(mid_manifest)
     del opaque["dependencies"]
     opaque_pair = yaml_pair(work / "opaque-pair", opaque, mid_wire)
@@ -240,10 +287,26 @@ with TemporaryDirectory(prefix="weaver-authored-group-reexport-stock-") as tmp:
     # this is NOT a verified authored edge and the strict draft must hold.
     assert pick(opaque_wire) == expected
     checked_graph(opaque, mid_wire, work / "source-opaque-history/manifest.yaml", refusal=True)
+    host_admit(authored_root, (pairs[0], (opaque, mid_wire)), "staged wire closure differs from witnessed selection")
     opaque_input = copy.deepcopy(input_graph)
     opaque_input["packages"][mid_url]["manifest"]["dependencies"] = []
     witness(authored_root, opaque_input, (pairs[0], (opaque, mid_wire)),
             "staged wire closure differs from witnessed selection")
+
+    # The ignored Rust bridge test uses these actual stock artifacts,
+    # not the CUE oracle's reconstructed input maps or verified seed.
+    if destination := os.environ.get("WEAVER_REEXPORT_TEST_FIXTURE"):
+        dest = Path(destination)
+        dest.mkdir()
+        for label, source in (("leaf", leaf), ("carrier", mid_pair),
+                              ("silent", silent_pair), ("expected", work / "package-authored")):
+            (dest / label).mkdir()
+            for file in ("manifest.yaml", "resolved.yaml"):
+                shutil.copyfile(source / file, dest / label / file)
+        for label in ("authored", "silent"):
+            source = work / f"source-{label}"
+            shutil.copyfile(source / "manifest.yaml", dest / f"root-{label}.yaml")
+        shutil.copyfile(middle / "registry.yaml", dest / "model.yaml")
 
 peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
 assert peak < 1024 * 1024

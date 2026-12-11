@@ -336,17 +336,63 @@ fn staged_public_group_snapshot(
                 ),
             ]),
     )?;
+    verified_public_group_snapshot(
+        artifacts,
+        "stagedAuthoredDirectGroupSeed",
+        "could not verify authored staged public group",
+        resolved_registry_uri,
+    )
+}
+
+// Deliberately not a production dispatch arm. An explicit typed caller
+// may be qualified later; no retry from the closed direct verifier.
+#[cfg(test)]
+fn staged_public_group_reexport_snapshot(
+    artifacts: &mut Artifacts<'_>,
+    resolved_registry_uri: &str,
+) -> Result<(CueRegistry, DiagnosticMessages), DiagnosticMessages> {
+    artifacts.attach_contracts(
+        std::iter::once(REGISTRY_CONTRACT)
+            .chain(STAGED_CONTRACTS)
+            .chain([
+                AUTHORED_V2_SOURCE,
+                (
+                    "staged_public_group_offer.cue",
+                    include_str!("../../cue-native/staged-public-group-offer.cue"),
+                ),
+                (
+                    "staged_authored_direct_group.cue",
+                    include_str!("../../cue-native/staged-authored-direct-group.cue"),
+                ),
+                (
+                    "staged_public_group_reexport.cue",
+                    include_str!("../../cue-native/staged-public-group-reexport.cue"),
+                ),
+                (
+                    "staged_public_group_reexport_host.cue",
+                    include_str!("../../cue-native/staged-public-group-reexport-host.cue"),
+                ),
+            ]),
+    )?;
+    verified_public_group_snapshot(
+        artifacts,
+        "stagedAuthoredReexportGroupSeed",
+        "could not verify authored staged public group re-export",
+        resolved_registry_uri,
+    )
+}
+
+fn verified_public_group_snapshot(
+    artifacts: &Artifacts<'_>,
+    expression: &'static str,
+    verification_error: &'static str,
+    resolved_registry_uri: &str,
+) -> Result<(CueRegistry, DiagnosticMessages), DiagnosticMessages> {
     let seed = artifacts.run(
         Command::new("cue")
-            .args([
-                "export",
-                "-e",
-                "stagedAuthoredDirectGroupSeed",
-                "--out",
-                "json",
-            ])
+            .args(["export", "-e", expression, "--out", "json"])
             .args(&artifacts.inputs),
-        "could not verify authored staged public group",
+        verification_error,
     )?;
     let verified = VerifiedPublicGroupSeed(String::from_utf8(seed).map_err(cue_error)?);
     let snapshot =
@@ -609,5 +655,81 @@ impl<'a> Artifacts<'a> {
             )));
         }
         Ok(result.stdout)
+    }
+}
+
+#[cfg(test)]
+mod reexport_tests {
+    use super::*;
+
+    /// Run with pinned stock v0.29.0 in WEAVER and CUE v0.17.1 on PATH.
+    /// Ordinary cargo test runs do not load CUE or stock Weaver.
+    #[test]
+    #[ignore = "requires the pinned Weaver and CUE differential executables"]
+    fn private_reexport_snapshot_matches_stock() {
+        let temp = tempfile::tempdir().expect("temporary differential fixture");
+        let fixture = temp.path().join("fixture");
+        let script = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("cue-native/test-stock-public-group-reexport.sh");
+        let run = Command::new("sh")
+            .arg(script)
+            .env("CUE", "cue")
+            .env("WEAVER_REEXPORT_TEST_FIXTURE", &fixture)
+            .output()
+            .expect("run pinned stock differential");
+        assert!(
+            run.status.success(),
+            "stock differential failed: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+
+        fn snapshot(
+            fixture: &Path,
+            root: &str,
+            provider: &str,
+        ) -> Result<(CueRegistry, DiagnosticMessages), DiagnosticMessages> {
+            let temp = tempfile::tempdir().map_err(cue_error)?;
+            let mut artifacts = Artifacts::new(fixture, temp.path());
+            artifacts.load(Path::new(root), "stagedSelectorsManifest")?;
+            artifacts.load(Path::new("model.yaml"), "stagedSelectorsDefinition")?;
+            let pair = |name: &str| Provider {
+                manifest: Path::new(name).join("manifest.yaml"),
+                wire: Path::new(name).join("resolved.yaml"),
+            };
+            artifacts.load_providers(&[pair("leaf"), pair(provider)], "")?;
+            staged_public_group_reexport_snapshot(&mut artifacts, "resolved.yaml")
+        }
+
+        let (registry, diagnostics) = snapshot(&fixture, "root-authored.yaml", "carrier")
+            .expect("trusted re-export snapshot");
+        assert!(diagnostics.is_empty());
+        assert!(registry
+            .validate()
+            .expect("valid canonical package")
+            .is_none());
+        let wire: BTreeMap<String, String> = registry
+            .export("publicationWire")
+            .expect("ordinary canonical wire writer");
+        for kind in ["manifest", "resolved"] {
+            let expected =
+                fs::read_to_string(fixture.join("expected").join(format!("{kind}.yaml")))
+                    .expect("read actual stock wire");
+            let decode = |yaml: &str| -> serde_json::Value {
+                serde_saphyr::from_str(yaml).expect("decode published YAML")
+            };
+            assert_eq!(decode(&wire[kind]), decode(&expected), "{kind}");
+        }
+        match snapshot(&fixture, "root-silent.yaml", "silent") {
+            Ok(_) => panic!("an exact carrier without an offer must not mint a snapshot"),
+            Err(error) => {
+                assert!(error.has_error());
+                assert!(
+                    serde_json::to_string(&error)
+                        .expect("serialize diagnostics")
+                        .contains("one eligible exact re-export offer"),
+                    "{error:?}",
+                );
+            }
+        }
     }
 }

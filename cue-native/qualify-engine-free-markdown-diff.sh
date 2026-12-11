@@ -58,29 +58,57 @@ with tempfile.TemporaryDirectory(prefix="weaver-engine-free-markdown-diff-") as 
         ))
         models[side] = directory
 
-    # Preserve the inherited compatibility resolver behavior for absent
-    # rename notes. Stock 0.29 supplies one that this fork does not store;
-    # the report bridge must not invent data to cover the known upstream
-    # comparison/context difference. Qualify mixed output independently
-    # with an authored note, and keep the real unmodified case visible.
-    implicit = registry(fixed/"head", fixed/"base")
-    implicit_stock, implicit_compat, implicit_native = (run(b, implicit) for b in (stock, default, restricted))
-    for result in (implicit_stock, implicit_compat, implicit_native):
-        assert result.returncode == 0 and not result.stderr and result.stdout, result
-    implicit_note = b" (Note: Replaced by `demo.new`.)"
-    assert implicit_stock.stdout.count(implicit_note) == 1, implicit_stock
-    assert implicit_native.stdout == implicit_compat.stdout
-    assert implicit_stock.stdout.replace(implicit_note, b"", 1) == implicit_compat.stdout
-    explicit_head = temp / "mixed-authored-note"
-    shutil.copytree(fixed / "head", explicit_head)
-    explicit_model = explicit_head / "model.yaml"
-    original = explicit_model.read_text()
+    # Qualify the stock presentation while locking known legacy behavior
+    # separately. No authored presence or JSON/semantic diff is rewritten.
     note_position = "      renamed_to: demo.new\n"
-    assert original.count(note_position) == 1
-    explicit_model.write_text(original.replace(
-        note_position, note_position + "      note: Authored rename advice.\n",
-    ))
-    mixed = registry(explicit_head, fixed/"base")
+    default_note = b" (Note: Replaced by `demo.new`.)"
+    empty_note = b" (Note: )"
+    authored_note = b" (Note: Authored rename advice.)"
+    scenarios = (
+        ("absent", None, default_note, False, None),
+        ("null", "null", default_note, False, None),
+        ("explicit-empty", '""', empty_note, False, ""),
+        ("authored", '"Authored rename advice."', authored_note, True, "Authored rename advice."),
+        ("explicit-default", '"Replaced by `demo.new`."', default_note, True, "Replaced by `demo.new`."),
+    )
+    rename_sources = {}
+    for label, source_note, display_note, legacy_displays, kept_note in scenarios:
+        head = fixed / "head"
+        if source_note is not None:
+            head = temp / ("mixed-" + label)
+            shutil.copytree(fixed / "head", head)
+            model = head / "model.yaml"
+            raw = model.read_text()
+            assert raw.count(note_position) == 1
+            model.write_text(raw.replace(note_position, note_position + f"      note: {source_note}\n"))
+        source = registry(head, fixed / "base")
+        rename_sources[label] = source
+        oracle, legacy, actual = (run(binary, source) for binary in (stock, default, restricted))
+        for result in (oracle, legacy, actual):
+            assert result.returncode == 0 and not result.stderr and result.stdout, result
+        assert oracle.stdout.count(display_note) == 1, oracle
+        assert actual.stdout == oracle.stdout
+        expected_legacy = oracle.stdout if legacy_displays else oracle.stdout.replace(display_note, b"", 1)
+        assert legacy.stdout == expected_legacy
+        for lane, binary, expected in (
+            ("stock", stock, oracle.stdout), ("default", default, expected_legacy),
+            ("alloff", restricted, oracle.stdout),
+        ):
+            output = temp / f"rename-{label}-{lane}"
+            output.mkdir()
+            (output / "diff.md").write_bytes(sentinel)
+            written = run(binary, source, (*native_format, "--output", output))
+            assert written.returncode == 0 and not (written.stdout or written.stderr), written
+            assert sorted(path.name for path in output.iterdir()) == ["diff.md"]
+            assert (output / "diff.md").read_bytes() + b"\n" == expected
+        legacy_json, actual_json = (run(binary, source, ("--format", "json")) for binary in (default, restricted))
+        assert legacy_json.returncode == actual_json.returncode == 0
+        assert not (legacy_json.stderr or actual_json.stderr)
+        renamed, = [row for row in json.loads(actual_json.stdout)["changes"]["metrics"] if row["type"] == "renamed"]
+        legacy_renamed, = [row for row in json.loads(legacy_json.stdout)["changes"]["metrics"] if row["type"] == "renamed"]
+        assert renamed == legacy_renamed, (renamed, legacy_renamed)
+        assert ("note" in renamed, renamed.get("note")) == (kept_note is not None, kept_note), renamed
+    mixed = rename_sources["authored"]
 
     for label, source in (
         ("empty", registry(fixed/"base", fixed/"base")),
@@ -182,5 +210,5 @@ with tempfile.TemporaryDirectory(prefix="weaver-engine-free-markdown-diff-") as 
     fail_without_effects(registry(fixed/"head", temp/"missing-baseline"), native_format, b"missing-baseline")
 
 print("Pinned stock and actual builds: Markdown diff parity, custom dispatch, and no-write refusal.")
-print("Inherited absent rename-note difference remains explicit; no structured data rewritten.")
+print("Known legacy rename-note presentation differences remain explicit; no structured data rewritten.")
 PY

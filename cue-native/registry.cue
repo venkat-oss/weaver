@@ -3640,16 +3640,31 @@ _usesStagedBaseSelectors:      _verifiedStagedBaseSelectors != _|_
 	let selectedURL = binding.selected_owner
 	let selectedFamily = (#ReleaseURL & {url: selectedURL}).family
 	payload: #ResolvedImportedPublicGroup & {id: binding.symbol.id, provenance: source: selectedURL}
+	admission: *"direct" | "exact_carrier"
 	if graph.selected_by_family[selectedFamily] != selectedURL ||
-		!list.Contains(graph.closure, selectedURL) || !list.Contains(graph.direct, selectedURL) ||
-		graph.observed[selectedURL] != [] ||
-		binding.encounters != [{via: selectedURL, original_owner: selectedURL}] {
-		error("verified staged public group requires the exact closed direct owner")
+		!list.Contains(graph.closure, selectedURL) || graph.observed[selectedURL] != [] {
+		error("verified staged public group requires an exact selected closed owner")
+	}
+	if admission == "direct" {
+		if !list.Contains(graph.direct, selectedURL) ||
+			binding.encounters != [{via: selectedURL, original_owner: selectedURL}] {
+			error("verified staged public group requires the exact closed direct owner")
+		}
+	}
+	if admission == "exact_carrier" {
+		graph: direct: [#DependencyGraphURL]
+		let relayURL = graph.direct[0]
+		binding: encounters: [{via: relayURL, original_owner: selectedURL}]
+		if relayURL == selectedURL || graph.observed[relayURL] != [selectedURL] ||
+			list.SortStrings(graph.closure) != list.SortStrings([relayURL, selectedURL]) {
+			error("verified public group re-export requires the exact carrier-to-owner graph")
+		}
 	}
 	if (#IsExcluded & {input: payload}).value {
 		error("verified staged public group cannot publish an excluded import")
 	}
 }
+
 // A malformed supplied proof is not an absent proof. Reading the length
 // of this typed list fails closed on a contradictory supplied entry.
 _verifiedStagedPublicGroupImports: *[] | [#VerifiedStagedPublicGroupImport]
@@ -4048,8 +4063,8 @@ resolvedRegistry: #ResolvedRegistry & {
 		}
 		publication: schema_url: staged.graph.root_schema_url
 		dependencies: {
-			direct: staged.graph.direct
-			closure: staged.graph.closure
+			direct:   staged.graph.direct
+			closure:  staged.graph.closure
 			observed: staged.graph.observed
 		}
 		// Freeze the witnessed value before it meets the canonical model's

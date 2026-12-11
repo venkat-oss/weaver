@@ -165,8 +165,9 @@ stagedPublicGroupProof: {
 stagedPublicGroupSeed: {
 	let snapshot = stagedPublicGroupProof.snapshot
 	verified: #VerifiedStagedPublicGroupImport & {
-		graph:   stagedPublicGroupProof.graph
-		binding: stagedPublicGroupProof.binding
+		admission: "direct"
+		graph:     stagedPublicGroupProof.graph
+		binding:   stagedPublicGroupProof.binding
 		payload: {
 			snapshot.header
 			provenance: source: snapshot.defining_owner
