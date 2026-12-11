@@ -45,11 +45,11 @@ with tempfile.TemporaryDirectory(prefix="weaver-engine-free-diff-") as path:
     )
     (override / "custom.txt.j2").write_text("override={{ctx.head.semconv_version}}\n")
 
-    def diff(binary, *args, cfg=config):
+    def diff(binary, *args, cfg=config, cwd=None, env=None, v2=True):
         return subprocess.run(
-            [binary, "--quiet", "--config", cfg, "registry", "diff", "--v2",
+            [binary, "--quiet", "--config", cfg, "registry", "diff", f"--v2={str(v2).lower()}",
              "--diagnostic-format", "json", *args],
-            capture_output=True, timeout=25,
+            cwd=cwd, env=env, capture_output=True, timeout=25,
         )
 
     legacy = ("-r", fixture / "head", "--baseline-registry", fixture / "base")
@@ -96,7 +96,7 @@ with tempfile.TemporaryDirectory(prefix="weaver-engine-free-diff-") as path:
         ("mute", None),
     ):
         binaries = (stock, default)
-        if fmt in ("json", "yaml", "jsonl", "mute"):
+        if fmt in ("ansi-stats", "json", "yaml", "jsonl", "mute"):
             binaries += (engine_free,)
         reference = None
         for lane, binary in enumerate(binaries):
@@ -157,6 +157,56 @@ with tempfile.TemporaryDirectory(prefix="weaver-engine-free-diff-") as path:
                 assert list(existing.iterdir()) == [sentinel] and sentinel.read_bytes() == old
                 assert not absent.exists()
 
+    # The restricted summary receives the full typed resolver comparison:
+    # mixed and empty results both match stock, including stdout/file newline
+    # distinction and successful replacement of an existing report.
+    summary = ("--format", "ansi-stats")
+    empty_legacy = ("-r", fixture / "base", "--baseline-registry", fixture / "base")
+    for name, source in (("mixed", legacy), ("empty", empty_legacy)):
+        expected = diff(stock, *source, *summary)
+        actual = diff(engine_free, *source, *summary)
+        assert expected.returncode == actual.returncode == 0 and expected.stdout, (expected, actual)
+        assert (actual.stdout, actual.stderr) == (expected.stdout, expected.stderr), (expected, actual)
+        reference_dir = tmp / f"{name}-summary-stock"
+        out_dir = tmp / f"{name}-summary-restricted"
+        out_dir.mkdir()
+        report = out_dir / "diff.txt"
+        report.write_bytes(old)
+        reference = diff(stock, *source, *summary, "--output", reference_dir)
+        replaced = diff(engine_free, *source, *summary, "--output", out_dir)
+        assert reference.returncode == replaced.returncode == 0 and not (reference.stdout or replaced.stdout)
+        assert reference.stderr == replaced.stderr and list(out_dir.iterdir()) == [report]
+        assert report.read_bytes() == (reference_dir / "diff.txt").read_bytes()
+        assert report.read_bytes() + b"\n" == actual.stdout
+
+    old_summary = existing / "diff.txt"
+    old_summary.write_bytes(old)
+    explicit = (*summary, "--templates", override.parent)
+    ambient = tmp / "diff_templates" / "ansi-stats"
+    ambient.mkdir(parents=True)
+    (ambient / "diff.txt.j2").write_text("not the stock summary")
+    cfg_summary = tmp / "summary-custom.toml"
+    cfg_summary.write_text(f"[diff]\nformat = \"ansi-stats\"\ntemplates = {json.dumps(str(override.parent))}\n")
+    no_cue = tmp / "empty-path"
+    no_cue.mkdir()
+    failures = (
+        (missing_head, summary, {}, b"missing-head"),
+        (missing_base, summary, {}, b"missing-base"),
+        (legacy, explicit, {}, b"Jinja templates are unavailable"),
+        (legacy, summary, {"v2": False}, b"Jinja templates are unavailable"),
+        (legacy, (), {"cfg": cfg_summary}, b"Jinja templates are unavailable"),
+        (legacy, summary, {"cwd": tmp}, b"Jinja templates are unavailable"),
+        (legacy, summary, {"env": {**os.environ, "PATH": str(no_cue)}},
+         b"could not run CUE ANSI stats renderer"),
+    )
+    for source, flags, kwargs, message in failures:
+        for dest in (existing, absent):
+            rejected = diff(engine_free, *source, *flags, "--output", dest, **kwargs)
+            assert rejected.returncode == 1 and not rejected.stdout and message in rejected.stderr, rejected
+            assert old_summary.read_bytes() == sentinel.read_bytes() == old and not absent.exists()
+
+    old_summary.unlink()
+
     structured = diff(engine_free, *legacy, "--format", "json")
     assert structured.returncode == 0, structured
     assert json.loads(structured.stdout)["head"] == {"semconv_version": "1.1.0"}
@@ -200,5 +250,5 @@ with tempfile.TemporaryDirectory(prefix="weaver-engine-free-diff-") as path:
     assert no_clobber.returncode == 1 and not no_clobber.stdout, no_clobber
     assert sentinel.read_bytes() == old
 
-print("All-off diff: six bundled templates absent; legacy structured and native output match, unsupported formats fail before effects.")
+print("All-off diff: stock V2 ANSI summary and structured output match; custom renderers still refuse before effects.")
 PY

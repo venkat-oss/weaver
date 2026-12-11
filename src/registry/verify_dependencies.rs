@@ -119,6 +119,8 @@ pub(super) enum StagedPublicationKind {
     Metric,
     /// One named span on an authored diamond.
     Span,
+    /// One named metric and span on a shared authored diamond.
+    Paired,
 }
 
 /// Load only explicitly provided, independently obtained artifacts. The
@@ -138,6 +140,7 @@ pub(super) fn staged_publication_snapshot(
     let (count, manifest_name, model_name) = match kind {
         StagedPublicationKind::Metric => (2, "stagedRootManifest", "stagedRootDefinition"),
         StagedPublicationKind::Span => (4, "stagedSpanRootManifest", "stagedSpanRootDefinition"),
+        StagedPublicationKind::Paired => (4, "stagedPairRootManifest", "stagedPairRootDefinition"),
     };
     if authored.providers.len() != count {
         return Err(cue_error(format!(
@@ -165,7 +168,18 @@ pub(super) fn staged_publication_snapshot(
             let _: serde_json::Value = snapshot.export("stagedMetricPublicationChecks")?;
             Ok(snapshot)
         }
-        StagedPublicationKind::Span => {
+        kind @ (StagedPublicationKind::Span | StagedPublicationKind::Paired) => {
+            let (projection, expression) = match kind {
+                StagedPublicationKind::Span => (
+                    include_str!("../../cue-native/staged-span-package.cue"),
+                    "stagedSpanPublicationSeed",
+                ),
+                StagedPublicationKind::Paired => (
+                    include_str!("../../cue-native/staged-paired-package.cue"),
+                    "stagedPairPublicationSeed",
+                ),
+                StagedPublicationKind::Metric => unreachable!("metric has a separate proof"),
+            };
             for (file, source) in std::iter::once(REGISTRY_CONTRACT)
                 .chain(STAGED_CONTRACTS)
                 .chain([
@@ -173,10 +187,7 @@ pub(super) fn staged_publication_snapshot(
                         "staged_span_owner.cue",
                         include_str!("../../cue-native/staged-span-owner.cue"),
                     ),
-                    (
-                        "staged_span_package.cue",
-                        include_str!("../../cue-native/staged-span-package.cue"),
-                    ),
+                    ("staged_diamond_package.cue", projection),
                 ])
             {
                 let path = stage.path().join(file);
@@ -187,16 +198,16 @@ pub(super) fn staged_publication_snapshot(
             // export. Preserve exact JSON numbers across the host boundary.
             let seed = artifacts.run(
                 Command::new("cue")
-                    .args(["export", "-e", "stagedSpanPublicationSeed", "--out", "json"])
+                    .args(["export", "-e", expression, "--out", "json"])
                     .args(&artifacts.inputs),
-                "could not verify staged span publication",
+                "could not verify staged diamond publication",
             )?;
             let seed = String::from_utf8(seed).map_err(cue_error)?;
             let canonical = format!(
                 "package registry\n_stagedSpanChecked: {seed}\npublication: _stagedSpanChecked.publication\n_verifiedStagedSpanImport: _stagedSpanChecked.verified\n"
             );
             let mut projections = package_projections.to_vec();
-            projections.push(("verified_span_seed.cue", &canonical));
+            projections.push(("verified_diamond_seed.cue", &canonical));
             CueRegistry::snapshot(&[], None, &projections)
         }
     }

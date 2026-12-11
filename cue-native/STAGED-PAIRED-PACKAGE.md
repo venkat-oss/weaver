@@ -24,3 +24,20 @@ non-import input, and preserving a pre-existing package.
 The shell stages only local explicit provider pairs, without fetching or
 policy evaluation. It uses the staged-diamond shell's CUE YAML decoder,
 not the separately strict Rust ingress, and does not alter CLI flags.
+
+
+## Strict Rust CLI entry point
+
+```sh
+weaver registry package --v2 --skip-policies --staged-paired-request request.json \
+  --resolved-registry-uri resolved.yaml -o OUTPUT
+```
+
+The request has the same shape as [staged span publication](STAGED-SPAN-PACKAGE.md):
+`root_manifest`, `root_definition`, and exactly four manifest/wire
+`providers` pairs. Strict YAML preflight and the artifact path rules apply
+to all inputs. Neither ordinary registry discovery, the native V1 directory
+route, nor another staged request may be combined with this workflow.
+It shares the CUE proof handoff, preserving exact JSON numbers, and canonical
+no-clobber publisher with the span route. The authored input still describes
+a single exact metric and span, not arbitrary selectors or graph shapes.

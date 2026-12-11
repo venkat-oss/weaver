@@ -152,5 +152,56 @@ with TemporaryDirectory(prefix="weaver-staged-paired-") as tmp:
     for name, (contents, inode, modified) in keep.items():
         p = target / name
         assert (p.read_bytes(), p.stat().st_ino, p.stat().st_mtime_ns) == (contents, inode, modified)
+    if binary := os.getenv("WEAVER_CLI"):
+        candidate = oracle["executable"](binary)
+        request = work / "paired-request.json"
+        plan = {
+            "root_manifest": str((source / "registry_manifest.yaml").relative_to(work)),
+            "root_definition": str((source / "semconv.yaml").relative_to(work)),
+            "providers": [
+                {"manifest": str((pkg / names[0]).relative_to(work)),
+                 "wire": str((pkg / names[1]).relative_to(work))}
+                for pkg in providers
+            ],
+        }
+
+        def host(output, spec=plan, error=None, extra=(), skip=True):
+            request.write_text(json.dumps(spec), encoding="utf-8")
+            args = [
+                candidate, "--quiet", "--config", "weaver.toml", "registry", "package",
+                "--v2", "--diagnostic-format", "json", "--staged-paired-request", request,
+                "--resolved-registry-uri", "resolved.yaml", "-o", output, *extra,
+            ]
+            if skip:
+                args.append("--skip-policies")
+            got = subprocess.run(args, cwd=work, capture_output=True, timeout=40)
+            assert not got.stdout, got
+            if error:
+                assert got.returncode != 0 and error.encode() in got.stderr, got
+            else:
+                assert got.returncode == 0 and not got.stderr, got
+
+        host_out, host_reordered = work / "host", work / "host-reordered"
+        host(host_out)
+        host(host_reordered, {**plan, "providers": list(reversed(plan["providers"]))})
+        facts(expected, host_out, host_reordered, True)
+        keep_host = {n: ((host_out / n).read_bytes(), (host_out / n).stat().st_mtime_ns) for n in names}
+        host(refuse, error="requires --skip-policies", skip=False)
+        for option in ("--staged-metric-request", "--staged-span-request"):
+            host(refuse, error="cannot be used with", extra=(option, request))
+        host(refuse, error="cannot be used with", extra=("--cue-v1-directory", "-r", source))
+        host(refuse, error="array of length 4", spec={**plan, "providers": plan["providers"][:-1]})
+        duplicate = work / "duplicate.yaml"
+        duplicate.write_bytes((source / "semconv.yaml").read_bytes() + b"\nfile_format: definition/2\n")
+        host(refuse, error="duplicate", spec={**plan, "root_definition": duplicate.name})
+        malformed.write_bytes((source / "semconv.yaml").read_bytes() + b"\nattributes: []\n")
+        host(refuse, error="field not allowed", spec={**plan, "root_definition": malformed.name})
+        missing_plan = {**plan, "providers": [*plan["providers"][:-1],
+            {**plan["providers"][-1], "wire": str((forge / names[1]).relative_to(work))}]}
+        host(refuse, error="selected staged owner has no unique symbol", spec=missing_plan)
+        host(host_out, error="Failed to write output file")
+        assert not refuse.exists()
+        assert {n: ((host_out / n).read_bytes(), (host_out / n).stat().st_mtime_ns)
+                for n in names} == keep_host
 print("One staged diamond packages a stock-exact metric and span with shared catalog ownership.")
 PY

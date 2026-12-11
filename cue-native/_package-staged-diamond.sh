@@ -8,6 +8,7 @@ shift
 case "$mode" in
     span) projection=staged-span-package; stem=stagedSpan; rootLabel=_stagedSpanRoot ;;
     paired) projection=staged-paired-package; stem=stagedPair; rootLabel=_stagedPairRoot ;;
+    shared) projection=staged-shared-span-package; stem=stagedShared; rootLabel=_stagedSharedRoot ;;
     *) exit 2;;
 esac
 if [ "$#" -ne 7 ]; then

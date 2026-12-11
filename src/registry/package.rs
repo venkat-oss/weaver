@@ -67,6 +67,12 @@ pub struct RegistryPackageArgs {
     #[config]
     staged_span_request: Option<PathBuf>,
 
+    /// Publish one exact metric and span from a local authored staged diamond.
+    /// Shares the staged artifact request format and requires V2 and policy skipping.
+    #[arg(long, conflicts_with_all = ["registry", "cue_file", "cue_policy_file", "staged_metric_request", "staged_span_request", "cue_v1_directory"])]
+    #[config]
+    staged_paired_request: Option<PathBuf>,
+
     /// Standalone CUE package policy. Cannot be combined with Rego policies or policy skipping.
     #[arg(long)]
     #[config]
@@ -252,6 +258,7 @@ pub(crate) fn command(
             || cmd_config.config.cue_policy_file.is_some()
             || cmd_config.config.staged_metric_request.is_some()
             || cmd_config.config.staged_span_request.is_some()
+            || cmd_config.config.staged_paired_request.is_some()
             || unsupported_local_options()
         {
             return Err(cue_error(
@@ -271,19 +278,28 @@ pub(crate) fn command(
         return publish_cue(&cue, &output, DiagnosticMessages::empty());
     }
 
-    let staged = match (
-        cmd_config.config.staged_metric_request.as_deref(),
-        cmd_config.config.staged_span_request.as_deref(),
-    ) {
-        (Some(_), Some(_)) => {
-            return Err(cue_error(
-                "staged metric and span publication are mutually exclusive",
-            ));
-        }
-        (Some(request), None) => Some((request, StagedPublicationKind::Metric)),
-        (None, Some(request)) => Some((request, StagedPublicationKind::Span)),
-        (None, None) => None,
-    };
+    let mut staged_requests = [
+        (
+            cmd_config.config.staged_metric_request.as_deref(),
+            StagedPublicationKind::Metric,
+        ),
+        (
+            cmd_config.config.staged_span_request.as_deref(),
+            StagedPublicationKind::Span,
+        ),
+        (
+            cmd_config.config.staged_paired_request.as_deref(),
+            StagedPublicationKind::Paired,
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(request, kind)| request.map(|path| (path, kind)));
+    let staged = staged_requests.next();
+    if staged_requests.next().is_some() {
+        return Err(cue_error(
+            "staged publication requests are mutually exclusive",
+        ));
+    }
     if let Some((request, kind)) = staged {
         if cmd_config.config.cue_file.is_some()
             || cmd_config.config.cue_policy_file.is_some()
@@ -449,6 +465,7 @@ mod tests {
             cue_policy_file: None,
             staged_metric_request: None,
             staged_span_request: None,
+            staged_paired_request: None,
             policy: PolicyArgs {
                 skip_policies: Some(true),
                 ..Default::default()

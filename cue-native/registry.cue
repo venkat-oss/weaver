@@ -337,6 +337,7 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 #SpanRefinement: {
 	#V2SpanRefinement
 	legacy_omit_parent_note?: true
+	legacy_same_kind_parent?: "base" | "refinement"
 	if legacy_omit_parent_note != _|_ {note?: _|_}
 }
 
@@ -2927,55 +2928,122 @@ _semanticEventRefinements: {
 	}
 }
 
-// Local base parent only. Resolve bindings before validating the selected
-// name so removed attributes cannot survive via templates and new group
-// bindings are visible to a replacement name.
+// A native V2 refinement names a base span. The scoped V1 bridge
+// also admits a single refinement-parent edge, independently identified
+// by its authoring stage. The embedded wire type is its immediate parent.
 _localSpanTypes: [for name, _ in registry.spans {name}]
-_semanticSpanRefinements: {
+_localSpanRefinementIDs: [
+	for raw, _ in registry.span_refinements {strings.TrimPrefix(raw, "span.")},
+] & list.UniqueItems()
+_spanRefinementInputs: {
 	for raw, decl in registry.span_refinements {
 		let id = strings.TrimPrefix(raw, "span.")
-		let parentName = {
-			if list.Contains(_localSpanTypes, decl.ref) {decl.ref}
-			if !list.Contains(_localSpanTypes, decl.ref) {strings.TrimPrefix(decl.ref, "span.")}
-		}
 		(id): {
 			if id == "" || list.Contains(_localSpanTypes, id) {
 				error("invalid or conflicting span refinement id \(raw)")
 			}
-			if !list.Contains(_localSpanTypes, parentName) {
-				error("span refinement \(raw) requires a local base parent: \(decl.ref)")
+			sourceID: raw
+			parent: {
+				if list.Contains(_localSpanTypes, decl.ref) {decl.ref}
+				if !list.Contains(_localSpanTypes, decl.ref) {strings.TrimPrefix(decl.ref, "span.")}
 			}
-			if list.Contains(_localSpanTypes, parentName) {
-				let base = _semanticSpans[parentName]
-				let mergedAnnotations = (#MergeTypedPolicyAnnotations & {parent: base, child: decl}).value
-				let bound = {
-					if decl.attributes == _|_ {base.attributes}
-					if decl.attributes != _|_ {
-						(#RefineSignalAttributes & {
-							parent:       base.attributes
-							instructions: decl.attributes
-							consumer:     "span.\(id)"
-							excluded:     false
-							preserveSampling: true
-						}).value
+			declaration: decl
+		}
+	}
+}
+#LocalSpanRefinementInput: {
+	sourceID: string & !=""
+	parent: string & !=""
+	declaration: #SpanRefinement
+}
+#ApplyLocalSpanRefinement: {
+	id: string & !=""
+	entry: #LocalSpanRefinementInput
+	input: #ResolvedSpan
+	selectedName: #ResolvedSpanName
+	let decl = entry.declaration
+	let base = input
+	let mergedAnnotations = (#MergeTypedPolicyAnnotations & {parent: base, child: decl}).value
+	let bound = {
+		if decl.attributes == _|_ {base.attributes}
+		if decl.attributes != _|_ {
+			(#RefineSignalAttributes & {
+				parent: base.attributes
+				instructions: decl.attributes
+				consumer: "span.\(id)"
+				excluded: false
+				preserveSampling: true
+			}).value
+		}
+	}
+	value: {
+		entry
+		resolved: #ResolvedSpan & {
+			type: entry.parent
+			let metadata = [for k, v in decl if list.Contains(["brief", "note", "stability", "deprecated"], k) if k != "brief" || v != "" {k}]
+			for k, v in base if !list.Contains(["type", "annotations", "name", "attributes"], k) && !list.Contains(metadata, k)
+			if k != "note" || decl.legacy_omit_parent_note == _|_ {(k): v}
+			for k, v in decl if list.Contains(metadata, k) {(k): v}
+			if len(mergedAnnotations) > 0 {annotations: mergedAnnotations}
+			attributes: bound
+			name: (#SpanNameBindings & {name: selectedName, bindings: bound, consumer: entry.sourceID}).value
+		}
+	}
+}
+#IsNestedLegacySpan: {
+	declaration: #SpanRefinement
+	value: list.Contains([for k, v in declaration if k == "legacy_same_kind_parent" {v}], "refinement")
+}
+_baseSpanRefinements: {
+	for refinementID in _localSpanRefinementIDs
+	let selected = _spanRefinementInputs[refinementID]
+	let decl = selected.declaration
+	if !(#IsNestedLegacySpan & {declaration: decl}).value {
+		(refinementID): {
+			if !list.Contains(_localSpanTypes, selected.parent) {
+				error("span refinement \(selected.sourceID) requires a local base parent: \(decl.ref)")
+			}
+			if list.Contains(_localSpanTypes, selected.parent) {
+				(#ApplyLocalSpanRefinement & {
+					entry: selected
+					id: refinementID
+					input: _semanticSpans[selected.parent]
+					selectedName: {
+						if decl.name == _|_ {(#ResolveSpanName & {authored: registry.spans[selected.parent].name}).value}
+						if decl.name != _|_ {(#ResolveSpanName & {authored: decl.name}).value}
 					}
+				}).value
+			}
+		}
+	}
+}
+
+_semanticSpanRefinements: {
+	_baseSpanRefinements
+	for refinementID in _localSpanRefinementIDs
+	let selected = _spanRefinementInputs[refinementID]
+	let decl = selected.declaration
+	if (#IsNestedLegacySpan & {declaration: decl}).value {
+		(refinementID): {
+			let parent = _baseSpanRefinements[selected.parent]
+			if parent == _|_ {
+				error("span refinement \(selected.sourceID) requires a first-level V1 span parent: \(decl.ref)")
+			}
+			if parent != _|_ {
+				// Exact input lane: no V2 refinement parent or explicit signal
+				// requirement can impersonate a projected V1 parent.
+				if !list.Contains([for k, v in parent.declaration if k == "legacy_same_kind_parent" {v}], "base") {
+					error("span refinement \(selected.sourceID) requires a first-level V1 span parent: \(decl.ref)")
 				}
-				let selectedName = {
-					if decl.name == _|_ {(#ResolveSpanName & {authored: registry.spans[parentName].name}).value}
-					if decl.name != _|_ {(#ResolveSpanName & {authored: decl.name}).value}
+				if registry.spans[parent.parent].requirement_level != _|_ || decl.name == _|_ {
+					error("unsupported V1 nested span metadata: \(selected.sourceID)")
 				}
-				sourceID:    raw
-				parent:      parentName
-				declaration: decl
-				resolved: {
-					let metadata = [for k, v in decl if list.Contains(["brief", "note", "stability", "deprecated"], k) if k != "brief" || v != "" {k}]
-					for k, v in base if !list.Contains(["annotations", "name", "attributes"], k) && !list.Contains(metadata, k)
-					if k != "note" || decl.legacy_omit_parent_note == _|_ {(k): v}
-					for k, v in decl if list.Contains(metadata, k) {(k): v}
-					if len(mergedAnnotations) > 0 {annotations: mergedAnnotations}
-					attributes: bound
-					name: (#SpanNameBindings & {name: selectedName, bindings: bound, consumer: raw}).value
-				}
+				(#ApplyLocalSpanRefinement & {
+					entry: selected
+					id: refinementID
+					input: parent.resolved
+					selectedName: (#ResolveSpanName & {authored: decl.name}).value
+				}).value
 			}
 		}
 	}
@@ -3230,7 +3298,7 @@ _semanticSpanRefinements: {
 
 #Publication: {
 	schema_url:   #SchemaURL
-	stability?:   "stable" | "development"
+	stability?:   #V2SignalStability
 	description?: string
 }
 publication?: #Publication

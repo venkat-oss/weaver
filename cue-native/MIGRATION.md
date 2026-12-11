@@ -18,7 +18,7 @@ their semantic-convention decisions to CUE where they actually consume them.
 | `weaver registry stats` | Partial | CUE v2 metric, span, and event fixtures across output formats. Engine-free legacy V1/V2 supports built-in JSON, YAML, JSONL and mute, and the ordinary V2 text report has a CUE renderer over typed compatibility stats. V1 text and custom overrides still refuse. Re-audit on a complete real registry. |
 | `weaver registry update-markdown` | Partial | Exact stock span, metric, event, entity, and public attribute-group markers reuse the CUE documentation bodies. The pinned five-marker `snippets` fixture also matches its complete eight-file generated tree; the separate pinned footnotes fixture covers ten markers and 15 unique anchors. Other marker shapes, jq queries, and broad downstream parity remain. |
 | `weaver registry json-schema` | Rust schema output | Preserve diagnostic/config/registry schema output and verify it against the new authoritative CUE contract. |
-| `weaver registry diff` | Partial | Local v2 JSON and built-in Markdown, ANSI, and ANSI summary reports cover add/remove/deprecation with deterministic ordering. Local public group identities use the same subject projection. Versioned mappings can also check the inverse domain of a declared rollback cohort without attesting to external fences or authorizing deployment rollback. Bounded reversible metric rename batches preserve record identity, order, and decoded payload in both directions. Dependency-backed inputs, deeper group comparisons and custom formats remain. |
+| `weaver registry diff` | Partial | Local v2 JSON and built-in Markdown, ANSI, and ANSI summary reports cover add/remove/deprecation with deterministic ordering. Local public group identities use the same subject projection. Versioned mappings can also check the inverse domain of a declared rollback cohort without attesting to external fences or authorizing deployment rollback. Bounded reversible metric rename batches preserve record identity, order, and decoded payload in both directions. Engine-free ordinary V2 `ansi-stats` also uses the native CUE summary over stock comparison data. Dependency-backed comparisons, rich group diffs, ordinary detailed ANSI, and custom formats remain. |
 | `weaver registry emit` | Partial; Rust transport | Opt-in CUE input reaches the existing SDK. Stock stdout parity covers event, histogram, and span examples. Local gRPC validates exact log attributes and no output on invalid input. Broader transport paths remain. |
 | `weaver registry live-check` | Partial; Rust effects | CUE-backed JSON replay covers spans and bounded standalone metric samples, with scoped advice. Namespace shape replay records actual binding lookup per bounded scalar span-event occurrence. Loopback OTLP admits one scalar span per request, optionally with bounded context and naming advice, or a bounded context-free gauge or cumulative counter export with advice disabled. More OTLP shapes, real remote ingress, and custom formats remain. |
 | `weaver registry mcp` | Partial; Rust protocol | Local CUE package backs read-only stdio browse/search; registry switching and live checking stay out of this lane. |
@@ -93,7 +93,10 @@ upgrade. A [strict staged metric CLI](STAGED-METRIC-PACKAGE.md)
 reuses the same CUE projection and requires explicit policy skipping; neither
 path changes default package discovery or supports arbitrary queries. The
 [paired metric-and-span oracle](STAGED-PAIRED-PACKAGE.md) also checks a shared
-typed catalog and exact selected owner for one authored diamond.
+typed catalog and exact selected owner for one authored diamond, through its
+shell or strict host request. A separately qualified span-only graph has two
+unequal authored routes to the same independently verified leaf; one offer
+without matching evidence is still refused in that lane.
 The mixed YAML importer
 normalizes supported local V1/V2 attributes, metrics, base spans, named events,
 and V1 base entities with local attribute references through the same CUE
@@ -137,8 +140,11 @@ including private helper inheritance and use-site overrides. Materializing
 already typed span rows avoids reevaluating group overlays during publication.
 The tested DB SQL/MySQL slice also preserves sampling metadata through
 ordered private inheritance without leaking those fields to metrics.
-The complete GenAI and DB inputs, nested same-kind spans, and
-public-to-private extends remain unqualified.
+One checked two-edge local example also preserves the immediate parent's
+wire identity and overlays without introducing a synthetic base. The complete
+GenAI and DB inputs, deeper same-kind spans, and public-to-private extends
+remain unqualified. Untouched feature-flag event files exercise authored
+release-candidate stability; V1 event bodies still refuse V2 projection.
 For scoped V1 metric, span, and event bindings, an authored brief override
 changes the consumer, not the shared attribute definition. The nearest
 override wins and unchanged sibling consumers retain their briefs. Untouched

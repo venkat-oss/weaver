@@ -9,7 +9,7 @@ import (
 )
 
 // Publication records the exact versioned URLs selected from local inputs.
-publication: stability: "stable" | "development"
+publication: stability: #V2SignalStability
 
 _resolvedRegistryURI: *"resolved.yaml" | (string & !="")
 
@@ -298,7 +298,11 @@ _spanRefinementWire: {
 			id: refinementID
 			(#SpanWireProjection & {
 				input:       refinement.resolved
-				requirement: resolvedRegistry.explicit_requirements.spans[refinement.parent]
+				requirement: {
+					if !(#IsNestedLegacySpan & {declaration: refinement.declaration}).value {
+						resolvedRegistry.explicit_requirements.spans[refinement.parent]
+					}
+				}
 				rows:        _spanRefinementUseRows[refinementID]
 			}).value
 		}

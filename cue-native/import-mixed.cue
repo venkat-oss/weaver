@@ -56,9 +56,10 @@ import (
 	brief:         string & !=""
 	type:          "attribute_group"
 	display_name?: string
-	stability?:    "stable" | "development"
+	stability?:    "stable" | "development" | "release_candidate"
 	// Stock's private registry.* wrappers are metadata-only and may omit
-	// stability; non-wrapper declarations retain their earlier constraint.
+	// stability or use transitional values. Non-wrapper declarations retain
+	// their earlier constraint.
 	if id !~ "^registry\\." {
 		stability!: "stable" | "development"
 	}
@@ -164,7 +165,9 @@ import (
 	attributes: *[] | [...#LegacySpanAttributeReference]
 }
 #LegacyEventGroup: {
-	#LegacyGroupBase
+	id:                  string & !=""
+	brief:               string & !=""
+	stability:           "stable" | "development" | "release_candidate"
 	extends?:           string & !=""
 	type:               "event"
 	name:               string & !=""
@@ -477,7 +480,10 @@ _legacySpanRefinements: {
 		let parent = _legacySpans[candidate.extends]
 		(rawID): {
 			if (#LegacyIsSpanRefinement & {span: parent}).value {
-				error("nested or cyclic V1 same-kind span extension is not supported: \(rawID)")
+				let grandparent = _legacySpans[parent.extends]
+				if (#LegacyIsSpanRefinement & {span: grandparent}).value {
+					error("nested or cyclic V1 same-kind span extension is not supported beyond two edges: \(rawID)")
+				}
 			}
 
 			// The V2 base-refinement contract inherits kind, explicit signal
@@ -668,8 +674,15 @@ _legacyRegistryOverlays: {
 
 	// Unlike a V2 authoring refinement, an absent note in the V1 child
 	// must not copy the parent's authored note into the wire refinement.
-	for _, span in _legacySpanRefinements if span.note == _|_ {
-		span_refinements: (span.id): legacy_omit_parent_note: true
+	for rawID, span in _legacySpanRefinements {
+		let authoredParent = _legacySpans[_legacySpans[rawID].extends]
+		span_refinements: (span.id): {
+			if span.note == _|_ {legacy_omit_parent_note: true}
+			legacy_same_kind_parent: {
+				if (#LegacyIsSpanRefinement & {span: authoredParent}).value {"refinement"}
+				if !(#LegacyIsSpanRefinement & {span: authoredParent}).value {"base"}
+			}
+		}
 	}
 	for input in _mixedInputs
 	for field, groups in input.definition if field == "groups"

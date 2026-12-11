@@ -697,6 +697,7 @@ Packages a semantic convention registry into a self-contained artifact.
 * `--cue-file <CUE_FILE>` — CUE registry source file (repeat for multiple files). Requires CUE on PATH and either a CUE policy file or effective policy skipping
 * `--staged-metric-request <STAGED_METRIC_REQUEST>` — Publish one exact transitive metric from a local authored JSON request. Requires V2, CUE on PATH, and an explicit policy skip
 * `--staged-span-request <STAGED_SPAN_REQUEST>` — Publish one exact span from a local authored staged dependency diamond. Requires V2, CUE on PATH, and an explicit policy skip
+* `--staged-paired-request <STAGED_PAIRED_REQUEST>` — Publish one exact metric and span from a local authored staged diamond. Shares the staged artifact request format and requires V2 and policy skipping
 * `--cue-policy-file <CUE_POLICY_FILE>` — Standalone CUE package policy. Cannot be combined with Rego policies or policy skipping
 * `-p`, `--policy <POLICIES>` — Optional list of policy files or directories to check against the files of the semantic convention registry.  If a directory is provided all `.rego` files in the directory will be loaded
 * `--skip-policies <SKIP_POLICIES>` — Skip the policy checks. A bare `--skip-policies` means `true`; use the `=` form (e.g. `--skip-policies=false`) to override a `.weaver.toml` value from the CLI. [default: false]

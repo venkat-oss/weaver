@@ -13,6 +13,8 @@ use log::info;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+#[cfg(not(feature = "legacy-jinja"))]
+use std::process::Command;
 use weaver_common::diagnostic::DiagnosticMessages;
 use weaver_common::vdir::{VirtualDirectoryLoader, VirtualDirectoryPath};
 use weaver_config::{WeaverCommand, WeaverConfig};
@@ -148,6 +150,59 @@ impl CueDiffFormat {
             Self::AnsiStats => Some(("diff_ansi.cue", ANSI, "diffANSIStats")),
         }
     }
+}
+
+#[cfg(not(feature = "legacy-jinja"))]
+fn render_legacy_v2_ansi_stats(
+    changes: &crate::weaver::DiffV2Context<'_>,
+    output: Option<&Path>,
+) -> Result<(), DiagnosticMessages> {
+    let format = CueDiffFormat::AnsiStats;
+    let (name, source, expression) = format
+        .text_projection()
+        .expect("ANSI stats has a text projection");
+    let stage = tempfile::tempdir().map_err(cue_error)?;
+    let model = stage.path().join("legacy_diff.cue");
+    let renderer = stage.path().join(name);
+    let encoded = serde_json::to_string(changes).map_err(cue_error)?;
+    fs::write(renderer.as_path(), source).map_err(cue_error)?;
+    fs::write(&model, format!("package registry\ndiffJSON: {encoded}\n")).map_err(cue_error)?;
+    let rendered = Command::new("cue")
+        .current_dir(stage.path())
+        .env("CUE_REGISTRY", "none")
+        .env("CUE_CACHE_DIR", stage.path().join("cue-cache"))
+        .args(["export", "-e", expression, "--out", "text"])
+        .arg(renderer)
+        .arg(model)
+        .output()
+        .map_err(|error| cue_error(format!("could not run CUE ANSI stats renderer: {error}")))?;
+    if !rendered.status.success() {
+        return Err(cue_error(format!(
+            "CUE ANSI stats renderer failed: {}",
+            String::from_utf8_lossy(&rendered.stderr).trim()
+        )));
+    }
+    let Some(directory) = output else {
+        return io::stdout()
+            .lock()
+            .write_all(&rendered.stdout)
+            .map_err(cue_error);
+    };
+    // The stock console adds one trailing newline to the report; the file does not.
+    let bytes = rendered
+        .stdout
+        .strip_suffix(b"\n")
+        .ok_or_else(|| cue_error("CUE ANSI stats renderer returned incomplete text"))?;
+    fs::create_dir_all(directory).map_err(|error| Error::OutputWrite {
+        path: directory.to_path_buf(),
+        error: error.to_string(),
+    })?;
+    let file = directory.join(format.filename());
+    fs::write(&file, bytes).map_err(|error| Error::OutputWrite {
+        path: file,
+        error: error.to_string(),
+    })?;
+    Ok(())
 }
 
 fn cue_diff(
@@ -610,10 +665,15 @@ pub(crate) fn command(
             Params::default(),
         )
     };
-    // If the template engine is compiled out, selection of an unavailable
-    // renderer must fail before either registry is downloaded or opened.
-    // Leave the default build's existing diagnostic precedence unchanged.
-    let preflight_output = if cfg!(not(feature = "legacy-jinja")) {
+    // If the template engine is compiled out, unsupported formats must fail
+    // before either registry is opened. Only the builtin V2 ANSI summary
+    // has a replacement here; never discard an explicit or ambient override.
+    let native_legacy_ansi_stats = cfg!(not(feature = "legacy-jinja"))
+        && cmd_config.registry.v2
+        && config.format == "ansi-stats"
+        && config.templates == Path::new("diff_templates")
+        && !config.templates.join("ansi-stats").exists();
+    let preflight_output = if cfg!(not(feature = "legacy-jinja")) && !native_legacy_ansi_stats {
         Some(build_legacy_output()?)
     } else {
         None
@@ -647,6 +707,18 @@ pub(crate) fn command(
 
     if diag_msgs.has_error() {
         return Err(diag_msgs);
+    }
+
+    #[cfg(not(feature = "legacy-jinja"))]
+    if native_legacy_ansi_stats {
+        let crate::weaver::DiffResult::V2(diff) = &diff else {
+            return Err(cue_error("builtin ANSI stats require a V2 registry diff"));
+        };
+        render_legacy_v2_ansi_stats(&diff.as_template_context(), config.output.as_deref())?;
+        return Ok(ExitDirectives {
+            exit_code: 0,
+            warnings: None,
+        });
     }
 
     let mut output = match preflight_output {
