@@ -50,6 +50,10 @@ pub(super) fn check(
             include_str!("../../cue-native/directory-check.cue"),
         ),
         (
+            "author_manifest.cue",
+            include_str!("../../cue-native/directory-manifest.cue"),
+        ),
+        (
             "author_config.cue",
             include_str!("../../cue-native/before-resolution-policy-config.cue"),
         ),

@@ -14,6 +14,8 @@ use serde::Serialize;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+#[cfg(not(feature = "legacy-jinja"))]
+use std::process::Command;
 use weaver_common::diagnostic::DiagnosticMessages;
 use weaver_common::vdir::VirtualDirectoryLoader;
 use weaver_config::{WeaverCommand, WeaverConfig};
@@ -114,6 +116,60 @@ fn cue_stats(
     })
 }
 
+#[cfg(not(feature = "legacy-jinja"))]
+fn render_legacy_v2_text(
+    stats: &impl Serialize,
+    output: Option<&Path>,
+) -> Result<(), DiagnosticMessages> {
+    let stage = tempfile::tempdir().map_err(cue_error)?;
+    let data = serde_json::to_vec(stats).map_err(cue_error)?;
+    let model = stage.path().join("context.json");
+    let renderer = stage.path().join("legacy_v2_stats_text.cue");
+    fs::write(&model, data).map_err(cue_error)?;
+    fs::write(
+        &renderer,
+        include_str!("../../cue-native/legacy-v2-stats-text.cue"),
+    )
+    .map_err(cue_error)?;
+    let rendered = Command::new("cue")
+        .current_dir(stage.path())
+        .env("CUE_REGISTRY", "none")
+        .env("CUE_CACHE_DIR", stage.path().join("cue-cache"))
+        .arg("export")
+        .arg(renderer)
+        .arg(model)
+        .args(["-l", "context:", "-e", "statsText", "--out", "text"])
+        .output()
+        .map_err(cue_error)?;
+    if !rendered.status.success() {
+        return Err(cue_error(format!(
+            "CUE stats renderer failed: {}",
+            String::from_utf8_lossy(&rendered.stderr).trim()
+        )));
+    }
+    let Some(directory) = output else {
+        return io::stdout()
+            .lock()
+            .write_all(&rendered.stdout)
+            .map_err(cue_error);
+    };
+    // The stock renderer adds the final newline only for stdout.
+    let bytes = rendered
+        .stdout
+        .strip_suffix(b"\n")
+        .ok_or_else(|| cue_error("CUE stats renderer returned incomplete text"))?;
+    fs::create_dir_all(directory).map_err(|e| Error::OutputWrite {
+        path: directory.to_path_buf(),
+        error: e.to_string(),
+    })?;
+    let file = directory.join("stats.txt");
+    fs::write(&file, bytes).map_err(|e| Error::OutputWrite {
+        path: file,
+        error: e.to_string(),
+    })?;
+    Ok(())
+}
+
 /// Compute stats on a semantic convention registry.
 pub(crate) fn command(
     args: &RegistryStatsArgs,
@@ -149,7 +205,12 @@ pub(crate) fn command(
     // Diagnose unavailable templates before opening the registry in the
     // restricted build. A builtin override is still a template, not a request
     // to silently fall back to the structured serializer.
-    let preflight = if cfg!(not(feature = "legacy-jinja")) {
+    let native_legacy_text = cfg!(not(feature = "legacy-jinja"))
+        && cmd_config.registry.v2
+        && cmd_config.config.format == "text"
+        && cmd_config.config.templates == Path::new("stats_templates")
+        && !cmd_config.config.templates.join("text").exists();
+    let preflight = if cfg!(not(feature = "legacy-jinja")) && !native_legacy_text {
         Some(build_output()?)
     } else {
         None
@@ -172,6 +233,26 @@ pub(crate) fn command(
 
     if diag_msgs.has_error() {
         return Err(diag_msgs);
+    }
+
+    #[cfg(not(feature = "legacy-jinja"))]
+    if native_legacy_text {
+        let crate::weaver::Resolved::V2(v) = &resolved else {
+            return Err(cue_error(
+                "builtin text statistics require a V2 resolved registry",
+            ));
+        };
+        render_legacy_v2_text(
+            &StatsContext {
+                version: "v2",
+                stats: v.resolved_schema().stats(),
+            },
+            cmd_config.config.output.as_deref(),
+        )?;
+        return Ok(ExitDirectives {
+            exit_code: 0,
+            warnings: None,
+        });
     }
 
     // Preserve the default build's source-first diagnostic ordering.

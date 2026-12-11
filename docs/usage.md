@@ -693,8 +693,10 @@ Packages a semantic convention registry into a self-contained artifact.
 
 * `-o`, `--output <OUTPUT>` — Path to the directory where the package will be written. [default: output]
 * `--resolved-registry-uri <RESOLVED_REGISTRY_URI>` — URI where the resolved registry artifact will eventually be published. This value is embedded in the publication manifest as `resolved_registry_uri`
+* `--cue-v1-directory` — Publish a flat local V1-authored directory through the V2 CUE model. Requires effective policy skipping and CUE on PATH
 * `--cue-file <CUE_FILE>` — CUE registry source file (repeat for multiple files). Requires CUE on PATH and either a CUE policy file or effective policy skipping
 * `--staged-metric-request <STAGED_METRIC_REQUEST>` — Publish one exact transitive metric from a local authored JSON request. Requires V2, CUE on PATH, and an explicit policy skip
+* `--staged-span-request <STAGED_SPAN_REQUEST>` — Publish one exact span from a local authored staged dependency diamond. Requires V2, CUE on PATH, and an explicit policy skip
 * `--cue-policy-file <CUE_POLICY_FILE>` — Standalone CUE package policy. Cannot be combined with Rego policies or policy skipping
 * `-p`, `--policy <POLICIES>` — Optional list of policy files or directories to check against the files of the semantic convention registry.  If a directory is provided all `.rego` files in the directory will be loaded
 * `--skip-policies <SKIP_POLICIES>` — Skip the policy checks. A bare `--skip-policies` means `true`; use the `=` form (e.g. `--skip-policies=false`) to override a `.weaver.toml` value from the CLI. [default: false]

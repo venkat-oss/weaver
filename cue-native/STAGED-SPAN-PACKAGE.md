@@ -30,3 +30,21 @@ claim of arbitrary dependency or named refinement support, remote fetch,
 policy execution, or general strict YAML parser parity. The shell follows
 CUE's authored YAML decode. Use the strict host staging seam when extending
 the normal CLI, including exact rejection of duplicate YAML keys.
+
+
+## Strict Rust CLI entry point
+
+```sh
+weaver registry package --v2 --skip-policies --staged-span-request request.json \
+  --resolved-registry-uri resolved.yaml -o OUTPUT
+```
+
+The request uses the same `root_manifest`, `root_definition`, and `providers`
+fields as [staged metric publication](STAGED-METRIC-PACKAGE.md), with exactly
+four manifest/wire pairs. All YAML paths are relative to the request file
+and go through the shared strict YAML decoder. The CLI takes no locator
+overrides, refuses ordinary registry or alternate CUE inputs, and never
+falls back to a different resolver. It carries the already verified CUE seed
+into the same canonical package publisher used by staged metric publication.
+Provider lookup, owner rebinding, and physical catalog indexing remain in
+CUE; the Rust route does not add support for arbitrary graph shapes.

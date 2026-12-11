@@ -16,10 +16,11 @@ package registry
 	stability?:   "stable" | "development"
 } & ({file_format!: "definition_manifest/2.0"} | {file_format?: _|_, name!: string & !=""})
 _stagedSpanRootManifest: [#StagedSpanAuthoring]
-_stagedSpanRootDefinition: [{
+#StagedSpanAuthoredDefinition: {
 	file_format!: "definition/2"
 	imports!: spans!: [string & =~"^[a-zA-Z0-9_]+([.][a-zA-Z0-9_]+)+$"]
-}]
+}
+_stagedSpanRootDefinition: [#StagedSpanAuthoredDefinition]
 let root = _stagedSpanRootManifest[0]
 let wanted = _stagedSpanRootDefinition[0].imports.spans[0]
 

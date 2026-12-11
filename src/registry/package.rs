@@ -15,11 +15,11 @@ use weaver_semconv::registry_repo::RegistryRepo;
 use weaver_semconv::v2::manifest::{PublicationRegistryManifest, RegistryManifest};
 
 use crate::registry::cue::{cue_error, guard_cue_registry, CueRegistry};
+use crate::registry::verify_dependencies::{staged_publication_snapshot, StagedPublicationKind};
 use crate::registry::{load_config, Error, PolicyArgs, RegistryArgs};
 use crate::weaver::WeaverEngine;
 use crate::{DiagnosticArgs, ExitDirectives};
 use weaver_common::vdir::VirtualDirectoryLoader;
-#[cfg(not(feature = "legacy-rego"))]
 use weaver_common::vdir::VirtualDirectoryPath;
 use weaver_config::{WeaverCommand, WeaverConfig};
 use weaver_macros::weaver_command;
@@ -44,6 +44,11 @@ pub struct RegistryPackageArgs {
     #[config]
     resolved_registry_uri: Option<String>,
 
+    /// Publish a flat local V1-authored directory through the V2 CUE model.
+    /// Requires effective policy skipping and CUE on PATH.
+    #[arg(long, conflicts_with_all = ["cue_file", "cue_policy_file", "staged_metric_request", "staged_span_request"])]
+    cue_v1_directory: bool,
+
     /// CUE registry source file (repeat for multiple files). Requires CUE on PATH
     /// and either a CUE policy file or effective policy skipping.
     #[arg(long, conflicts_with = "registry")]
@@ -52,9 +57,15 @@ pub struct RegistryPackageArgs {
 
     /// Publish one exact transitive metric from a local authored JSON request.
     /// Requires V2, CUE on PATH, and an explicit policy skip.
-    #[arg(long, conflicts_with_all = ["registry", "cue_file", "cue_policy_file"])]
+    #[arg(long, conflicts_with_all = ["registry", "cue_file", "cue_policy_file", "cue_v1_directory"])]
     #[config]
     staged_metric_request: Option<PathBuf>,
+
+    /// Publish one exact span from a local authored staged dependency diamond.
+    /// Requires V2, CUE on PATH, and an explicit policy skip.
+    #[arg(long, conflicts_with_all = ["registry", "cue_file", "cue_policy_file", "staged_metric_request", "cue_v1_directory"])]
+    #[config]
+    staged_span_request: Option<PathBuf>,
 
     /// Standalone CUE package policy. Cannot be combined with Rego policies or policy skipping.
     #[arg(long)]
@@ -94,6 +105,10 @@ struct CuePackage {
 
 const PACKAGE_PROJECTION: (&str, &str) =
     ("package.cue", include_str!("../../cue-native/package.cue"));
+const DIRECTORY_PUBLICATION: (&str, &str) = (
+    "directory_publication.cue",
+    include_str!("../../cue-native/directory-publication.cue"),
+);
 
 fn publication_uri(resolved_registry_uri: &str) -> Result<String, DiagnosticMessages> {
     let encoded_uri = serde_json::to_string(resolved_registry_uri).map_err(cue_error)?;
@@ -131,10 +146,7 @@ fn package_directory(
         &[
             PACKAGE_PROJECTION,
             ("publication_uri.cue", &uri),
-            (
-                "directory_publication.cue",
-                include_str!("../../cue-native/directory-publication.cue"),
-            ),
+            DIRECTORY_PUBLICATION,
         ],
     )?;
     publish_cue(&cue, output, warnings)
@@ -214,7 +226,65 @@ pub(crate) fn command(
         return Err(Error::PackagingRequiresV2.into());
     }
 
-    if let Some(request) = cmd_config.config.staged_metric_request.as_deref() {
+    let unsupported_local_options = || {
+        cmd_config.registry.follow_symlinks
+            || cmd_config.registry.include_unreferenced
+            || cmd_config.policy.display_policy_coverage
+            || args.policy.policy_timeout.is_some()
+            || !cmd_config.policy.finding_filters.is_empty()
+            || !cmd_config.resolve.schema_url_overrides.is_empty()
+            || cfg.is_some_and(|cfg| {
+                cfg.policy.paths.is_some()
+                    || cfg.policy.timeout.is_some()
+                    || cfg.policy.finding_filters.is_some()
+            })
+    };
+    if args.cue_v1_directory {
+        let VirtualDirectoryPath::LocalFolder { path } = &cmd_config.registry.registry else {
+            return Err(cue_error(
+                "CUE V1 directory publication requires a flat local directory",
+            ));
+        };
+        if !cmd_config.policy.skip_policies
+            || args.policy.policies.is_some()
+            || !cmd_config.policy.policies.is_empty()
+            || cmd_config.config.cue_file.is_some()
+            || cmd_config.config.cue_policy_file.is_some()
+            || cmd_config.config.staged_metric_request.is_some()
+            || cmd_config.config.staged_span_request.is_some()
+            || unsupported_local_options()
+        {
+            return Err(cue_error(
+                "CUE V1 directory publication requires policy skipping and no other source, registry, resolution, or policy options",
+            ));
+        }
+        let uri = publication_uri(&resolved_registry_uri)?;
+        let cue = super::cue_directory_check::snapshot_local_v1(
+            Path::new(path),
+            true,
+            &[
+                PACKAGE_PROJECTION,
+                ("publication_uri.cue", &uri),
+                DIRECTORY_PUBLICATION,
+            ],
+        )?;
+        return publish_cue(&cue, &output, DiagnosticMessages::empty());
+    }
+
+    let staged = match (
+        cmd_config.config.staged_metric_request.as_deref(),
+        cmd_config.config.staged_span_request.as_deref(),
+    ) {
+        (Some(_), Some(_)) => {
+            return Err(cue_error(
+                "staged metric and span publication are mutually exclusive",
+            ));
+        }
+        (Some(request), None) => Some((request, StagedPublicationKind::Metric)),
+        (None, Some(request)) => Some((request, StagedPublicationKind::Span)),
+        (None, None) => None,
+    };
+    if let Some((request, kind)) = staged {
         if cmd_config.config.cue_file.is_some()
             || cmd_config.config.cue_policy_file.is_some()
             || args.registry.registry.is_some()
@@ -234,12 +304,13 @@ pub(crate) fn command(
             })
         {
             return Err(cue_error(
-                "staged metric publication requires --skip-policies and does not accept other registry, resolution, or policy inputs",
+                "staged publication requires --skip-policies and does not accept other registry, resolution, or policy inputs",
             ));
         }
         let uri = publication_uri(&resolved_registry_uri)?;
-        let snapshot = super::verify_dependencies::staged_metric_snapshot(
+        let snapshot = staged_publication_snapshot(
             request,
+            kind,
             &[PACKAGE_PROJECTION, ("publication_uri.cue", &uri)],
         )?;
         return publish_cue(&snapshot, &output, DiagnosticMessages::empty());
@@ -266,18 +337,7 @@ pub(crate) fn command(
     #[cfg(not(feature = "legacy-rego"))]
     if !cmd_config.policy.skip_policies && cmd_config.policy.policies.is_empty() {
         if let VirtualDirectoryPath::LocalFolder { path } = &cmd_config.registry.registry {
-            if cmd_config.registry.follow_symlinks
-                || cmd_config.registry.include_unreferenced
-                || cmd_config.policy.display_policy_coverage
-                || args.policy.policy_timeout.is_some()
-                || !cmd_config.policy.finding_filters.is_empty()
-                || !cmd_config.resolve.schema_url_overrides.is_empty()
-                || cfg.is_some_and(|cfg| {
-                    cfg.policy.paths.is_some()
-                        || cfg.policy.timeout.is_some()
-                        || cfg.policy.finding_filters.is_some()
-                })
-            {
+            if unsupported_local_options() {
                 return Err(cue_error(
                     "local V2 directory package does not accept these registry, resolution, or policy options",
                 ));
@@ -384,9 +444,11 @@ mod tests {
             },
             output: Some(output),
             resolved_registry_uri: Some(resolved_registry_uri.to_owned()),
+            cue_v1_directory: false,
             cue_file: None,
             cue_policy_file: None,
             staged_metric_request: None,
+            staged_span_request: None,
             policy: PolicyArgs {
                 skip_policies: Some(true),
                 ..Default::default()

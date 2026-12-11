@@ -12,6 +12,10 @@ use weaver_common::diagnostic::DiagnosticMessages;
 
 const SOURCE_POLICY: &str = "registry-policy.cue";
 const MAX_DEFINITIONS: usize = 32;
+const DIRECTORY_MANIFEST: (&str, &str) = (
+    "directory_manifest.cue",
+    include_str!("../../cue-native/directory-manifest.cue"),
+);
 
 /// Consume a flat directory in which every entry is accounted for. Never open
 /// a registry archive, use an external resolver, or fall back to Rego here.
@@ -49,12 +53,7 @@ pub(super) fn snapshot_local(
     let temp = stage.path();
     let mut inputs = decode_models(temp, &models, "_directoryDefinitions")?;
     if let Some(manifest) = manifest {
-        inputs.push(decode_yaml(
-            temp,
-            &manifest,
-            "manifest",
-            &["_directoryManifests"],
-        )?);
+        inputs.push(decode_manifest(temp, &manifest)?);
     }
     if let Some(authoring_policy) = authoring_policy {
         super::cue_authoring_policy::check(temp, &inputs, path, authoring_policy)?;
@@ -72,6 +71,7 @@ pub(super) fn snapshot_local(
             "directory_check.cue",
             include_str!("../../cue-native/directory-check.cue"),
         ),
+        DIRECTORY_MANIFEST,
     ];
     contract.extend_from_slice(projections);
     let mut registry = CueRegistry::snapshot(&inputs, data_policy.as_deref(), &contract)?;
@@ -95,36 +95,59 @@ pub(super) fn snapshot_local(
 
 /// Normalize local V1 source and check the resulting canonical model.
 pub(super) fn check_v1(path: &Path) -> Result<Option<DiagnosticMessages>, DiagnosticMessages> {
+    snapshot_local_v1(path, false, &[])?.validate()
+}
+
+/// Normalize local V1 data before using the shared canonical snapshot.
+pub(super) fn snapshot_local_v1(
+    path: &Path,
+    require_manifest: bool,
+    projections: &[(&str, &str)],
+) -> Result<CueRegistry, DiagnosticMessages> {
     let LocalDirectory {
         models,
         manifest,
         policy,
     } = scan(path, false)?;
     require_models(&models, "V1")?;
-    if manifest.is_some() || policy.is_some() {
-        return Err(cue_error(
-            "CUE V1 directory check does not accept a manifest or policy sidecar",
-        ));
+    if policy.is_some() || (!require_manifest && manifest.is_some()) {
+        return Err(cue_error(if require_manifest {
+            "CUE V1 directory publication does not accept a policy sidecar"
+        } else {
+            "CUE V1 directory check does not accept a manifest or policy sidecar"
+        }));
+    }
+    if require_manifest && manifest.is_none() {
+        return Err(super::Error::PackagingRequiresManifest {
+            registry: path.display().to_string(),
+        }
+        .into());
     }
     let stage = tempfile::tempdir().map_err(cue_error)?;
     let temp = stage.path();
     let inputs = decode_models(temp, &models, "_legacyDirectoryDocuments")?;
     let staged = normalize_v1(temp, &models, &inputs)?;
-    CueRegistry::snapshot(
-        &[staged],
-        None,
-        &[
-            (
-                "import_v2.cue",
-                include_str!("../../cue-native/import-v2.cue"),
-            ),
-            (
-                "mixed_result.cue",
-                include_str!("../../cue-native/import-mixed-result.cue"),
-            ),
-        ],
-    )?
-    .validate()
+    let mut snapshots = vec![staged];
+    if let Some(manifest) = manifest {
+        snapshots.push(decode_manifest(temp, &manifest)?);
+    }
+    let mut contract = vec![
+        (
+            "import_v2.cue",
+            include_str!("../../cue-native/import-v2.cue"),
+        ),
+        (
+            "mixed_result.cue",
+            include_str!("../../cue-native/import-mixed-result.cue"),
+        ),
+        DIRECTORY_MANIFEST,
+    ];
+    contract.extend_from_slice(projections);
+    CueRegistry::snapshot(&snapshots, None, &contract)
+}
+
+fn decode_manifest(temp: &Path, manifest: &Path) -> Result<PathBuf, DiagnosticMessages> {
+    decode_yaml(temp, manifest, "manifest", &["_directoryManifests"])
 }
 
 struct LocalDirectory {
@@ -177,7 +200,7 @@ fn scan(path: &Path, require_manifest: bool) -> Result<LocalDirectory, Diagnosti
                 return Err(cue_error(format!(
                     "unsupported local directory check entry: {}",
                     candidate.display()
-                )))
+                )));
             }
         };
         if slot.replace(candidate).is_some() {

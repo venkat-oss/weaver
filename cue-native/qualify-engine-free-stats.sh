@@ -135,6 +135,44 @@ with tempfile.TemporaryDirectory(prefix="weaver-engine-free-stats-") as path:
                     assert list(dest.iterdir()) == [art]
                     assert normalize(decode(actual.stdout, fmt)) == normalize(decode(art.read_bytes(), fmt)) == expected
 
+    variants = [v2]
+    for name, model in (
+        ("instruments", repo / "cue-native/testdata/instruments/model.yaml"),
+        ("http", repo / "crates/weaver_resolver/data/registry-test-v2-1-everything/registry/http.yaml"),
+    ):
+        variant = root / name
+        variant.mkdir()
+        (variant / "model.yaml").write_bytes(model.read_bytes())
+        variants.append(variant)
+    for model in variants:
+        source = ("--v2", "-r", model)
+        expected = stats(stock, source)
+        structured = stats(stock, source, "--format", "json")
+        assert expected.returncode == structured.returncode == 0, (expected, structured)
+        context = root / "stats-context.json"
+        context.write_bytes(structured.stdout)
+        result = subprocess.run(
+            ["cue", "export", repo / "cue-native/legacy-v2-stats-text.cue", context,
+             "-l", "context:", "-e", "statsText", "--out", "text"],
+            cwd=root, env={**env, "CUE_REGISTRY": "none"}, capture_output=True, timeout=25,
+        )
+        assert result.returncode == 0 and result.stdout == expected.stdout, (result, expected)
+        stock_dir = root / f"{model.name}-stock-text"
+        expected_file = stats(stock, source, "-o", stock_dir)
+        assert expected_file.returncode == 0 and not expected_file.stdout, expected_file
+        stock_bytes = (stock_dir / "stats.txt").read_bytes()
+        assert stock_bytes + b"\n" == expected.stdout
+        if not mode:
+            actual = stats(native, source)
+            assert actual.returncode == 0 and actual.stdout == expected.stdout and actual.stderr == expected.stderr, actual
+            native_dir = root / f"{model.name}-native-text"
+            native_dir.mkdir()
+            (native_dir / "stats.txt").write_bytes(sentinel_bytes)
+            written = stats(native, source, "-o", native_dir)
+            assert written.returncode == 0 and not written.stdout and written.stderr == expected_file.stderr, written
+            assert list(native_dir.iterdir()) == [native_dir / "stats.txt"]
+            assert (native_dir / "stats.txt").read_bytes() == stock_bytes
+
     if not mode:
         valid = ("--v2", "-r", v2)
         missing = ("--v2", "-r", root / "missing-model")
@@ -144,9 +182,12 @@ with tempfile.TemporaryDirectory(prefix="weaver-engine-free-stats-") as path:
         existing.mkdir()
         sentinel = existing / "stats.json"
         sentinel.write_bytes(sentinel_bytes)
-        for source in (valid, missing):
-            for flags, settings in (((), config),
-                                    (("--format", "json", "--templates", templates), config),
+        replacement = stats(native, missing, "--output", absent)
+        assert replacement.returncode == 1 and not replacement.stdout and b"missing-model" in replacement.stderr, replacement
+        assert not absent.parent.exists()
+        for source in (valid, missing, ("--v2=false", "-r", v1)):
+            for flags, settings in ((("--format", "json", "--templates", templates), config),
+                                    (("--templates", templates), config),
                                     ((), configured)):
                 for dest in (existing, absent):
                     result = stats(native, source, *flags, "--output", dest, settings=settings)
@@ -154,6 +195,16 @@ with tempfile.TemporaryDirectory(prefix="weaver-engine-free-stats-") as path:
                     assert b"Jinja templates are unavailable in this build" in result.stderr, result
                     assert not absent.parent.exists()
                     assert list(existing.iterdir()) == [sentinel] and sentinel.read_bytes() == sentinel_bytes
+
+        unsupported_v1 = stats(native, ("--v2=false", "-r", v1))
+        assert unsupported_v1.returncode == 1 and b"Jinja templates are unavailable" in unsupported_v1.stderr
+        ambient = root / "stats_templates" / "text"
+        ambient.mkdir(parents=True)
+        (ambient / "stats.txt.j2").write_text("ambient template override")
+        rejected = stats(native, valid, "--output", absent)
+        assert rejected.returncode == 1 and not rejected.stdout and b"Jinja templates are unavailable" in rejected.stderr
+        assert not absent.parent.exists()
+        shutil.rmtree(ambient.parent)
 
         cue_source = ("--v2", "--cue-file", fixture / "registry.cue")
         for fmt in ("text", "json", "yaml", "jsonl", "mute"):
@@ -165,6 +216,6 @@ with tempfile.TemporaryDirectory(prefix="weaver-engine-free-stats-") as path:
         assert refused.returncode == 1 and not refused.stdout, refused
         assert sentinel.read_bytes() == sentinel_bytes
 
-print("Engine-free statistics: pinned stock V1/V2 structured output and pre-discovery template refusals." if not mode
-      else "Pinned stock V1/V2 statistics formats and custom renderer control verified.")
+print("Engine-free statistics: exact V2 builtin text, V1/V2 structured output, and template refusals." if not mode
+      else "Pinned stock V1/V2 formats, native V2 text projection, and custom renderer control verified.")
 PY

@@ -7,11 +7,11 @@ import (
 	"strings"
 )
 
-// V1 structured attribute deprecations may omit their note. Keep the
+// V1 structured deprecations may omit their note. Keep the
 // authored shape in the sidecar and use stock defaults in V2 projections.
 // The old text shorthand emits an unsupported "unspecified" wire reason
-// in stock V1 attribute conversion, so this importer rejects it.
-#LegacyAttributeDeprecation: {
+// in stock V1 conversion, so this importer rejects it.
+#LegacyStructuredDeprecation: {
 	reason:     "renamed"
 	renamed_to: string & !=""
 	note?:      string
@@ -19,8 +19,8 @@ import (
 	reason: "obsoleted" | "uncategorized"
 	note?:  string
 }
-#NormalizeLegacyAttributeDeprecation: {
-	input: #LegacyAttributeDeprecation
+#NormalizeLegacyStructuredDeprecation: {
+	input: #LegacyStructuredDeprecation
 	value: #V2Deprecation & {reason: input.reason}
 	if input.reason == "renamed" {
 		value: renamed_to: input.renamed_to
@@ -40,9 +40,11 @@ import (
 	stability:   #V2SignalStability
 	brief:       string & !=""
 	note?:       string
-	deprecated?: #LegacyAttributeDeprecation
+	deprecated?:  #LegacyStructuredDeprecation
 	role?:       #LegacyAttributeRole
 	examples?: (#TypedAttributeExamples & {kind: type}).value
+
+	annotations?: #AttributeUseAnnotations
 }
 #LegacyGroupBase: {
 	id:        string & !=""
@@ -110,12 +112,18 @@ import (
 	extends?:     string & !=""
 	type:         "metric"
 	annotations?: #MetricPolicyAnnotations
+	deprecated?:  #LegacyStructuredDeprecation
 	entity_associations?: [...string & !=""]
 	note?:       string
 	metric_name: string & !=""
 	instrument:  #Instrument
 	unit:        string & !=""
-	attributes: *[] | [...#LegacyAttributeReference]
+	attributes: *[] | [...#LegacyMetricAttributeReference]
+	if extends != _|_ {
+		for binding in attributes if binding.annotations != _|_ {
+			error("V1 metric annotation replacement with extends is not supported")
+		}
+	}
 }
 #MixedAttributeReference: {
 	ref:               string & !=""
@@ -136,6 +144,10 @@ import (
 	brief?:             string & !=""
 	note?:              string
 	examples?:          #Examples
+}
+#LegacyMetricAttributeReference: {
+	#LegacyAttributeReference
+	annotations?: #AttributeUseAnnotations
 }
 #LegacySpanAttributeReference: {
 	#LegacyAttributeReference
@@ -516,9 +528,12 @@ _normalizedSources: [
 				for group in file.groups if group.type == "attribute_group"
 				for attribute in group.attributes for field, id in attribute if field == "id" {
 					key: id
-					for k, v in attribute if k != "id" && k != "requirement_level" && k != "role" && k != "deprecated" {(k): v}
+					for k, v in attribute if k != "id" && k != "requirement_level" && k != "role" && k != "deprecated" && k != "annotations" {(k): v}
+					for k, map in attribute if k == "annotations" {
+						if len(map) > 0 {annotations: map}
+					}
 					for k, v in attribute if k == "deprecated" {
-						deprecated: (#NormalizeLegacyAttributeDeprecation & {input: v}).value
+						deprecated: (#NormalizeLegacyStructuredDeprecation & {input: v}).value
 					}
 				},
 			]
@@ -578,7 +593,10 @@ _normalizedSources: [
 			metrics: [
 				for group in file.groups if group.type == "metric" {
 					name: group.metric_name
-					for k, v in group if k != "id" && k != "type" && k != "metric_name" && k != "extends" && k != "attributes" {(k): v}
+					for k, v in group if k != "id" && k != "type" && k != "metric_name" && k != "extends" && k != "attributes" && k != "deprecated" {(k): v}
+					for k, v in group if k == "deprecated" {
+						deprecated: (#NormalizeLegacyStructuredDeprecation & {input: v}).value
+					}
 					if group.extends != _|_ {
 						attributes: (#LegacyPrivateSignalEntries & {signal: group}).value
 					}
@@ -635,6 +653,17 @@ _legacyRegistryOverlays: {
 			for field, flag in entry if field == "sampling_relevant" {(entry.ref): flag}
 		}
 		if len(tags) > 0 {legacy_helper_sampling: (groupID): tags}
+	}
+
+	// Only V1 direct metric references replace the whole authored map.
+	// An explicitly empty map still produces this marker.
+	for input in _mixedInputs
+	for field, groups in input.definition if field == "groups"
+	for group in groups if group.type == "metric"
+	for k, attrs in group if k == "attributes"
+	for attr in attrs
+	for key, annotations in attr if key == "annotations" {
+		metrics: (group.metric_name): legacy_replace_attribute_annotations: (attr.ref): annotations
 	}
 
 	// Unlike a V2 authoring refinement, an absent note in the V1 child

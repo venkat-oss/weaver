@@ -121,9 +121,11 @@ import (
 	enum_fallback?: string & !=""
 }
 
-// Use-site code generation controls cannot change which owner definitions
-// are exported to dependents. Other definition-owned metadata is inherited.
-#AttributeUseAnnotations: {code_generation?: #CodeGenerationExclusion}
+// Use-site annotations cannot change which owner definitions are exported.
+#AttributeUseAnnotations: {
+	code_generation?: #CodeGenerationExclusion
+	value?: {unbounded_size?: bool}
+}
 
 // The typed annotation namespaces have scalar leaves. Take the last authored
 // leaf, not the last namespace, so {} is inheritance, not deletion. The
@@ -276,6 +278,8 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 }
 
 #Metric: {
+	// Internal V1 ingress evidence keyed by the direct annotated attribute.
+	legacy_replace_attribute_annotations?: [string & !=""]: #AttributeUseAnnotations
 	attribute_entries?: #GroupEntries
 	annotations?:       #MetricPolicyAnnotations
 	deprecated?:        #V2Deprecation
@@ -1715,6 +1719,7 @@ _requiredSignals: [string, ...string] & list.Concat([
 	[for id, _ in registry.events {id}],
 	[for id, _ in registry.spans {id}],
 	[if _usesVerifiedStagedSpan {_verifiedStagedSpanImport.binding.symbol.id}],
+	[if _usesPairedStagedMetric {_verifiedStagedSpanImport.metric.binding.symbol.id}],
 	[for candidate in _importedMetrics {candidate.name}],
 	_metricSelectorPatterns,
 	_eventSelectorPatterns,
@@ -2088,6 +2093,40 @@ _semanticAttributeGroups: {
 	}
 }
 
+#BindLegacyMetricAnnotations: {
+	name: string
+	declaration: #Metric
+	let authored = declaration.legacy_replace_attribute_annotations
+	let bound = {
+		if declaration.attribute_entries != _|_ {
+			let expansion = (#ExpandEntries & {
+				consumer:  "metric.\(name)"
+				available: _groupsForInclusion
+				public:    true
+				selfExcluded: (#IsExcluded & {input: declaration}).value
+				entries: declaration.attribute_entries
+			}).result
+			(#BindGroupUse & {references: expansion.rows, consumer: name}).value
+		}
+		for attrKey, binding in declaration.attributes {
+			(attrKey): (#ResolveAttribute & {base: _effectiveAttributes[attrKey], key: attrKey, ref: binding}).value
+		}
+	}
+	// Scope replacement to the opted-in V1 metric. Ordinary group and
+	// attribute binding never traverse the V1 attachment.
+	let overlays = {
+		for key, row in bound {
+			(key): {
+				for field, v in row if field != "annotations" || authored[key] == _|_ {(field): v}
+				if authored[key] != _|_ {
+					if len(authored[key]) > 0 {annotations: authored[key]}
+				}
+			}
+		}
+	}
+	value: json.Unmarshal(json.Marshal(overlays))
+}
+
 _semanticMetrics: {
 	for name, entry in _mixedRelayMetrics {
 		(name): {
@@ -2110,7 +2149,27 @@ _semanticMetrics: {
 		}
 	}
 	for metricName, metric in registry.metrics {
+		let replacements = {for field, value in metric if field == "legacy_replace_attribute_annotations" {value}}
+
 		(metricName): {
+			if len(replacements) > 0 {
+				let directKeys = {
+					for key, _ in metric.attributes {(key): true}
+					if metric.attribute_entries != _|_ {
+						for entry in metric.attribute_entries
+						for field, key in entry if field == "ref" {(key): true}
+					}
+				}
+				for key, _ in replacements if directKeys[key] == _|_ || !list.Contains(_declaredAttributeKeys, key) {
+					error("V1 annotation replacement requires a direct local reference: \(key)")
+				}
+				if metric.attribute_entries != _|_ {
+					let groupTargets = (#EntryTargets & {entries: metric.attribute_entries}).value
+					if len(groupTargets) > 0 {
+						error("V1 direct annotation replacement cannot include attribute groups")
+					}
+				}
+			}
 			name:       metricName
 			instrument: metric.instrument
 			unit:       metric.unit
@@ -2127,20 +2186,25 @@ _semanticMetrics: {
 			if metric.requirement_level == _|_ {
 				requirement_level: "recommended"
 			}
-			if metric.attribute_entries != _|_ {
-				let expansion = (#ExpandEntries & {
-					consumer:  "metric.\(metricName)"
-					available: _groupsForInclusion
-					public:    true
-					selfExcluded: (#IsExcluded & {input: metric}).value
-					entries: metric.attribute_entries
-				}).result
-				attributes: (#BindGroupUse & {references: expansion.rows, consumer: metricName}).value
-			}
-			attributes: {
-				for attributeKey, use in metric.attributes {
-					(attributeKey): (#ResolveAttribute & {base: _effectiveAttributes[attributeKey], key: attributeKey, ref: use}).value
+			if metric.legacy_replace_attribute_annotations == _|_ {
+				if metric.attribute_entries != _|_ {
+					let expansion = (#ExpandEntries & {
+						consumer:  "metric.\(metricName)"
+						available: _groupsForInclusion
+						public:    true
+						selfExcluded: (#IsExcluded & {input: metric}).value
+						entries: metric.attribute_entries
+					}).result
+					attributes: (#BindGroupUse & {references: expansion.rows, consumer: metricName}).value
 				}
+				attributes: {
+					for attributeKey, use in metric.attributes {
+						(attributeKey): (#ResolveAttribute & {base: _effectiveAttributes[attributeKey], key: attributeKey, ref: use}).value
+					}
+				}
+			}
+			if metric.legacy_replace_attribute_annotations != _|_ {
+				attributes: (#BindLegacyMetricAnnotations & {name: metricName, declaration: metric}).value
 			}
 		}
 	}
@@ -3179,12 +3243,19 @@ publication?: #Publication
 	payload: #ResolvedSpan & {type: id}
 	binding_order: [...string] & list.UniqueItems()
 	explicit_requirement: {requirement_level?: #SignalRequirement}
+	metric?: {
+		binding: #DependencySymbolBinding & {symbol: {kind: "metric", namespace: "base"}}
+		let metricID = binding.symbol.id
+		payload: #ResolvedMetric & {name: metricID, provenance: source: binding.selected_owner}
+		explicit_requirement: {requirement_level?: #SignalRequirement}
+	}
 	if list.SortStrings(binding_order) != list.SortStrings([for k, _ in payload.attributes {k}]) {
 		error("staged span binding order differs from canonical bindings")
 	}
 }
 _verifiedStagedSpanImport?: #VerifiedStagedSpanImport
 _usesVerifiedStagedSpan: _verifiedStagedSpanImport != _|_
+_usesPairedStagedMetric: _usesVerifiedStagedSpan && _verifiedStagedSpanImport.metric != _|_
 
 #ResolvedRegistry: {
 	model_version: "weaver.cue/resolved/1"
@@ -3404,6 +3475,15 @@ resolvedRegistry: #ResolvedRegistry & {
 			observed: staged.graph.observed
 		}
 		dependency_symbols: spans: (id): staged.binding
+		if _usesPairedStagedMetric {
+			let metric = staged.metric
+			if metric.binding.selected_owner != staged.binding.selected_owner {
+				error("staged paired symbols must share the exact selected owner")
+			}
+			dependency_symbols: metrics: (metric.binding.symbol.id): metric.binding
+			metrics: (metric.binding.symbol.id): metric.payload
+			explicit_requirements: metrics: (metric.binding.symbol.id): metric.explicit_requirement
+		}
 		span_binding_order: (id): staged.binding_order
 	}
 	if !_pinnedMetricUsesDependencyKernel && !_usesEventSelectors && !_usesMixedRelaySelectors && !_usesVerifiedStagedSpan {
@@ -3470,7 +3550,7 @@ resolvedRegistry: #ResolvedRegistry & {
 			for provider in _groupProviders {(provider.schema_url): (provider.group): provider.attributes}
 		}
 	}
-	metrics:  _semanticMetrics
+	metrics: _semanticMetrics
 	spans: {
 		_semanticSpans
 		if _usesVerifiedStagedSpan {

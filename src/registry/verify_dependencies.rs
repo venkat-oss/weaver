@@ -107,43 +107,99 @@ const STAGED_CONTRACTS: [(&str, &str); 3] = [
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct StagedMetricRequest {
+struct StagedPublicationRequest {
     root_manifest: PathBuf,
     root_definition: PathBuf,
-    providers: [Provider; 2],
+    providers: Vec<Provider>,
+}
+
+/// Supported authored staged publications.
+pub(super) enum StagedPublicationKind {
+    /// One named metric on a transitive chain.
+    Metric,
+    /// One named span on an authored diamond.
+    Span,
 }
 
 /// Load only explicitly provided, independently obtained artifacts. The
 /// shared CUE contract owns all selection, provenance, and publication shape.
-pub(super) fn staged_metric_snapshot(
+pub(super) fn staged_publication_snapshot(
     request: &Path,
+    kind: StagedPublicationKind,
     package_projections: &[(&str, &str)],
 ) -> Result<CueRegistry, DiagnosticMessages> {
     if !fs::symlink_metadata(request).map_err(cue_error)?.is_file() {
         return Err(cue_error(
-            "expected a regular staged metric request without symlinks",
+            "expected a regular staged publication request without symlinks",
         ));
     }
-    let authored: StagedMetricRequest =
+    let authored: StagedPublicationRequest =
         serde_json::from_slice(&fs::read(request).map_err(cue_error)?).map_err(cue_error)?;
+    let (count, manifest_name, model_name) = match kind {
+        StagedPublicationKind::Metric => (2, "stagedRootManifest", "stagedRootDefinition"),
+        StagedPublicationKind::Span => (4, "stagedSpanRootManifest", "stagedSpanRootDefinition"),
+    };
+    if authored.providers.len() != count {
+        return Err(cue_error(format!(
+            "expected providers to be an array of length {count}"
+        )));
+    }
     let base = request.parent().unwrap_or_else(|| Path::new("."));
     let stage = tempfile::tempdir().map_err(cue_error)?;
     let mut artifacts = Artifacts::new(base, stage.path());
-    artifacts.load(&authored.root_manifest, "stagedRootManifest")?;
-    artifacts.load(&authored.root_definition, "stagedRootDefinition")?;
+    artifacts.load(&authored.root_manifest, manifest_name)?;
+    artifacts.load(&authored.root_definition, model_name)?;
     artifacts.load_providers(&authored.providers, "")?;
 
-    let mut projections = STAGED_CONTRACTS.to_vec();
-    projections.extend_from_slice(package_projections);
-    projections.push((
-        "staged_metric_package.cue",
-        include_str!("../../cue-native/staged-metric-package.cue"),
-    ));
-    let snapshot = CueRegistry::snapshot(&artifacts.inputs, None, &projections)?;
-    // Force authored validation and graph safeguards that ordinary package
-    // projection does not reference. Both checks read the same snapshot.
-    let _: serde_json::Value = snapshot.export("stagedMetricPublicationChecks")?;
-    Ok(snapshot)
+    match kind {
+        StagedPublicationKind::Metric => {
+            let mut projections = STAGED_CONTRACTS.to_vec();
+            projections.extend_from_slice(package_projections);
+            projections.push((
+                "staged_metric_package.cue",
+                include_str!("../../cue-native/staged-metric-package.cue"),
+            ));
+            let snapshot = CueRegistry::snapshot(&artifacts.inputs, None, &projections)?;
+            // Force authored validation and graph safeguards that ordinary
+            // package projection cannot observe.
+            let _: serde_json::Value = snapshot.export("stagedMetricPublicationChecks")?;
+            Ok(snapshot)
+        }
+        StagedPublicationKind::Span => {
+            for (file, source) in std::iter::once(REGISTRY_CONTRACT)
+                .chain(STAGED_CONTRACTS)
+                .chain([
+                    (
+                        "staged_span_owner.cue",
+                        include_str!("../../cue-native/staged-span-owner.cue"),
+                    ),
+                    (
+                        "staged_span_package.cue",
+                        include_str!("../../cue-native/staged-span-package.cue"),
+                    ),
+                ])
+            {
+                let path = stage.path().join(file);
+                fs::write(&path, source).map_err(cue_error)?;
+                artifacts.inputs.push(path);
+            }
+            // Prove complete authoring and acquire the typed handoff in one
+            // export. Preserve exact JSON numbers across the host boundary.
+            let seed = artifacts.run(
+                Command::new("cue")
+                    .args(["export", "-e", "stagedSpanPublicationSeed", "--out", "json"])
+                    .args(&artifacts.inputs),
+                "could not verify staged span publication",
+            )?;
+            let seed = String::from_utf8(seed).map_err(cue_error)?;
+            let canonical = format!(
+                "package registry\n_stagedSpanChecked: {seed}\npublication: _stagedSpanChecked.publication\n_verifiedStagedSpanImport: _stagedSpanChecked.verified\n"
+            );
+            let mut projections = package_projections.to_vec();
+            projections.push(("verified_span_seed.cue", &canonical));
+            CueRegistry::snapshot(&[], None, &projections)
+        }
+    }
 }
 
 struct Artifacts<'a> {

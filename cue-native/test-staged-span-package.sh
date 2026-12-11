@@ -119,6 +119,9 @@ with TemporaryDirectory(prefix="weaver-staged-span-package-") as tmp:
     absent.write_text("file_format: definition/2\nimports:\n  spans: ['c.*']\n")
     publish(refusal, model=absent, error="invalid value")
     publish(refusal, root_manifest=stock_package / "manifest.yaml", error="file_format")
+    extra = work / "extra.yaml"
+    extra.write_bytes(definition.read_bytes() + b"\nattributes: []\n")
+    publish(refusal, model=extra, error="field not allowed")
     forged = work / "forged"
     shutil.copytree(provider_paths[-1], forged)
     changed = providers[-1]
@@ -152,6 +155,61 @@ with TemporaryDirectory(prefix="weaver-staged-span-package-") as tmp:
     assert not refusal.exists()
     assert all((native / k).read_bytes() == (reordered / k).read_bytes() for k in expected_files)
     assert not list(work.glob(".weaver-cue.*"))
+
+
+    if binary := os.environ.get("WEAVER_CLI"):
+        candidate = oracle["executable"](binary)
+        request = work / "span-request.json"
+        plan = {
+            "root_manifest": str(manifest.relative_to(work)),
+            "root_definition": str(definition.relative_to(work)),
+            "providers": [
+                {"manifest": str((pair / "manifest.yaml").relative_to(work)),
+                 "wire": str((pair / "resolved.yaml").relative_to(work))}
+                for pair in provider_paths
+            ],
+        }
+
+        def host(target, data=plan, error=None, skip=True, uri="resolved.yaml", extra_args=()):
+            request.write_text(json.dumps(data), encoding="utf-8")
+            cmd = [
+                candidate, "--quiet", "--config", "weaver.toml", "registry", "package",
+                "--v2", "--diagnostic-format", "json", "--staged-span-request", request,
+                "--resolved-registry-uri", uri, "-o", target, *extra_args,
+            ]
+            if skip:
+                cmd.append("--skip-policies")
+            got = subprocess.run(cmd, cwd=work, capture_output=True, timeout=40)
+            assert not got.stdout, got
+            if error:
+                assert got.returncode != 0 and error.encode() in got.stderr, got
+            else:
+                assert got.returncode == 0 and not got.stderr, got
+
+        host_out = work / "host-root"
+        host(host_out, uri="custom.yaml")
+        assert {p.name for p in host_out.iterdir()} == set(expected_files)
+        expected_manifest = {**decode(stock_package / "manifest.yaml"), "resolved_registry_uri": "custom.yaml"}
+        assert decode(host_out / "manifest.yaml") == expected_manifest
+        assert decode(host_out / "resolved.yaml") == decode(stock_package / "resolved.yaml")
+        before = {k: (host_out / k).read_bytes() for k in expected_files}
+        host(refusal, skip=False, error="requires --skip-policies")
+        host(refusal, extra_args=("--staged-metric-request", request), error="cannot be used with")
+        host(refusal, data={**plan, "providers": plan["providers"][:-1]}, error="array of length 4")
+        host(refusal, data={**plan, "root_definition": extra.name}, error="field not allowed")
+
+        duplicate = work / "duplicate.yaml"
+        duplicate.write_bytes(definition.read_bytes() + b"\nfile_format: definition/2\n")
+        host(refusal, data={**plan, "root_definition": duplicate.name}, error="duplicate")
+        via_alias = work / "symlink"
+        via_alias.symlink_to(provider_paths[0], target_is_directory=True)
+        bad_providers = [{**plan["providers"][0], "wire": "symlink/resolved.yaml"}, *plan["providers"][1:]]
+        host(refusal, data={**plan, "providers": bad_providers}, error="without symlinks")
+        missing_selected = [*plan["providers"][:-1], {**plan["providers"][-1], "wire": "forged/resolved.yaml"}]
+        host(refusal, data={**plan, "providers": missing_selected}, error="selected staged owner has no unique symbol")
+        host(host_out, error="Failed to write output file")
+        assert not refusal.exists()
+        assert {k: (host_out / k).read_bytes() for k in expected_files} == before
 
 print("Staged span publication and stock downstream readback verify exact owner, requirement and binding order.")
 PY
