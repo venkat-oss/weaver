@@ -436,9 +436,12 @@ publicationArtifacts: {
 			attribute_groups: [
 				for groupID in _publicAttributeGroupIDs
 				let group = _publicAttributeGroups[groupID] {
-					for field, val in group if field != "attributes" {(field): val}
+					for field, val in group if field != "attributes" && field != "provenance" {(field): val}
+					for field, val in group if field == "provenance" {
+						provenance: source: _dependencyIndices[val.source]
+					}
 					attributes: [
-						for key in list.SortStrings([for key, _ in group.attributes {key}]) {
+						for key in _publicAttributeGroupMemberOrder[groupID] {
 							base:              _index[(#CatalogKey & {row: _groupUseRows[groupID][key]}).key]
 							requirement_level: group.attributes[key].requirement_level
 						},

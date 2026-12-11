@@ -11,7 +11,7 @@ materialized: {
 			for groupID in _publicAttributeGroupIDs let group = _publicAttributeGroups[groupID] {
 				for field, val in group if field != "attributes" {(field): val}
 				attributes: [
-					for attrKey in list.SortStrings([for key, _ in group.attributes {key}]) {
+					for attrKey in _publicAttributeGroupMemberOrder[groupID] {
 						key: attrKey
 						group.attributes[attrKey]
 					},

@@ -182,10 +182,10 @@ registry: {
     p = run(here/"import-v2.sh", "--signals", raw_v2, ok=False)
     assert not p.stdout and b"legacy_clear_binding_notes" in p.stderr, p
     del document["attribute_groups"][0]["legacy_clear_binding_notes"]
-    document["legacy_helper_note_clears"] = {"later": {"demo.attr": True}}
+    document["legacy_authored_note_clears"] = {"helper": {"later": {"demo.attr": True}}}
     raw_v2.write_text(json.dumps(document))
     p = run(here/"import-v2.sh", "--signals", raw_v2, ok=False)
-    assert not p.stdout and b"legacy_helper_note_clears" in p.stderr, p
+    assert not p.stdout and b"legacy_authored_note_clears" in p.stderr, p
 
     duplicate = work / "duplicate.cue"
     duplicate.write_text(ordinary.read_text()

@@ -174,6 +174,13 @@ impl CueRegistry {
                 "materialized.cue",
                 include_str!("../../cue-native/materialized.cue"),
             ),
+            // Standalone inputs can add same-package CUE fields. Until a
+            // trusted host route loads group evidence, no snapshot may
+            // provide the pure staged group proof through these inputs.
+            (
+                "unavailable_group_proof.cue",
+                "package registry\n_verifiedStagedPublicGroupImports: []\n",
+            ),
         ];
         if policy.is_some() {
             contract.push((

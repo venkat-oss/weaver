@@ -307,6 +307,7 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	// #ExpandEntries checks concrete authored note presence before tagging.
 	legacy_note_clear?: {owner: string & !=""}
 }
+#AuthoredNoteClearOwners: [string & !=""]: [string & !=""]: true
 #GroupDependency: {
 	schema_url: #SchemaURL
 	group:      string & !=""
@@ -328,13 +329,16 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 #AttributeGroupEntries: {
 	attributes: *[] | #GroupEntries
 }
-#PublicAttributeGroupFields: {
-	#AttributeGroupEntries
+#PublicAttributeGroupMetadata: {
 	brief:        string & !=""
 	stability:    #V2SignalStability
 	note?:        string
 	deprecated?:  #V2Deprecation
 	annotations?: #DependencyExclusion
+}
+#PublicAttributeGroupFields: {
+	#AttributeGroupEntries
+	#PublicAttributeGroupMetadata
 }
 #AttributeGroup: {
 	#AttributeGroupEntries
@@ -1278,7 +1282,10 @@ registry: close({
 	// Exact V1 private helper reference flags, consumed only by span bindings.
 	legacy_helper_sampling?: [string & !=""]: [string & !=""]: bool
 	// Internal mixed-V1 source overlay. Never an authored V2 group field.
-	legacy_helper_note_clears?: [string & !=""]: [string & !=""]:                   true
+	legacy_authored_note_clears?: {
+		helper?: #AuthoredNoteClearOwners
+		metric?: #AuthoredNoteClearOwners
+	}
 	legacy_helper_replace_attribute_annotations?: [string & !=""]: [string & !=""]: #AttributeUseAnnotations
 	metrics: {[string]: #Metric}
 	metric_refinements: [string & !=""]: #MetricRefinement
@@ -1835,6 +1842,7 @@ _requiredSignals: [string, ...string] & list.Concat([
 	[for id, _ in registry.events {id}],
 	[for id, _ in registry.spans {id}],
 	[if _usesVerifiedStagedSpan {_verifiedStagedSpanImport.binding.symbol.id}],
+	[if _usesVerifiedStagedPublicGroup {_verifiedStagedPublicGroupImports[0].binding.symbol.id}],
 	[if _usesStagedBaseSelectors for id, _ in _verifiedStagedBaseSelectors.metrics {id}],
 	[if _usesStagedBaseSelectors for id, _ in _verifiedStagedBaseSelectors.spans {id}],
 	[if _usesStagedBaseSelectors if _verifiedStagedBaseSelectors.events != _|_ for id, _ in _verifiedStagedBaseSelectors.events {id}],
@@ -2189,9 +2197,14 @@ _legacyHelperSamplingChecks: {
 	}
 }
 _legacyHelperAuthoredNoteClears: {
-	for field, clear in registry if field == "legacy_helper_note_clears" {clear}
+	for field, clear in registry if field == "legacy_authored_note_clears"
+	for lane, value in clear if lane == "helper" {value}
 }
 
+_legacyMetricAuthoredNoteClears: {
+	for field, clear in registry if field == "legacy_authored_note_clears"
+	for lane, value in clear if lane == "metric" {value}
+}
 #GroupPass: {
 	previous: {...}
 	_ready: [for id, _ in previous {id}]
@@ -2311,6 +2324,34 @@ _semanticAttributeGroups: {
 	value: json.Unmarshal(json.Marshal(overlays))
 }
 
+// Both V1 staging paths consume the same authored note state. The ordinary
+// metric map is lifted to direct entries only for a verified source overlay.
+#BindLegacyMetricNoteClears: {
+	name:        string
+	declaration: #Metric
+	clears: [string]: true
+	entries: #GroupEntries
+	if declaration.attribute_entries != _|_ {entries: declaration.attribute_entries}
+	if declaration.attribute_entries == _|_ {
+		entries: [for key, binding in declaration.attributes {
+			ref: key
+			binding
+		}]
+	}
+	if declaration.legacy_replace_attribute_annotations != _|_ {
+		error("V1 direct metric note clears cannot combine annotation replacement: \(name)")
+	}
+	let NoteEntries = entries
+	let expansion = (#ExpandEntries & {
+		consumer:  "metric.\(name)"
+		available: _groupsForInclusion
+		public:    true
+		selfExcluded: (#IsExcluded & {input: declaration}).value
+		entries:          NoteEntries
+		clearLegacyNotes: clears
+	}).result
+	value: (#BindGroupUse & {references: expansion.rows, consumer: name}).value
+}
 _semanticMetrics: {
 	for name, entry in _mixedRelayMetrics {
 		(name): {
@@ -2350,7 +2391,15 @@ _semanticMetrics: {
 			if metric.requirement_level == _|_ {
 				requirement_level: "recommended"
 			}
-			if metric.legacy_replace_attribute_annotations == _|_ {
+			let clearOverlay = _legacyMetricAuthoredNoteClears[metricName]
+			if clearOverlay != _|_ {
+				attributes: (#BindLegacyMetricNoteClears & {
+					name:        metricName
+					declaration: metric
+					clears:      clearOverlay
+				}).value
+			}
+			if clearOverlay == _|_ && metric.legacy_replace_attribute_annotations == _|_ {
 				if metric.attribute_entries != _|_ {
 					let expansion = (#ExpandEntries & {
 						consumer:  "metric.\(metricName)"
@@ -2367,7 +2416,7 @@ _semanticMetrics: {
 					}
 				}
 			}
-			if metric.legacy_replace_attribute_annotations != _|_ {
+			if clearOverlay == _|_ && metric.legacy_replace_attribute_annotations != _|_ {
 				attributes: (#BindLegacyMetricAnnotations & {name: metricName, declaration: metric}).value
 			}
 		}
@@ -3566,6 +3615,40 @@ _usesPairedStagedMetric:    _usesVerifiedStagedSpan && _verifiedStagedSpanImport
 _verifiedStagedBaseSelectors?: #VerifiedStagedBaseSelectors
 _usesStagedBaseSelectors:      _verifiedStagedBaseSelectors != _|_
 
+// An imported group is a resolved publication row, not an invented local
+// declaration or a collection of publicly declared member attributes.
+#ResolvedImportedPublicGroup: {
+	#PublicAttributeGroupMetadata
+	id: string & !=""
+	provenance: {source: #DependencyGraphURL}
+	binding_order: [...string] & list.UniqueItems()
+	let exactOwner = provenance.source
+	attributes: [string]: #ResolvedAttributeUse & {provenance: source: exactOwner}
+	if list.SortStrings(binding_order) != list.SortStrings([for key, _ in attributes {key}]) {
+		error("verified public group order does not match its exact bound members")
+	}
+}
+#VerifiedStagedPublicGroupImport: {
+	graph: #SelectedDependencyGraph & {root_schema_url: #DependencyGraphURL}
+	binding: #DependencySymbolBinding & {symbol: {kind: "attribute_group", namespace: "base"}}
+	let selectedURL = binding.selected_owner
+	let selectedFamily = (#ReleaseURL & {url: selectedURL}).family
+	payload: #ResolvedImportedPublicGroup & {id: binding.symbol.id, provenance: source: selectedURL}
+	if graph.selected_by_family[selectedFamily] != selectedURL ||
+		!list.Contains(graph.closure, selectedURL) || !list.Contains(graph.direct, selectedURL) ||
+		graph.observed[selectedURL] != [] ||
+		binding.encounters != [{via: selectedURL, original_owner: selectedURL}] {
+		error("verified staged public group requires the exact closed direct owner")
+	}
+	if (#IsExcluded & {input: payload}).value {
+		error("verified staged public group cannot publish an excluded import")
+	}
+}
+// A malformed supplied proof is not an absent proof. Reading the length
+// of this typed list fails closed on a contradictory supplied entry.
+_verifiedStagedPublicGroupImports: *[] | [#VerifiedStagedPublicGroupImport]
+_usesVerifiedStagedPublicGroup: len(_verifiedStagedPublicGroupImports) > 0
+
 #ResolvedRegistry: {
 	model_version: "weaver.cue/resolved/1"
 	publication?:  #Publication
@@ -3587,6 +3670,7 @@ _usesStagedBaseSelectors:      _verifiedStagedBaseSelectors != _|_
 		}
 	}
 	external_attribute_groups?: [#SchemaURL]: [string]: [string]: #ResolvedAttributeUse
+	imported_public_attribute_groups?: [ID=string]: #ResolvedImportedPublicGroup & {id: ID}
 	metric_attribute_entries?: [string]: #GroupEntries
 	span_attribute_entries?: [string]:   #SpanGroupEntries
 	span_binding_order?: [string]: [...string] & list.UniqueItems()
@@ -3662,8 +3746,24 @@ _publicAttributeGroups: {
 			}
 		}
 	}
+
+	for k, imported in resolvedRegistry if k == "imported_public_attribute_groups" {
+		for id, group in imported {
+			(id): {for field, value in group if field != "binding_order" {(field): value}}
+		}
+	}
 }
 _publicAttributeGroupIDs: list.SortStrings([for id, _ in _publicAttributeGroups {id}])
+_publicAttributeGroupMemberOrder: {
+	for k, groups in resolvedRegistry if k == "attribute_groups" {
+		for id, group in groups if group.declaration.visibility == "public" {
+			(id): list.SortStrings([for key, _ in group.attributes {key}])
+		}
+	}
+	for k, groups in resolvedRegistry if k == "imported_public_attribute_groups" {
+		for id, group in groups {(id): group.binding_order}
+	}
+}
 _orderedMetricNames: [for metricName, metric in registry.metrics if metric.attribute_entries != _|_ {metricName}]
 
 let sourcePublication = publication
@@ -3745,6 +3845,10 @@ resolvedRegistry: #ResolvedRegistry & {
 		}
 	}
 
+	for owner, _ in _legacyMetricAuthoredNoteClears
+	if !list.Contains([for name, _ in registry.metrics {name}], owner) {
+		error("V1 authored metric note clear has no declared owner: \(owner)")
+	}
 	for owner, _ in _legacyHelperAuthoredNoteClears {
 		if !list.Contains(_declaredGroupIDs, owner) {
 			error("V1 authored helper note clear has no declared owner: \(owner)")
@@ -3923,7 +4027,34 @@ resolvedRegistry: #ResolvedRegistry & {
 			}
 		}
 	}
-	if !_pinnedMetricUsesDependencyKernel && !_usesEventSelectors && !_usesMixedRelaySelectors && !_usesVerifiedStagedSpan && !_usesStagedBaseSelectors {
+	if !_usesVerifiedStagedPublicGroup {
+		imported_public_attribute_groups?: error("resolved imported public groups require a verified staged proof")
+	}
+	if _usesVerifiedStagedPublicGroup {
+		if _pinnedMetricUsesDependencyKernel || _usesEventSelectors || _usesMixedRelaySelectors ||
+			_usesVerifiedStagedSpan || _usesStagedBaseSelectors || len(_directDependencyURLs) > 0 {
+			error("verified staged public groups cannot combine with another dependency lane")
+		}
+		let staged = _verifiedStagedPublicGroupImports[0]
+		let id = staged.binding.symbol.id
+		if list.Contains(_declaredGroupIDs, id) {
+			error("staged imported public group collides with a local declaration: \(id)")
+		}
+		publication: schema_url: staged.graph.root_schema_url
+		dependencies: {
+			direct: staged.graph.direct
+			closure: staged.graph.closure
+			observed: staged.graph.observed
+		}
+		// Freeze the witnessed value before it meets the canonical model's
+		// constraints. Unification alone permits adding optional metadata.
+		let sealed = {(id): json.Unmarshal(json.Marshal(staged.payload))}
+		imported_public_attribute_groups: close(sealed)
+		if imported_public_attribute_groups != sealed {
+			error("resolved public group facts differ from the sealed staged proof")
+		}
+	}
+	if !_pinnedMetricUsesDependencyKernel && !_usesEventSelectors && !_usesMixedRelaySelectors && !_usesVerifiedStagedSpan && !_usesStagedBaseSelectors && !_usesVerifiedStagedPublicGroup {
 		dependencies: {
 			direct:  _attributeOrderedDirect
 			closure: _dependencyURLs

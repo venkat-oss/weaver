@@ -910,9 +910,33 @@ _legacyHelperNoteClearChecks: [
 		}
 	},
 ]
+_legacyMetricNoteClears: {
+	for input in _mixedInputs
+	for field, groups in input.definition if field == "groups"
+	for metric in groups if metric.type == "metric" {
+		let clear = {
+			for field, attrs in metric if field == "attributes"
+			for attr in attrs for key, value in attr if key == "note" && value == "" {(attr.ref): true}
+		}
+		if len(clear) > 0 {(metric.metric_name): clear}
+	}
+}
+_legacyMetricNoteClearChecks: [
+	for metric, _ in _legacyMetricNoteClears {
+		if !_mixedRetainsAuthoredSources || _mixedDirectoryWireOnlyPublication {
+			error("V1 direct metric note clears require retained authored sources: \(metric)")
+		}
+		if _legacyMetricAnnotationMaps[metric] != _|_ {
+			error("V1 direct metric note clears cannot combine annotation replacement: \(metric)")
+		}
+	},
+]
 _legacyRegistryOverlays: {
-	for helper, keys in _legacyHelperNoteClears {
-		legacy_helper_note_clears: (helper): keys
+	for owner, keys in _legacyHelperNoteClears {
+		legacy_authored_note_clears: helper: (owner): keys
+	}
+	for owner, keys in _legacyMetricNoteClears {
+		legacy_authored_note_clears: metric: (owner): keys
 	}
 
 	for binding in _legacySpanBindingStability if binding.value != null && !binding.refinement {
@@ -1056,6 +1080,7 @@ _bodylessMixedStage: {
 		annotation_checks:         _legacyAnnotationChecks
 		entity_deprecation_checks: _legacyEntityDeprecationChecks
 		note_clear_checks:         _legacyHelperNoteClearChecks
+		metric_note_clear_checks:  _legacyMetricNoteClearChecks
 		document_counts: [for input in _mixedInputs {input.document_count}]
 		documents: [for input in _mixedInputs {input.validated}]
 		losses: _mixedLosses

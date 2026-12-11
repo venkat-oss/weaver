@@ -20,57 +20,72 @@ import (
 } & ({
 	mode: "reversible" | "rollout_only"
 	metric_renames: [#MetricRename, ...#MetricRename]
-	jvm_thread_daemon_rename?:    _|_
-	rpc_request_metadata_fan_in?: _|_
-	span_attribute_rename?:       _|_
-	histogram_coarsening?:        _|_
-	integer_gauge_widening?:      _|_
+	jvm_thread_daemon_rename?:       _|_
+	metric_opt_in_binding_addition?: _|_
+	rpc_request_metadata_fan_in?:    _|_
+	span_attribute_rename?:          _|_
+	histogram_coarsening?:           _|_
+	integer_gauge_widening?:         _|_
 } | {
-	mode:                         "rollout_only"
-	metric_renames?:              _|_
-	histogram_coarsening:         #HistogramCoarsening
-	jvm_thread_daemon_rename?:    _|_
-	rpc_request_metadata_fan_in?: _|_
-	span_attribute_rename?:       _|_
-	integer_gauge_widening?:      _|_
+	mode:                            "rollout_only"
+	metric_renames?:                 _|_
+	histogram_coarsening:            #HistogramCoarsening
+	jvm_thread_daemon_rename?:       _|_
+	metric_opt_in_binding_addition?: _|_
+	rpc_request_metadata_fan_in?:    _|_
+	span_attribute_rename?:          _|_
+	integer_gauge_widening?:         _|_
 } | {
-	mode:                         "conditionally_reversible"
-	metric_renames?:              _|_
-	histogram_coarsening?:        _|_
-	integer_gauge_widening:       #IntegerGaugeWidening
-	jvm_thread_daemon_rename?:    _|_
-	rpc_request_metadata_fan_in?: _|_
-	span_attribute_rename?:       _|_
+	mode:                            "conditionally_reversible"
+	metric_renames?:                 _|_
+	histogram_coarsening?:           _|_
+	integer_gauge_widening:          #IntegerGaugeWidening
+	jvm_thread_daemon_rename?:       _|_
+	metric_opt_in_binding_addition?: _|_
+	rpc_request_metadata_fan_in?:    _|_
+	span_attribute_rename?:          _|_
 } | {
-	mode:                         "reversible"
-	baseline:                     "https://opentelemetry.io/schemas/1.29.0"
-	head:                         "https://opentelemetry.io/schemas/1.30.0"
-	span_attribute_rename:        #CodeLocationNames
-	metric_renames?:              _|_
-	histogram_coarsening?:        _|_
-	integer_gauge_widening?:      _|_
-	jvm_thread_daemon_rename?:    _|_
-	rpc_request_metadata_fan_in?: _|_
+	mode:                            "reversible"
+	baseline:                        "https://opentelemetry.io/schemas/1.29.0"
+	head:                            "https://opentelemetry.io/schemas/1.30.0"
+	span_attribute_rename:           #CodeLocationNames
+	metric_renames?:                 _|_
+	histogram_coarsening?:           _|_
+	integer_gauge_widening?:         _|_
+	jvm_thread_daemon_rename?:       _|_
+	metric_opt_in_binding_addition?: _|_
+	rpc_request_metadata_fan_in?:    _|_
 } | {
-	mode:                        "rollout_only"
-	baseline:                    "https://opentelemetry.io/schemas/1.38.0"
-	head:                        "https://opentelemetry.io/schemas/1.39.0"
-	metric_renames?:             _|_
-	histogram_coarsening?:       _|_
-	integer_gauge_widening?:     _|_
-	span_attribute_rename?:      _|_
-	jvm_thread_daemon_rename?:   _|_
-	rpc_request_metadata_fan_in: #RPCRequestMetadataTemplateNames
+	mode:                            "rollout_only"
+	baseline:                        "https://opentelemetry.io/schemas/1.38.0"
+	head:                            "https://opentelemetry.io/schemas/1.39.0"
+	metric_renames?:                 _|_
+	histogram_coarsening?:           _|_
+	integer_gauge_widening?:         _|_
+	span_attribute_rename?:          _|_
+	jvm_thread_daemon_rename?:       _|_
+	metric_opt_in_binding_addition?: _|_
+	rpc_request_metadata_fan_in:     #RPCRequestMetadataTemplateNames
 } | {
-	mode:                         "conditionally_reversible"
-	baseline:                     "https://opentelemetry.io/schemas/1.22.0"
-	head:                         "https://opentelemetry.io/schemas/1.23.0"
-	metric_renames?:              _|_
-	histogram_coarsening?:        _|_
-	integer_gauge_widening?:      _|_
-	span_attribute_rename?:       _|_
-	jvm_thread_daemon_rename:     #JVMThreadDaemonMapping
-	rpc_request_metadata_fan_in?: _|_
+	mode:                            "conditionally_reversible"
+	baseline:                        "https://opentelemetry.io/schemas/1.22.0"
+	head:                            "https://opentelemetry.io/schemas/1.23.0"
+	metric_renames?:                 _|_
+	histogram_coarsening?:           _|_
+	integer_gauge_widening?:         _|_
+	span_attribute_rename?:          _|_
+	jvm_thread_daemon_rename:        #JVMThreadDaemonMapping
+	metric_opt_in_binding_addition?: _|_
+	rpc_request_metadata_fan_in?:    _|_
+} | {
+	mode:                           "conditionally_reversible"
+	metric_renames?:                _|_
+	span_attribute_rename?:         _|_
+	histogram_coarsening?:          _|_
+	integer_gauge_widening?:        _|_
+	rpc_request_metadata_fan_in?:   _|_
+	jvm_thread_daemon_rename?:      _|_
+	metric_opt_in_binding_addition: #MetricOptInBindingAddition
 }) & ({
 	mode: "reversible"
 } | {
@@ -85,7 +100,7 @@ import (
 // projected report unchanged; mode describes inverse availability, not the
 // identity of the transformation.
 #MetricEvolutionOperationKind: "metric_rename" | "histogram_coarsen" | "integer_gauge_widen"
-#EvolutionOperationKind:       #MetricEvolutionOperationKind | "span_attribute_rename" | "rpc_request_metadata_fan_in" | "jvm_thread_daemon_rename"
+#EvolutionOperationKind:       #MetricEvolutionOperationKind | "span_attribute_rename" | "rpc_request_metadata_fan_in" | "jvm_thread_daemon_rename" | "metric_opt_in_binding_addition"
 #MetricEvolutionOperation: {
 	kind: #MetricEvolutionOperationKind
 } & ({
@@ -103,12 +118,13 @@ import (
 // normalized tag forward from its present operation field, rather than
 // making dependent batch policies back-propagate into a second union.
 let operationFields = {
-	metric_renames:              "metric_rename"
-	histogram_coarsening:        "histogram_coarsen"
-	integer_gauge_widening:      "integer_gauge_widen"
-	span_attribute_rename:       "span_attribute_rename"
-	rpc_request_metadata_fan_in: "rpc_request_metadata_fan_in"
-	jvm_thread_daemon_rename:    "jvm_thread_daemon_rename"
+	metric_opt_in_binding_addition: "metric_opt_in_binding_addition"
+	metric_renames:                 "metric_rename"
+	histogram_coarsening:           "histogram_coarsen"
+	integer_gauge_widening:         "integer_gauge_widen"
+	span_attribute_rename:          "span_attribute_rename"
+	rpc_request_metadata_fan_in:    "rpc_request_metadata_fan_in"
+	jvm_thread_daemon_rename:       "jvm_thread_daemon_rename"
 }
 let operationKinds = [for field, kind in operationFields
 	for present, _ in evolutionMapping if present == field {kind}] & list.MinItems(1) & list.MaxItems(1)
@@ -168,12 +184,17 @@ _metricRenameChecks: [
 
 // Consume each mapped endpoint exactly once. The remaining canonical metrics
 // and their authored requirement presence must match, including their keys.
-_jvmThreadEvolution: _evolutionOperation.kind == "jvm_thread_daemon_rename"
+_jvmThreadEvolution:    _evolutionOperation.kind == "jvm_thread_daemon_rename"
+_optInBindingEvolution: _evolutionOperation.kind == "metric_opt_in_binding_addition"
+let affectedMetricBindings = [
+	if _jvmThreadEvolution {"jvm.thread.count"},
+	if _optInBindingEvolution {evolutionMapping.metric_opt_in_binding_addition.metric},
+]
 _unmappedEvolutionMetrics: {
 	baseline: {for name, value in evolutionBaseline.metrics
-		if !list.Contains([for rename in _metricRenames {rename.from}], name) && !(_jvmThreadEvolution && name == "jvm.thread.count") {(name): value}}
+		if !list.Contains([for rename in _metricRenames {rename.from}], name) && !list.Contains(affectedMetricBindings, name) {(name): value}}
 	head: {for name, value in evolutionHead.metrics
-		if !list.Contains([for rename in _metricRenames {rename.to}], name) && !(_jvmThreadEvolution && name == "jvm.thread.count") {(name): value}}
+		if !list.Contains([for rename in _metricRenames {rename.to}], name) && !list.Contains(affectedMetricBindings, name) {(name): value}}
 }
 _unmappedEvolutionRequirements: {
 	baseline: {for name, value in evolutionBaseline.explicit_requirements.metrics
@@ -204,7 +225,7 @@ _unmappedEvolutionRequirements: {
 		}
 	}
 }
-_attributeEvolution: _evolutionOperation.kind == "span_attribute_rename" || _evolutionOperation.kind == "rpc_request_metadata_fan_in" || _jvmThreadEvolution
+_attributeEvolution: _evolutionOperation.kind == "span_attribute_rename" || _evolutionOperation.kind == "rpc_request_metadata_fan_in" || _jvmThreadEvolution || _optInBindingEvolution
 
 _evolutionBaselineFields: (#UnmappedEvolutionFields & {snapshot: evolutionBaseline, omit_attributes: _attributeEvolution, omit_enum_presence: _jvmThreadEvolution}).fields
 _evolutionHeadFields: (#UnmappedEvolutionFields & {snapshot: evolutionHead, omit_attributes: _attributeEvolution, omit_enum_presence: _jvmThreadEvolution}).fields
@@ -290,6 +311,15 @@ evolutionPlan: {
 				forward: evolutionMapping.jvm_thread_daemon_rename.attribute_map
 				reverse: {for key, val in evolutionMapping.jvm_thread_daemon_rename.attribute_map {(val): key}}
 				inverse_scope:              "only_records_without_jvm_thread_state"
+				deployment_rollback_proven: false
+			})
+		}
+		if _optInBindingEvolution {
+			operation: close({
+				kind:                       "metric_opt_in_binding_addition"
+				scope:                      "bounded_delta_histogram_point"
+				binding:                    evolutionMapping.metric_opt_in_binding_addition
+				inverse_scope:              "only_records_without_added_binding"
 				deployment_rollback_proven: false
 			})
 		}
@@ -796,6 +826,83 @@ if _jvmThreadEvolution {
 				metric:     input.metric
 				count:      input.count
 				attributes: {for k, v in input.attributes if k == route.source {(route.target): v}}
+			}
+		}
+	}
+}
+
+// Scoped first common addition operation: one new local opt-in string
+// definition and exactly one attached histogram binding. No change to
+// instrument, units, other bindings, declarations, or wire/data transports.
+#MetricOptInBindingAddition: {
+	metric!:     string & !=""
+	attribute!:  string & !=""
+	value_type!: "string"
+}
+#MetricOptInBindingRecord: {
+	direction!: "forward" | "reverse"
+	value!: {
+		schema_url!: #SchemaURL
+		metric!:     string & !=""
+		payload!:    #HistogramPoint
+	}
+}
+evolutionOptInBindingRecord?: #MetricOptInBindingRecord
+if !_optInBindingEvolution {evolutionOptInBindingRecord?: _|_}
+if _optInBindingEvolution {
+	evolutionRecordInput?: _|_
+	evolutionRecord?:      _|_
+	let change = evolutionMapping.metric_opt_in_binding_addition
+	let attr = change.attribute
+	let before = evolutionBaseline.metrics[change.metric]
+	let after = evolutionHead.metrics[change.metric]
+	let beforeAttrs = [for name, _ in before.attributes {name}]
+	let added = after.attributes[attr]
+	let declaration = evolutionHead.attributes.local[attr]
+	_payloadMappingReady: true &
+		(before.instrument == "histogram") &
+		(before == {for k, v in after if k != "attributes" {(k): v}
+			attributes: {for k, v in after.attributes if k != attr {(k): v}}
+		}) &
+		!list.Contains(beforeAttrs, attr) &
+		(declaration.type == change.value_type) &
+		!list.Contains([for field, _ in declaration {field}], "deprecated") &
+		(added.requirement_level == "opt_in") &
+		({for k, v in added if k != "requirement_level" {(k): v}} == declaration) &
+		// Compare every catalog lane; even an unchanged dependency-owned
+		// occurrence of the added key is out of scope.
+		([for lane in ["local", "visible"] {
+			let old = evolutionBaseline.attributes[lane]
+			let head = evolutionHead.attributes[lane]
+			!list.Contains([for name, _ in old {name}], attr) &&
+			head[attr] == declaration &&
+			old == {for k, v in head if k != attr {(k): v}}
+		}] == [true, true])
+	if evolutionOptInBindingRecord != _|_ && _evolutionReady {
+		let record = evolutionOptInBindingRecord
+		let routes = {
+			forward: {from: evolutionMapping.baseline, to: evolutionMapping.head}
+			reverse: {from: evolutionMapping.head, to: evolutionMapping.baseline}
+		}
+		let route = routes[record.direction]
+		if record.value.schema_url != route.from || record.value.metric != change.metric {
+			evolvedOptInBindingRecord: error("record schema or metric does not match the selected endpoint")
+		}
+		let keys = [for key, _ in record.value.payload.attributes {key}]
+
+		// Check presence, not truthiness, default, or equality to an
+		// empty string. Never remove a label from an admitted record.
+		if list.Contains(keys, attr) {
+			evolvedOptInBindingRecord: error("added binding is present; its value is not representable in the source projection")
+		}
+		if len([for key in keys if !list.Contains(beforeAttrs, key) {key}]) != 0 {
+			evolvedOptInBindingRecord: error("record contains an attribute outside the admitted baseline projection")
+		}
+		if len(json.Marshal(record)) > 0 {
+			evolvedOptInBindingRecord: {
+				schema_url: route.to
+				metric:     record.value.metric
+				payload:    record.value.payload
 			}
 		}
 	}
