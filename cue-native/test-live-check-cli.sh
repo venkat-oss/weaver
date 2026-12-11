@@ -76,6 +76,12 @@ for cfg in raw scoped waived; do
     expect "native-$cfg" "$want" native "$cfg" --skip-policies --cue-skip-live-advice \
         --input-source "$tmp/samples.json" --input-format json --format json
 done
+local_native() {
+    "$native" --quiet --config "$tmp/raw.toml" registry live-check --v2 \
+        --diagnostic-format json --cue-local-directory --skip-policies --cue-skip-live-advice \
+        --input-source "$tmp/samples.json" --input-format json --format json "$@"
+}
+expect native-directory 1 local_native -r "$fixture/registry"
 # A conventional local template named json must not replace built-in output.
 mkdir -p "$tmp/decoy/live_check_templates/json"
 printf 'invalid: [\n' >"$tmp/decoy/live_check_templates/json/weaver.yaml"
@@ -93,6 +99,12 @@ bad() {
     test ! -s "$tmp/$label.json"
     grep -F "$message" "$tmp/$label.stderr" >/dev/null
 }
+mkdir "$tmp/invalid-registry"
+cp "$fixture/registry/manifest.yaml" "$tmp/invalid-registry"
+sed 's/ref: demo.checkout.id/ref: demo.absent/' "$fixture/registry/model.yaml" \
+    >"$tmp/invalid-registry/model.yaml"
+grep -F 'demo.absent' "$tmp/invalid-registry/model.yaml" >/dev/null
+bad directory-reference demo.absent local_native -r "$tmp/invalid-registry"
 bad advice-ack 'requires --cue-skip-live-advice' native raw --skip-policies --input-source "$tmp/missing"
 bad registry-policy 'cannot enforce Weaver policies' native raw --cue-skip-live-advice --input-source "$tmp/missing"
 bad legacy-rego 'legacy registry policies' native raw --skip-policies --cue-skip-live-advice \
@@ -135,5 +147,6 @@ for case in ("raw", "scoped", "waived"):
     assert len(actual) == 4 and actual == expected, (case, actual, expected)
     assert actual[-1]["total_advisories"] == {"raw": 2, "scoped": 1, "waived": 0}[case]
 assert docs("native-decoy") == docs("native-raw")
+assert docs("native-directory") == docs("stock-raw")
 PY
 printf '%s\n' 'CUE live-check replay: verified stock span findings, filtering, statistics, and fail-closed input/options.'

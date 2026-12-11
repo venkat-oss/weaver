@@ -62,6 +62,59 @@ import (
 	note:   string
 }
 
+// V1 authored bodies are source-only: these types are shared by preview and
+// projection-loss preflight, never part of #ResolvedRegistry or wire output.
+#V1AuthoredEventBodyMetadata: {
+	id:                string & !=""
+	brief?:            string
+	note?:             string
+	stability?:        #EventStability
+	requirement_level: #Requirement
+}
+
+// Bounded source grammar. "undefined" is a V1 spelling, not a coercion
+// to any or a V2 output. Its only admitted examples are authored strings.
+#V1AuthoredEventBodyLeaf: {
+	#V1AuthoredEventBodyMetadata
+	type!: "enum" | "string" | "double" | "int" | "undefined"
+	if type == "enum" {
+		members: [#V1AuthoredEventBodyEnumMember, ...#V1AuthoredEventBodyEnumMember]
+		examples?: (#TypedAttributeExamples & {kind: "string"}).value
+		if !list.UniqueItems([for member in members {member.id}]) {
+			error("duplicate V1 event body enum member ID")
+		}
+	}
+	if type == "string" || type == "double" || type == "int" {
+		examples?: (#TypedAttributeExamples & {kind: type}).value
+	}
+	if type == "undefined" {examples?: [string, ...string]}
+}
+
+// Parameterized by depth, not event name; both shapes share the checked
+// metadata and leaf domain. No deeper containers have a source contract.
+#V1AuthoredEventBodyTree: {
+	depth: int & >=1 & <=4
+	value: #V1AuthoredEventBodyLeaf | {
+		#V1AuthoredEventBodyMetadata
+		type!: "map" | "map[]"
+		if depth >= 4 {error("V1 event body exceeds four levels")}
+		if depth < 4 {
+			let NextDepth = depth + 1
+			let child = (#V1AuthoredEventBodyTree & {depth: NextDepth}).value
+			fields: [child, ...child]
+			if !list.UniqueItems([for field in fields {field.id}]) {
+				error("duplicate V1 event body field ID")
+			}
+		}
+	}
+}
+#V1AuthoredEventBodyEnumMember: {
+	#EnumMember
+	value:        string
+	annotations?: _|_
+	deprecated?:  _|_
+}
+
 // Code-generation exclusion changes a generator's view, not dependency
 // visibility or the contents of a published registry. Preserve authored false.
 #CodeGenerationExclusion: {
@@ -1737,6 +1790,7 @@ _requiredSignals: [string, ...string] & list.Concat([
 	[if _usesVerifiedStagedSpan {_verifiedStagedSpanImport.binding.symbol.id}],
 	[if _usesStagedBaseSelectors for id, _ in _verifiedStagedBaseSelectors.metrics {id}],
 	[if _usesStagedBaseSelectors for id, _ in _verifiedStagedBaseSelectors.spans {id}],
+	[if _usesStagedBaseSelectors if _verifiedStagedBaseSelectors.events != _|_ for id, _ in _verifiedStagedBaseSelectors.events {id}],
 	[if _usesPairedStagedMetric {_verifiedStagedSpanImport.metric.binding.symbol.id}],
 	[for candidate in _importedMetrics {candidate.name}],
 	_metricSelectorPatterns,
@@ -3127,6 +3181,15 @@ _semanticSpanRefinements: {
 	])
 }
 
+// Project the effective binding stability, not its declaration requirement
+// or the containing metric's stability.
+#MetricStableBindings: {
+	input: #ResolvedMetric
+	keys: list.SortStrings([
+		for key, attr in input.attributes if attr.stability == "stable" {key},
+	])
+}
+
 // Stock labels only nonempty member sets as enums.
 #PolicyAttributeType: #NamedAttributeType | "enum" | close({members: []})
 #PolicyAttributeTypeTag: {
@@ -3253,6 +3316,7 @@ _semanticSpanRefinements: {
 		stability:  #V2SignalStability
 		instrument: #Instrument
 		unit:       string & !=""
+		stable_bindings: [...string] & list.UniqueItems()
 		non_opt_in_bindings: [...string] & list.UniqueItems()
 	}
 }
@@ -3407,6 +3471,15 @@ _usesPairedStagedMetric:    _usesVerifiedStagedSpan && _verifiedStagedSpanImport
 		binding_order: [...string] & list.UniqueItems()
 		if list.SortStrings(binding_order) != list.SortStrings([for key, _ in payload.attributes {key}]) {
 			error("staged selected span order differs from canonical bindings")
+		}
+	}
+	events?: [ID=string]: {
+		binding: #DependencySymbolBinding & {symbol: {kind: "event", namespace: "base", id: ID}}
+		payload: #ResolvedEvent & {name: ID, provenance: source: binding.selected_owner}
+		explicit_requirement: {requirement_level?: #SignalRequirement}
+		binding_order: [...string] & list.UniqueItems()
+		if list.SortStrings([for key, _ in payload.attributes {key}]) != binding_order {
+			error("staged selected event order cannot be preserved by the canonical event projection")
 		}
 	}
 }
@@ -3719,6 +3792,13 @@ resolvedRegistry: #ResolvedRegistry & {
 			explicit_requirements: spans: (id): entry.explicit_requirement
 			dependency_symbols: spans: (id):    entry.binding
 			span_binding_order: (id): entry.binding_order
+		}
+		if source.events != _|_ {
+			for id, entry in source.events {
+				events: (id): entry.payload
+				explicit_requirements: events: (id): entry.explicit_requirement
+				dependency_symbols: events: (id):    entry.binding
+			}
 		}
 	}
 	if !_pinnedMetricUsesDependencyKernel && !_usesEventSelectors && !_usesMixedRelaySelectors && !_usesVerifiedStagedSpan && !_usesStagedBaseSelectors {

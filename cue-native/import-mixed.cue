@@ -3,6 +3,7 @@
 package registry
 
 import (
+	"encoding/json"
 	"list"
 	"strings"
 )
@@ -244,6 +245,7 @@ import (
 	type:  "entity"
 	name:  string & !=""
 	note?: string
+	deprecated?: #LegacyStructuredDeprecation & {reason: "obsoleted"}
 	attributes: [#LegacyEntityRef, ...#LegacyEntityRef]
 }
 #LegacyEntityBinding: {
@@ -458,6 +460,22 @@ _legacyEntityShapes: {
 		}
 	}
 }
+// The qualified V1 conversion is demotion of an obsoleted roleless
+// entity. Keep its declaration available for readback; it cannot be
+// reconstructed from a public group alone.
+_legacyEntityDeprecationChecks: [
+	for input in _mixedInputs
+	for field, groups in input.definition if field == "groups"
+	for group in groups if group.type == "entity"
+	for key, _ in group if key == "deprecated" {
+		if !_mixedRetainsAuthoredSources || _mixedDirectoryWireOnlyPublication {
+			error("V1 entity deprecation demotion requires retained authored sources")
+		}
+		if len(_legacyEntityShapes[group.id].identity) > 0 {
+			error("V1 entity deprecation is supported only for roleless entity demotion: \(group.id)")
+		}
+	},
+]
 _legacyDemotions: [
 	for input in _mixedInputs
 	for field, groups in input.definition if field == "groups"
@@ -687,6 +705,9 @@ _normalizedSources: [
 					id:         entity.id
 					visibility: "public"
 					for k, v in entity if k == "brief" || k == "note" || k == "stability" {(k): v}
+					for k, v in entity if k == "deprecated" {
+						deprecated: (#NormalizeLegacyStructuredDeprecation & {input: v}).value
+					}
 					attributes: shape.description
 				},
 			]])
@@ -955,19 +976,96 @@ _legacyRegistryOverlays: {
 	}
 }
 
+// The presence of a V1 authored body is an explicit target-format boundary,
+// independent of whether that body matches a supported preview shape. Check
+// raw decoded discriminants before the full canonical evaluator can emit
+// incidental errors from closed bodyless event or inherited helper types.
+_v1BodyPreflightInputs: [
+	for ordinal in list.SortStrings([for name, _ in mixedSources {name}])
+	for sourcePath, documents in mixedSources[ordinal] {
+		path:  sourcePath
+		count: true
+		if len(documents) != 1 {count: error("expected exactly one YAML document in \(sourcePath)")}
+		authored: documents[0]
+		versions: [for key, value in authored if key == "file_format" {value}]
+	},
+]
+_v1BodyProjectionBoundaries: [
+	for input in _v1BodyPreflightInputs
+	if len(input.versions) == 0 || list.Contains(input.versions, "definition/1")
+	for field, groups in input.authored if field == "groups"
+	if (groups & [...]) != _|_
+	for i, group in groups if (group & {...}) != _|_
+	for key, value in group if key == "type" && value == "event"
+	for key, body in group if key == "body" {
+		path:    input.path
+		pointer: "/groups/\(i)/body"
+		value:   body
+	},
+]
+
+// Re-use the existing typed source dispatch on an ephemeral structural
+// witness. Bodies are typed separately from their headers. Neither this
+// bodyless witness nor its typed bodies can feed canonical normalization.
+_v1BodyPreflightStructure: [
+	for input in _v1BodyPreflightInputs {
+		single_document: input.count
+		if list.Contains(input.versions, "definition/2") {
+			document: input.authored & #MixedV2Source
+		}
+		if !list.Contains(input.versions, "definition/2") {
+			let structural = {
+				for key, value in input.authored if key != "groups" {(key): value}
+				groups: [
+					for group in input.authored.groups {
+						let event = list.Contains([for k, v in group if k == "type" {v}], "event")
+						for k, v in group if !event || k != "body" {(k): v}
+					},
+				]
+			}
+			document: (#DispatchLegacySource & {raw: structural}).checked
+		}
+	},
+]
+_v1BodyPreflightTyped: [
+	for boundary in _v1BodyProjectionBoundaries {
+		path:    boundary.path
+		pointer: boundary.pointer
+		body: boundary.value & (#V1AuthoredEventBodyTree & {depth: 1}).value
+	},
+]
+
 // The shell serializes this barrier before invoking the canonical resolver.
 // Include validation in the private intermediate to force every document,
 // even those fields which the normalized projection does not read.
-mixedStage: {
+mixedStage: _
+if len(_v1BodyProjectionBoundaries) > 0 {
+	mixedStage: {
+		// Force structural errors to remain visible when a document is
+		// malformed; only a valid witness can classify projection loss.
+		preflight: {
+			sources: _v1BodyPreflightStructure
+			bodies:  _v1BodyPreflightTyped
+		}
+		if len(json.Marshal(preflight)) > 0 {
+			let first = _v1BodyProjectionBoundaries[0]
+			refusal: error("legacy_event_body_unrepresentable_v2: V1 event body is not representable in resolved/2.0 at \(first.path) \(first.pointer); publication refused. Inspect the authored source or use the explicit V1 body preview when supported.")
+		}
+	}
+}
+if len(_v1BodyProjectionBoundaries) == 0 {mixedStage: _bodylessMixedStage}
+
+_bodylessMixedStage: {
 	source:   _normalizedDefinition
 	overlays: _legacyRegistryOverlays
 	validation: {
-		paths:                _mixedPaths
-		group_ids:            _legacyIDs
-		public_parent_checks: _legacyParentInclusions
-		span_parent_checks:   _legacySpanRefinements
-		annotation_checks:    _legacyAnnotationChecks
-		note_clear_checks:    _legacyHelperNoteClearChecks
+		paths:                     _mixedPaths
+		group_ids:                 _legacyIDs
+		public_parent_checks:      _legacyParentInclusions
+		span_parent_checks:        _legacySpanRefinements
+		annotation_checks:         _legacyAnnotationChecks
+		entity_deprecation_checks: _legacyEntityDeprecationChecks
+		note_clear_checks:         _legacyHelperNoteClearChecks
 		document_counts: [for input in _mixedInputs {input.document_count}]
 		documents: [for input in _mixedInputs {input.validated}]
 		losses: _mixedLosses

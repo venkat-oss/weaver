@@ -24,11 +24,11 @@ assert oracle["file_sha"](stock) == oracle["LOCK"]["STOCK"]
 assert subprocess.check_output([cue, "version"], text=True).splitlines()[0] == "cue version v0.17.1"
 
 
-def publish(output, source, providers, failure=None, manifest=None, model=None):
+def publish(output, source, providers, failure=None, manifest=None, model=None, cue_env=None):
     p = subprocess.run(
         [here / "package-staged-paired.sh", output, manifest or source / "registry_manifest.yaml",
          model or source / "semconv.yaml", *providers],
-        capture_output=True, timeout=30, env={**os.environ, "CUE": str(cue)},
+        capture_output=True, timeout=30, env=cue_env or {**os.environ, "CUE": str(cue)},
     )
     assert not p.stdout, p
     if failure:
@@ -120,9 +120,89 @@ with TemporaryDirectory(prefix="weaver-staged-paired-") as tmp:
     source = fixture / "main/registry"
     target = work / "native"
     repeat = work / "reordered"
-    publish(target, source, providers)
-    publish(repeat, source, providers[::-1])
+    wrapper = work / "cue-wrapper"
+    wrapper.write_text("""#!/bin/sh
+set -eu
+for arg in "$@"; do
+    if [ "$arg" = "stagedPublicationSeed" ]; then
+        "$REAL_CUE" "$@" >"$CAPTURED_SEED"
+        cat "$CAPTURED_SEED"
+        exit
+    fi
+done
+exec "$REAL_CUE" "$@"
+""")
+    wrapper.chmod(0o700)
+    seeds = (work / "verified-first.json", work / "verified-reversed.json")
+    for out, seed, graph in zip((target, repeat), seeds, (providers, providers[::-1]), strict=True):
+        env = dict(os.environ, CUE=str(wrapper), REAL_CUE=str(cue), CAPTURED_SEED=str(seed))
+        publish(out, source, graph, cue_env=env)
     facts(expected, target, repeat, True)
+
+    # One verified paired snapshot, two existing typed selectors, one
+    # denial gate. Read the seed from the actual bounded CUE publication.
+    def normalize(policy):
+        normalized = subprocess.check_output(
+            [cue, "export", "--out", "json", policy], cwd=work, timeout=20,
+            env=dict(os.environ, CUE_REGISTRY="none", CUE_CACHE_DIR=str(work / "standalone-cache")),
+        )
+        parsed = json.loads(normalized)
+        if set(parsed) != {"packagePolicy"} or not isinstance(parsed["packagePolicy"], dict):
+            raise ValueError("expected only the packagePolicy object")
+        return b"package registry\n" + normalized
+
+    def make_rule(select, message):
+        return {"select": select, "diagnostic": {"level": "violation", "message": message}}
+
+    metric_select = {"kind": "metric_binding", "attribute": "c.attr1", "requirement": "recommended"}
+    span_select = {"kind": "span_sampling", "owner": winner, "span_type": "c.span.2",
+                   "attribute": "c.attr1", "state": "absent"}
+    rule_set = {
+        "metric_binding": make_rule(metric_select, "Paired metric denied."),
+        "span_sampling": make_rule(span_select, "Paired span denied."),
+    }
+    nonmatches = {
+        "metric_required": make_rule({**metric_select, "requirement": "required"}, "Wrong metric requirement."),
+        "span_false": make_rule({**span_select, "state": "explicit_false"}, "Wrong span sampling state."),
+        "span_old": make_rule({**span_select, "owner": "https://example.com/c/1.1.0"}, "Wrong owner."),
+    }
+    def policy_file(name, rules):
+        file = work / name
+        file.write_text("package registry\npackagePolicy: rules: " + json.dumps(rules))
+        return file
+
+    denied = policy_file("denied.cue", {**rule_set, **nonmatches})
+    allowed = policy_file("allowed.cue", nonmatches)
+    foreign = work / "foreign.cue"
+    foreign.write_text(allowed.read_text() + "\nregistry: spans: {}\n")
+    try:
+        normalize(foreign)
+        raise AssertionError("foreign registry data survived standalone normalization")
+    except ValueError:
+        pass
+
+    canonical = work / "paired-canonical.cue"
+    policy_data = work / "policy-data.cue"
+    inputs = [here / (name + ".cue") for name in ("registry", "materialized", "package-policy")]
+    inputs += [canonical, policy_data]
+    for seed in seeds:
+        canonical.write_text(
+            "package registry\n_stagedPublication: " + seed.read_text()
+            + "\npublication: _stagedPublication.publication"
+            + "\n_verifiedStagedSpanImport: _stagedPublication.verified\n"
+        )
+        for policy, expected_findings in ((allowed, []), (denied, [
+            {"id": "metric_binding", "level": "violation", "signal_type": "metric",
+             "signal_name": "c.metric.1", "message": "Paired metric denied.", "context": {"attr": "c.attr1"}},
+            {"id": "span_sampling", "level": "violation", "signal_type": "span",
+             "signal_name": "c.span.2", "message": "Paired span denied.",
+             "context": {"attr": "c.attr1", "owner": winner, "sampling_state": "absent"}},
+        ])):
+            policy_data.write_bytes(normalize(policy))
+            subprocess.run([cue, "vet", "-c", *inputs], check=True, timeout=20)
+            got = json.loads(subprocess.check_output(
+                [cue, "export", *inputs, "-e", "packageFindings"], timeout=20))
+            assert got == expected_findings, got
     readback(work, source, expected, target, providers)
 
     keep = {name: ((target / name).read_bytes(), (target / name).stat().st_ino,
@@ -200,6 +280,20 @@ with TemporaryDirectory(prefix="weaver-staged-paired-") as tmp:
             {**plan["providers"][-1], "wire": str((forge / names[1]).relative_to(work))}]}
         host(refuse, error="selected staged owner has no unique symbol", spec=missing_plan)
         host(host_out, error="Failed to write output file")
+        allowed_out = work / "host-allowed"
+        host(allowed_out, skip=False, extra=("--cue-policy-file", allowed))
+        for name in names:
+            assert (allowed_out / name).read_bytes() == (host_out / name).read_bytes()
+        no_parent = work / "do-not-create" / "package"
+        host(no_parent, skip=False, extra=("--cue-policy-file", denied), error="Paired metric denied.")
+        host(no_parent, skip=False, extra=("--cue-policy-file", denied), error="Paired span denied.")
+        host(no_parent, extra=("--cue-policy-file", allowed), error="not both")
+        host(no_parent, skip=False, extra=("--cue-policy-file", foreign),
+             error="expected only the packagePolicy object")
+        host(no_parent, skip=False, extra=("--cue-policy-file", allowed), spec=missing_plan,
+             error="selected staged owner has no unique symbol")
+        host(host_out, skip=False, extra=("--cue-policy-file", denied), error="Paired span denied.")
+        assert not no_parent.parent.exists()
         assert not refuse.exists()
         assert {n: ((host_out / n).read_bytes(), (host_out / n).stat().st_mtime_ns)
                 for n in names} == keep_host

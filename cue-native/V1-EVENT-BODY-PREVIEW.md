@@ -26,7 +26,12 @@ The same strict YAML staging used by local directory checks rejects
 duplicate keys; a prefix cannot substitute for a missing V1 event name when
 a body is present. On success, the loss disposition is still
 `publication_refused`. A success status means the preview was produced,
-not that the source can be published losslessly. The default importer and
-package behavior remain unchanged. The receipt is not a migration
+not that the source can be published losslessly. The explicit CUE mixed
+importer and V1-directory stage refuse correctly typed V1 event bodies
+before exporting a V2 projection, even when source retention is requested.
+An Azure body can therefore be refused at its source path and `/groups/N/body`
+pointer even though it is outside the preview allowlist. Malformed inputs
+fail structural validation before that loss diagnostic. These checks do
+not change stock default ingestion. The receipt is not a migration
 authorization or package input; it contains original authored content and
 should not be shared as an artifact by mistake.

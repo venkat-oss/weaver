@@ -84,6 +84,7 @@ packagePolicy: close({
 	metric_shape_changes:        *false | bool
 	metric_removals:             *false | bool
 	metric_stability_changes:    *false | bool
+	legacy_stable_metric_binding_comparison: *false | bool
 	metric_binding_additions:    *false | bool
 	event_binding_removals:      *false | bool
 	event_removals:              *false | bool
@@ -131,6 +132,7 @@ requiredPolicyBaselineRules: [
 	if packagePolicy.metric_shape_changes {"metric_shape_changes"},
 	if packagePolicy.metric_removals {"metric_removals"},
 	if packagePolicy.metric_stability_changes {"metric_stability_changes"},
+	if packagePolicy.legacy_stable_metric_binding_comparison {"legacy_stable_metric_binding_comparison"},
 	if packagePolicy.metric_binding_additions {"metric_binding_additions"},
 	if packagePolicy.attribute_type_changes {"attribute_type_changes"},
 	if packagePolicy.attribute_compatibility {"attribute_compatibility"},
@@ -309,6 +311,25 @@ _metricShapeFindings: list.Concat([
 		]
 	},
 ])
+
+// Compatibility with the stock Weaver V2 custom baseline example. It
+// compares retained same-name metrics only and protects effective stable
+// attributes. Preserve the legacy diagnostic envelope as well as the denial.
+_legacyStableMetricBindingFindings: [
+	if packagePolicy.legacy_stable_metric_binding_comparison
+	for name in list.SortStrings([for key, _ in _policyBaselineFacts.metrics {key}])
+	if resolvedRegistry.metrics[name] != _|_
+	let after = (#MetricStableBindings & {input: resolvedRegistry.metrics[name]}).keys
+	let missing = [for key in _policyBaselineFacts.metrics[name].stable_bindings if !list.Contains(after, key) {key}]
+	if len(missing) > 0
+	let rendered = "{" + strings.Join([for key in missing {json.Marshal(key)}], ", ") + "}"
+	let description = "Metric '\(name)' cannot change required/recommended attributes (missing '\(rendered)')" {
+		id: "semconv_attribute"
+		level: "violation"
+		message: "id=\(description), category=attribute, group=, attr="
+		context: {id: description, category: "attribute", group: "", attr: ""}
+	},
+]
 
 _metricBindingAdditionFindings: [
 	if packagePolicy.metric_binding_additions
@@ -1185,7 +1206,7 @@ packageFindings: {
 				]
 				if len(matches) != 0 {true}
 			]) == 0 {f},
-		], _spanRemovalFindings, _spanRetainedCompatibilityFindings, _metricShapeFindings, _metricBindingAdditionFindings, _attributeTypeFindings, _attributeCompatibilityFindings, _eventBindingRemovalFindings, _eventRemovalFindings, _eventStabilityFindings, _metricRemovalFindings, _metricStabilityFindings, _metricBriefPeriodFindings, _metricNamespaceCollisionFindings, _signalBindingStabilityFindings, _enumMemberStabilityFindings, _deprecationRenameFindings, _entityCompatibilityFindings, _attributeGroupCompatibilityFindings, _declarativePolicyFindings])
+		], _spanRemovalFindings, _spanRetainedCompatibilityFindings, _metricShapeFindings, _metricBindingAdditionFindings, _legacyStableMetricBindingFindings, _attributeTypeFindings, _attributeCompatibilityFindings, _eventBindingRemovalFindings, _eventRemovalFindings, _eventStabilityFindings, _metricRemovalFindings, _metricStabilityFindings, _metricBriefPeriodFindings, _metricNamespaceCollisionFindings, _signalBindingStabilityFindings, _enumMemberStabilityFindings, _deprecationRenameFindings, _entityCompatibilityFindings, _attributeGroupCompatibilityFindings, _declarativePolicyFindings])
 	}
 }
 

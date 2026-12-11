@@ -19,14 +19,16 @@ mixedSources: {
 }
 _mixedRetainsAuthoredSources: true
 // Select the V1 source lane explicitly; a V2 file is not a partial V1 match.
-mixedStage: validation: legacy_directory_format: [
-	for input in _mixedInputs {
-		source: input.path
-		for key, value in input.definition if key == "file_format" {
-			format: "definition/1" & value
-		}
-	},
-]
+if len(_v1BodyProjectionBoundaries) == 0 {
+	mixedStage: validation: legacy_directory_format: [
+		for input in _mixedInputs {
+			source: input.path
+			for key, value in input.definition if key == "file_format" {
+				format: "definition/1" & value
+			}
+		},
+	]
+}
 
 // A check-only lane must not hide source transformations requiring review.
 localLegacyStage: mixedStage & {

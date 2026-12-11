@@ -1,0 +1,123 @@
+{
+  "license": "Apache-2.0",
+  "attribution": "OpenTelemetry Authors",
+  "sources": {
+    "definition": {
+      "original_url": "https://github.com/open-telemetry/semantic-conventions/blob/v1.22.0/model/general.yaml",
+      "license_url": "https://github.com/open-telemetry/semantic-conventions/blob/v1.22.0/LICENSE",
+      "original_sha256": "c63dd6c4f4b9dc3ec916d47a6a9b28fe4e7d8d4cc4e63378079dc375e028cce0",
+      "row_sha256": "0707d80396c9da2fb3f9f9ddac6e6f33e2b58804e313d9b08b04ee300ce969f0",
+      "row": {
+        "prefix": "thread",
+        "attribute": {
+          "id": "daemon",
+          "brief": "Whether the thread is daemon or not.",
+          "type": "boolean"
+        }
+      }
+    },
+    "baseline": {
+      "original_url": "https://github.com/open-telemetry/semantic-conventions/blob/v1.22.0/model/metrics/jvm-metrics.yaml",
+      "license_url": "https://github.com/open-telemetry/semantic-conventions/blob/v1.22.0/LICENSE",
+      "original_sha256": "ee9172ae81d0adceff5f38274459179ebbe5e5bc0dc1bf60de4409afe195f112",
+      "row_sha256": "c98e9cbffbc0278b4e5c0c8a7d859f2e32a14748c2a2a1ceee126ce421f25d0b",
+      "row": {
+        "id": "metric.jvm.thread.count",
+        "type": "metric",
+        "metric_name": "jvm.thread.count",
+        "brief": "Number of executing platform threads.",
+        "instrument": "updowncounter",
+        "unit": "{thread}",
+        "attributes": [
+          {
+            "ref": "thread.daemon",
+            "requirement_level": "recommended"
+          }
+        ]
+      }
+    },
+    "head": {
+      "original_url": "https://github.com/open-telemetry/semantic-conventions/blob/v1.23.0/model/metrics/jvm-metrics.yaml",
+      "license_url": "https://github.com/open-telemetry/semantic-conventions/blob/v1.23.0/LICENSE",
+      "original_sha256": "ddc643b6d8d3753806fb183d49f7407905b5b2bcb5f9403c2c39493d0fb1cce2",
+      "row_sha256": "f308c7e86f6b7910e7a4fe07281fe9c90dcbb96dda4fa288f56bc75cd0417925",
+      "row": {
+        "id": "metric.jvm.thread.count",
+        "type": "metric",
+        "metric_name": "jvm.thread.count",
+        "brief": "Number of executing platform threads.",
+        "instrument": "updowncounter",
+        "unit": "{thread}",
+        "attributes": [
+          {
+            "id": "jvm.thread.daemon",
+            "type": "boolean",
+            "requirement_level": "recommended",
+            "brief": "Whether the thread is daemon or not."
+          },
+          {
+            "id": "jvm.thread.state",
+            "requirement_level": "recommended",
+            "type": {
+              "allow_custom_values": false,
+              "members": [
+                {
+                  "id": "new",
+                  "value": "new",
+                  "brief": "A thread that has not yet started is in this state."
+                },
+                {
+                  "id": "runnable",
+                  "value": "runnable",
+                  "brief": "A thread executing in the Java virtual machine is in this state."
+                },
+                {
+                  "id": "blocked",
+                  "value": "blocked",
+                  "brief": "A thread that is blocked waiting for a monitor lock is in this state."
+                },
+                {
+                  "id": "waiting",
+                  "value": "waiting",
+                  "brief": "A thread that is waiting indefinitely for another thread to perform a particular action is in this state."
+                },
+                {
+                  "id": "timed_waiting",
+                  "value": "timed_waiting",
+                  "brief": "A thread that is waiting for another thread to perform an action for up to a specified waiting time is in this state."
+                },
+                {
+                  "id": "terminated",
+                  "value": "terminated",
+                  "brief": "A thread that has exited is in this state."
+                }
+              ]
+            },
+            "brief": "State of the thread.",
+            "examples": [
+              "runnable",
+              "blocked"
+            ]
+          }
+        ]
+      }
+    },
+    "mapping": {
+      "original_url": "https://github.com/open-telemetry/semantic-conventions/blob/v1.23.0/schemas/1.23.0",
+      "license_url": "https://github.com/open-telemetry/semantic-conventions/blob/v1.23.0/LICENSE",
+      "original_sha256": "2b41d01b5dc31f94960f73f6365a9768611387168f418073bbcf6b98327e73f9",
+      "row_sha256": "f793e4e9e1ba5e9aa7af7be6e3ee9d293c0876c3c9ad873d48b19330b3ffff5a",
+      "row": {
+        "schema_url": "https://opentelemetry.io/schemas/1.23.0",
+        "rename_attributes": {
+          "attribute_map": {
+            "thread.daemon": "jvm.thread.daemon"
+          },
+          "apply_to_metrics": [
+            "jvm.thread.count"
+          ]
+        }
+      }
+    }
+  }
+}

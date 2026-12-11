@@ -17,6 +17,7 @@ policyBaselineFacts: #PolicyBaselineFacts & {
 				stability:  metric.stability
 				instrument: metric.instrument
 				unit:       metric.unit
+				stable_bindings: (#MetricStableBindings & {input: metric}).keys
 				non_opt_in_bindings: (#MetricNonOptInBindings & {input: metric}).keys
 			}
 		}

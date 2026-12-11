@@ -139,6 +139,7 @@ const CUE_LOCAL_TEXT_MARKDOWN: &str = "cue-local-text-markdown";
 const CUE_LOCAL_SCHEMA_URL_TEXT: &str = "cue-local-schema-url-text";
 const CUE_LOCAL_FLAT_FILES: &str = "cue-local-flat-files";
 const CUE_LOCAL_ATTRIBUTE_TREE: &str = "cue-local-attribute-tree";
+const CUE_LOCAL_METRIC_TREE: &str = "cue-local-metric-tree";
 
 pub(crate) fn cue_otel_event_projections() -> Vec<(&'static str, &'static str)> {
     // The shared table/title helpers live with the span body. Do not add span
@@ -558,6 +559,7 @@ enum LocalGenerator {
     SchemaUrlText,
     FlatFiles,
     AttributeTree,
+    MetricTree,
 }
 
 impl LocalGenerator {
@@ -588,6 +590,7 @@ generatorOutput: close({
             }
             Self::TextMarkdown => include_str!("../../cue-native/local-text-markdown.cue"),
             Self::AttributeTree => include_str!("../../cue-native/local-attribute-tree.cue"),
+            Self::MetricTree => include_str!("../../cue-native/local-metric-tree.cue"),
             Self::FlatFiles => include_str!("../../cue-native/local-flat-files.cue"),
             Self::SchemaUrlText => {
                 r#"package generator
@@ -606,6 +609,7 @@ generatorOutput: close({mode_txt!: string})
             Self::SchemaUrlText => CUE_LOCAL_SCHEMA_URL_TEXT,
             Self::FlatFiles => CUE_LOCAL_FLAT_FILES,
             Self::AttributeTree => CUE_LOCAL_ATTRIBUTE_TREE,
+            Self::MetricTree => CUE_LOCAL_METRIC_TREE,
         }
     }
 }
@@ -622,6 +626,11 @@ struct GeneratorAttribute {
     brief: String,
 }
 
+#[derive(serde::Deserialize)]
+struct GeneratorMetricNamespace {
+    root_namespace: String,
+}
+
 struct LocalGeneratorSnapshot {
     input: String,
     warnings: Option<DiagnosticMessages>,
@@ -632,7 +641,44 @@ fn local_generator_snapshot(
     kind: LocalGenerator,
     files: &[PathBuf],
     policy: Option<&Path>,
+    stable_only: Option<&Value>,
 ) -> Result<LocalGeneratorSnapshot, DiagnosticMessages> {
+    if matches!(kind, LocalGenerator::MetricTree) {
+        let stable_only = stable_only
+            .map(|value| {
+                value.as_bool().ok_or_else(|| {
+                    cue_error("CUE metric generator requires a boolean stable_only parameter")
+                })
+            })
+            .transpose()?
+            .unwrap_or(false);
+        let selection =
+            format!("package registry\n_groupedMetricOptions: stable_only: {stable_only}\n");
+        let cue = flat::snapshot_registry(
+            files,
+            policy,
+            &[
+                (
+                    "grouped_metrics.cue",
+                    include_str!("../../cue-native/grouped-metrics.cue"),
+                ),
+                ("metric_selection.cue", &selection),
+            ],
+        )?;
+        let warnings = cue.validate()?;
+        let rows: Value = cue.export("metricGeneratorInput")?;
+        let groups: Vec<GeneratorMetricNamespace> =
+            serde_json::from_value(rows["namespaces"].clone()).map_err(cue_error)?;
+        let namespaces = groups.into_iter().map(|row| row.root_namespace).collect();
+        // Keep the canonical projection intact; only the namespace keys are
+        // decoded separately for the host's independent path authorization.
+        let context = serde_json::to_string(&rows).map_err(cue_error)?;
+        return Ok(LocalGeneratorSnapshot {
+            input: context,
+            warnings,
+            namespaces,
+        });
+    }
     if matches!(kind, LocalGenerator::AttributeTree) {
         let cue = flat::snapshot_registry(
             files,
@@ -761,7 +807,7 @@ fn generate_cue_local(
     let schema_url_mode = matches!(kind, LocalGenerator::SchemaUrlText);
     let file_plan = matches!(
         kind,
-        LocalGenerator::FlatFiles | LocalGenerator::AttributeTree
+        LocalGenerator::FlatFiles | LocalGenerator::AttributeTree | LocalGenerator::MetricTree
     );
     flat::require_supported_if(file_plan)?;
     let generator = if file_plan {
@@ -801,13 +847,17 @@ fn generate_cue_local(
         .get("include_namespace")
         .and_then(|value| value.as_str())
         .filter(|name| !name.is_empty());
-    let params = serde_json::to_string(&params).map_err(cue_error)?;
-
     let LocalGeneratorSnapshot {
         input,
         warnings,
         namespaces,
-    } = local_generator_snapshot(kind, files, policy)?;
+    } = local_generator_snapshot(kind, files, policy, params.get("stable_only").copied())?;
+    let params = serde_json::to_string(&params).map_err(cue_error)?;
+    let input = if matches!(kind, LocalGenerator::MetricTree) {
+        input
+    } else {
+        format!("{{\n    {input}\n}}")
+    };
     let staging = tempfile::tempdir().map_err(cue_error)?;
     let package = staging.path().join("generator.cue");
     fs::write(&package, generator).map_err(cue_error)?;
@@ -818,9 +868,7 @@ fn generate_cue_local(
         &arguments,
         format!(
             r#"package generator
-generatorInput: close({{
-    {input}
-}})
+generatorInput: close({input})
 generatorParameters: {params}
 "#,
         ),
@@ -860,13 +908,15 @@ generatorParameters: {params}
             .files
             .as_deref()
             .ok_or_else(|| cue_error("flat generator returned no file plan"))?;
-        let publication = if matches!(kind, LocalGenerator::AttributeTree) {
-            flat::OutputLayout::AttributeTree {
+        let publication = match kind {
+            LocalGenerator::AttributeTree => flat::OutputLayout::AttributeTree {
                 namespaces: &namespaces,
                 selected,
-            }
-        } else {
-            flat::OutputLayout::Flat
+            },
+            LocalGenerator::MetricTree => flat::OutputLayout::MetricTree {
+                namespaces: &namespaces,
+            },
+            _ => flat::OutputLayout::Flat,
         };
         flat::publish(output, rendered.version.as_deref(), files, publication)?;
         return Ok(ExitDirectives {
@@ -931,6 +981,7 @@ pub(crate) fn command(
         CUE_LOCAL_SCHEMA_URL_TEXT => Some(LocalGenerator::SchemaUrlText),
         CUE_LOCAL_FLAT_FILES => Some(LocalGenerator::FlatFiles),
         CUE_LOCAL_ATTRIBUTE_TREE => Some(LocalGenerator::AttributeTree),
+        CUE_LOCAL_METRIC_TREE => Some(LocalGenerator::MetricTree),
         _ => None,
     };
     if local_generator.is_some()
@@ -1022,7 +1073,7 @@ pub(crate) fn command(
     }
     if config.cue_file.is_some() || config.cue_policy_file.is_some() {
         return Err(cue_error(
-            "CUE inputs require cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, cue-otel-event-markdown, cue-otel-entity-markdown, cue-otel-attribute-markdown, cue-otel-metric-markdown, cue-otel-signals-markdown, cue-grouped-attributes, cue-local-attributes, cue-local-conditional-markdown, cue-local-text-markdown, cue-local-schema-url-text, or cue-local-flat-files",
+            "CUE inputs require cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, cue-otel-event-markdown, cue-otel-entity-markdown, cue-otel-attribute-markdown, cue-otel-metric-markdown, cue-otel-signals-markdown, cue-grouped-attributes, cue-local-attributes, cue-local-conditional-markdown, cue-local-text-markdown, cue-local-schema-url-text, cue-local-flat-files, cue-local-attribute-tree, or cue-local-metric-tree",
         ));
     }
     if !cfg!(feature = "legacy-jinja") {

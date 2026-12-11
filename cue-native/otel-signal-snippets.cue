@@ -7,36 +7,42 @@ import (
 	"strings"
 )
 
+_otelSignalSnippetInvalidOptions: len(_otelMetricOptionErrors) > 0
+_otelSignalSnippetHasRefinements: len(registry.span_refinements)+len(registry.metric_refinements)+len(registry.event_refinements)+len(registry.entity_refinements) > 0
+_otelSignalSnippetAllowed:        !_otelSignalSnippetInvalidOptions && !_otelSignalSnippetHasRefinements
+
 // Family-qualified keys prevent equal names on different signal kinds from
 // colliding. All bodies are drawn from the same validated registry.
 otelSignalSnippets: {
 	// Presentation validation also applies when only snippets are exported.
-	if len(_otelMetricOptionErrors) > 0 {
+	if _otelSignalSnippetInvalidOptions {
 		authoring_error: error("OTel metric omitEnumTable requires documented enum bindings: \(_otelMetricOptionErrors)")
 	}
-	if len(registry.span_refinements)+len(registry.metric_refinements)+len(registry.event_refinements)+len(registry.entity_refinements) > 0 {
+	if _otelSignalSnippetHasRefinements {
 		authoring_error: error("mixed OTel snippets support local base signals only")
 	}
-	for id, span in resolvedRegistry.spans if span.deprecated == _|_ {
-		let current = span
-		let section = #OtelDocumentedSpan & {input: current}
-		let padding = {if len(span.attributes) == 0 {"\n\n"}, if len(span.attributes) > 0 {"\n"}}
-		("span:" + id): (#OtelPackageSnippet & {body: section.body + padding}).text
-	}
-	for id, body in otelEventSnippets {("event:" + id): body}
-	for id, body in otelEntitySnippets {("entity:" + id): body}
-	if resolvedRegistry.attribute_groups != _|_ {
-		for id, group in resolvedRegistry.attribute_groups
-		if group.declaration.visibility == "public" && group.declaration.deprecated == _|_ && len(group.attributes) > 0 {
-			("attribute_group:" + id): (#OtelPackageSnippet & {
-				body: (#OtelAttributeGroupSnippet & {key: id, input: group}).text
-			}).text
+	if _otelSignalSnippetAllowed {
+		for id, span in resolvedRegistry.spans if span.deprecated == _|_ {
+			let current = span
+			let section = #OtelDocumentedSpan & {input: current}
+			let padding = {if len(span.attributes) == 0 {"\n\n"}, if len(span.attributes) > 0 {"\n"}}
+			("span:" + id): (#OtelPackageSnippet & {body: section.body + padding}).text
 		}
-	}
-	for id, metric in _otelDocumentedMetrics {
-		let current = metric
-		let row = #OtelMetricPageRow & {metric: current, renderEnums: true}
-		("metric:" + id): (#OtelPackageSnippet & {body: row.section + "\n"}).text
+		for id, body in otelEventSnippets {("event:" + id): body}
+		for id, body in otelEntitySnippets {("entity:" + id): body}
+		if resolvedRegistry.attribute_groups != _|_ {
+			for id, group in resolvedRegistry.attribute_groups
+			if group.declaration.visibility == "public" && group.declaration.deprecated == _|_ && len(group.attributes) > 0 {
+				("attribute_group:" + id): (#OtelPackageSnippet & {
+					body: (#OtelAttributeGroupSnippet & {key: id, input: group}).text
+				}).text
+			}
+		}
+		for id, metric in _otelDocumentedMetrics {
+			let current = metric
+			let row = #OtelMetricPageRow & {metric: current, renderEnums: true}
+			("metric:" + id): (#OtelPackageSnippet & {body: row.section + "\n"}).text
+		}
 	}
 }
 
@@ -44,9 +50,13 @@ otelSignalSnippets: {
 // from a single CUE evaluation of the same validated registry snapshot.
 otelSignalSnippetPlan: {
 	snippets: otelSignalSnippets
-	deprecatedEvents: [for id, event in resolvedRegistry.events
-		for field, _ in event if field == "deprecated" {id},
-	]
+	// CUE can evaluate independent fields even when another field is
+	// bottom. Do not resolve event metadata for a rejected render request.
+	if _otelSignalSnippetAllowed {
+		deprecatedEvents: [for id, event in resolvedRegistry.events
+			for field, _ in event if field == "deprecated" {id},
+		]
+	}
 }
 
 // The namespace pages deliberately omit groups, as stock does; group snippets

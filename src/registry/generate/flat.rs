@@ -163,6 +163,9 @@ pub(super) enum OutputLayout<'a> {
         namespaces: &'a [String],
         selected: Option<&'a str>,
     },
+    MetricTree {
+        namespaces: &'a [String],
+    },
 }
 
 impl OutputLayout<'_> {
@@ -170,14 +173,15 @@ impl OutputLayout<'_> {
         match self {
             Self::Flat => "weaver.generator.files/v1",
             Self::AttributeTree { .. } => "weaver.generator.attribute-tree/v1",
+            Self::MetricTree { .. } => "weaver.generator.metric-tree/v1",
         }
     }
 
-    #[cfg(target_os = "linux")]
     fn directory(self) -> Option<&'static str> {
         match self {
             Self::Flat => None,
             Self::AttributeTree { .. } => Some("attributes"),
+            Self::MetricTree { .. } => Some("metrics"),
         }
     }
 }
@@ -204,12 +208,17 @@ fn validate(
     let mut paths = BTreeSet::new();
     let mut bytes = 0;
     for file in files {
-        let filename = match layout {
-            OutputLayout::Flat => file.path.as_str(),
-            OutputLayout::AttributeTree { .. } => file
-                .path
-                .strip_prefix("attributes/")
-                .ok_or_else(|| cue_error("expected generated path under literal attributes/"))?,
+        let filename = if let Some(directory) = layout.directory() {
+            file.path
+                .strip_prefix(directory)
+                .and_then(|relative| relative.strip_prefix('/'))
+                .ok_or_else(|| {
+                    cue_error(format!(
+                        "expected generated path under literal {directory}/"
+                    ))
+                })?
+        } else {
+            file.path.as_str()
         };
         let (stem, extension) = filename.split_once('.').unwrap_or_default();
         let reserved = matches!(stem, "con" | "prn" | "aux" | "nul")
@@ -226,18 +235,22 @@ fn validate(
         {
             return Err(cue_error("invalid generated flat filename"));
         }
-        if let OutputLayout::AttributeTree {
-            namespaces,
-            selected,
-        } = layout
-        {
+        let authorization = match layout {
+            OutputLayout::Flat => None,
+            OutputLayout::AttributeTree {
+                namespaces,
+                selected,
+            } => Some((namespaces, selected, "attribute")),
+            OutputLayout::MetricTree { namespaces } => Some((namespaces, None, "metric")),
+        };
+        if let Some((namespaces, selected, kind)) = authorization {
             if extension != "md"
                 || !namespaces.iter().any(|namespace| namespace == stem)
                 || selected.is_some_and(|namespace| namespace != stem)
             {
-                return Err(cue_error(
-                    "generated filename does not match a selected attribute namespace",
-                ));
+                return Err(cue_error(format!(
+                    "generated filename does not match a selected {kind} namespace",
+                )));
             }
         }
         if !paths.insert(&file.path) {
@@ -416,6 +429,29 @@ mod tests {
             &[file("attributes/my.md", 0)],
         )
         .is_err());
+    }
+
+    #[test]
+    fn metric_tree_host_requires_authorized_namespaces_and_its_version() {
+        let namespaces = vec!["app".to_owned(), "rpc".to_owned()];
+        let layout = OutputLayout::MetricTree {
+            namespaces: &namespaces,
+        };
+        let version = Some("weaver.generator.metric-tree/v1");
+        let files = [file("metrics/app.md", 0), file("metrics/rpc.md", 0)];
+        assert!(validate(version, &files, layout).is_ok());
+        assert!(validate(Some("weaver.generator.attribute-tree/v1"), &files, layout).is_err());
+        for path in [
+            "metrics/fabricated.md",
+            "attributes/app.md",
+            "metrics/app.txt",
+            "metrics/nested/app.md",
+            "metrics/../app.md",
+        ] {
+            assert!(
+                validate(version, &[file("metrics/app.md", 0), file(path, 0)], layout).is_err()
+            );
+        }
     }
 
     #[test]

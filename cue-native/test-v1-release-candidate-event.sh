@@ -101,7 +101,7 @@ with tempfile.TemporaryDirectory(prefix="weaver-release-candidate-event-") as wo
     body.write_bytes(get_source("browser/events.yaml",
                                 "6e3f86d981c8cd0eb274496ac8a3306a081389e84736b64259f3867f18b82cc1"))
     wrong = run("./cue-native/import-mixed.sh", "--with-sources", body, check=False)
-    assert wrong.returncode == 1 and not wrong.stdout and b"body: field not allowed" in wrong.stderr, wrong
+    assert wrong.returncode == 1 and not wrong.stdout and b"legacy_event_body_unrepresentable_v2" in wrong.stderr, wrong
 
 print("Verified pristine V1 release-candidate event stock manifest and decoded V2 package parity.")
 PY

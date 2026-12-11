@@ -20,6 +20,7 @@ import (
 } & ({
 	mode: "reversible" | "rollout_only"
 	metric_renames: [#MetricRename, ...#MetricRename]
+	jvm_thread_daemon_rename?:    _|_
 	rpc_request_metadata_fan_in?: _|_
 	span_attribute_rename?:       _|_
 	histogram_coarsening?:        _|_
@@ -28,6 +29,7 @@ import (
 	mode:                         "rollout_only"
 	metric_renames?:              _|_
 	histogram_coarsening:         #HistogramCoarsening
+	jvm_thread_daemon_rename?:    _|_
 	rpc_request_metadata_fan_in?: _|_
 	span_attribute_rename?:       _|_
 	integer_gauge_widening?:      _|_
@@ -36,6 +38,7 @@ import (
 	metric_renames?:              _|_
 	histogram_coarsening?:        _|_
 	integer_gauge_widening:       #IntegerGaugeWidening
+	jvm_thread_daemon_rename?:    _|_
 	rpc_request_metadata_fan_in?: _|_
 	span_attribute_rename?:       _|_
 } | {
@@ -46,6 +49,7 @@ import (
 	metric_renames?:              _|_
 	histogram_coarsening?:        _|_
 	integer_gauge_widening?:      _|_
+	jvm_thread_daemon_rename?:    _|_
 	rpc_request_metadata_fan_in?: _|_
 } | {
 	mode:                        "rollout_only"
@@ -55,7 +59,18 @@ import (
 	histogram_coarsening?:       _|_
 	integer_gauge_widening?:     _|_
 	span_attribute_rename?:      _|_
+	jvm_thread_daemon_rename?:   _|_
 	rpc_request_metadata_fan_in: #RPCRequestMetadataTemplateNames
+} | {
+	mode:                         "conditionally_reversible"
+	baseline:                     "https://opentelemetry.io/schemas/1.22.0"
+	head:                         "https://opentelemetry.io/schemas/1.23.0"
+	metric_renames?:              _|_
+	histogram_coarsening?:        _|_
+	integer_gauge_widening?:      _|_
+	span_attribute_rename?:       _|_
+	jvm_thread_daemon_rename:     #JVMThreadDaemonMapping
+	rpc_request_metadata_fan_in?: _|_
 }) & ({
 	mode: "reversible"
 } | {
@@ -70,7 +85,7 @@ import (
 // projected report unchanged; mode describes inverse availability, not the
 // identity of the transformation.
 #MetricEvolutionOperationKind: "metric_rename" | "histogram_coarsen" | "integer_gauge_widen"
-#EvolutionOperationKind:       #MetricEvolutionOperationKind | "span_attribute_rename" | "rpc_request_metadata_fan_in"
+#EvolutionOperationKind:       #MetricEvolutionOperationKind | "span_attribute_rename" | "rpc_request_metadata_fan_in" | "jvm_thread_daemon_rename"
 #MetricEvolutionOperation: {
 	kind: #MetricEvolutionOperationKind
 } & ({
@@ -83,29 +98,23 @@ import (
 	kind: "integer_gauge_widen"
 	mode: "conditionally_reversible"
 })
-#SpanEvolutionOperation: {
-	kind: "span_attribute_rename" & #EvolutionOperationKind
-	mode: "reversible"
+
+// The authored mapping is already a mutually exclusive union. Compute the
+// normalized tag forward from its present operation field, rather than
+// making dependent batch policies back-propagate into a second union.
+let operationFields = {
+	metric_renames:              "metric_rename"
+	histogram_coarsening:        "histogram_coarsen"
+	integer_gauge_widening:      "integer_gauge_widen"
+	span_attribute_rename:       "span_attribute_rename"
+	rpc_request_metadata_fan_in: "rpc_request_metadata_fan_in"
+	jvm_thread_daemon_rename:    "jvm_thread_daemon_rename"
 }
-#RPCMetadataEvolutionOperation: {
-	kind: "rpc_request_metadata_fan_in" & #EvolutionOperationKind
-	mode: "rollout_only"
-}
-_evolutionOperation: (#MetricEvolutionOperation | #SpanEvolutionOperation | #RPCMetadataEvolutionOperation) & {
+let operationKinds = [for field, kind in operationFields
+	for present, _ in evolutionMapping if present == field {kind}] & list.MinItems(1) & list.MaxItems(1)
+_evolutionOperation: {
+	kind: #EvolutionOperationKind & operationKinds[0]
 	mode: evolutionMapping.mode
-	if evolutionMapping.rpc_request_metadata_fan_in != _|_ {kind: "rpc_request_metadata_fan_in"}
-	if evolutionMapping.metric_renames != _|_ {
-		kind: "metric_rename"
-	}
-	if evolutionMapping.histogram_coarsening != _|_ {
-		kind: "histogram_coarsen"
-	}
-	if evolutionMapping.integer_gauge_widening != _|_ {
-		kind: "integer_gauge_widen"
-	}
-	if evolutionMapping.span_attribute_rename != _|_ {
-		kind: "span_attribute_rename"
-	}
 }
 
 // Both snapshots must pass resolution separately. This admission model only
@@ -159,11 +168,12 @@ _metricRenameChecks: [
 
 // Consume each mapped endpoint exactly once. The remaining canonical metrics
 // and their authored requirement presence must match, including their keys.
+_jvmThreadEvolution: _evolutionOperation.kind == "jvm_thread_daemon_rename"
 _unmappedEvolutionMetrics: {
 	baseline: {for name, value in evolutionBaseline.metrics
-		if !list.Contains([for rename in _metricRenames {rename.from}], name) {(name): value}}
+		if !list.Contains([for rename in _metricRenames {rename.from}], name) && !(_jvmThreadEvolution && name == "jvm.thread.count") {(name): value}}
 	head: {for name, value in evolutionHead.metrics
-		if !list.Contains([for rename in _metricRenames {rename.to}], name) {(name): value}}
+		if !list.Contains([for rename in _metricRenames {rename.to}], name) && !(_jvmThreadEvolution && name == "jvm.thread.count") {(name): value}}
 }
 _unmappedEvolutionRequirements: {
 	baseline: {for name, value in evolutionBaseline.explicit_requirements.metrics
@@ -176,10 +186,11 @@ _unmappedEvolutionRequirements: {
 // Compare all other fields, including optional authored data, rather than
 // maintaining a list of supported signal kinds that could become stale.
 #UnmappedEvolutionFields: {
-	snapshot:        #ResolvedRegistry
-	omit_attributes: bool
+	snapshot:           #ResolvedRegistry
+	omit_attributes:    bool
+	omit_enum_presence: *false | bool
 	fields: {
-		for k, v in snapshot if k != "attributes" || !omit_attributes if k != "metrics" && k != "explicit_requirements" && k != "publication" && k != "dependencies" {
+		for k, v in snapshot if k != "attributes" || !omit_attributes if k != "explicit_enum_values" || !omit_enum_presence if k != "metrics" && k != "explicit_requirements" && k != "publication" && k != "dependencies" {
 			(k): v
 		}
 		publication: {for k, v in snapshot.publication if k != "schema_url" {(k): v}}
@@ -193,10 +204,10 @@ _unmappedEvolutionRequirements: {
 		}
 	}
 }
-_attributeEvolution: _evolutionOperation.kind == "span_attribute_rename" || _evolutionOperation.kind == "rpc_request_metadata_fan_in"
+_attributeEvolution: _evolutionOperation.kind == "span_attribute_rename" || _evolutionOperation.kind == "rpc_request_metadata_fan_in" || _jvmThreadEvolution
 
-_evolutionBaselineFields: (#UnmappedEvolutionFields & {snapshot: evolutionBaseline, omit_attributes: _attributeEvolution}).fields
-_evolutionHeadFields: (#UnmappedEvolutionFields & {snapshot: evolutionHead, omit_attributes: _attributeEvolution}).fields
+_evolutionBaselineFields: (#UnmappedEvolutionFields & {snapshot: evolutionBaseline, omit_attributes: _attributeEvolution, omit_enum_presence: _jvmThreadEvolution}).fields
+_evolutionHeadFields: (#UnmappedEvolutionFields & {snapshot: evolutionHead, omit_attributes: _attributeEvolution, omit_enum_presence: _jvmThreadEvolution}).fields
 
 _rolloutReady: bool
 if evolutionMapping.mode == "reversible" {
@@ -269,6 +280,16 @@ evolutionPlan: {
 				forward:                    evolutionMapping.rpc_request_metadata_fan_in
 				inverse_scope:              "none"
 				reconstruction_requires:    "independently_retained_old_key_per_instance"
+				deployment_rollback_proven: false
+			})
+		}
+		if _jvmThreadEvolution {
+			operation: close({
+				kind:    "jvm_thread_daemon_rename"
+				scope:   evolutionMapping.jvm_thread_daemon_rename.apply_to_metrics
+				forward: evolutionMapping.jvm_thread_daemon_rename.attribute_map
+				reverse: {for key, val in evolutionMapping.jvm_thread_daemon_rename.attribute_map {(val): key}}
+				inverse_scope:              "only_records_without_jvm_thread_state"
 				deployment_rollback_proven: false
 			})
 		}
@@ -682,7 +703,9 @@ if _evolutionOperation.kind == "rpc_request_metadata_fan_in" {
 			}
 		}] == [for _ in renames {{old_type: true, retired_alias: true, new_type: true, active: true}}])
 	if evolutionRPCRequestMetadataRecord != _|_ && _evolutionReady {
-		evolutionRPCRequestMetadataRecord: value: schema_url: evolutionMapping.baseline
+		if evolutionRPCRequestMetadataRecord.value.schema_url != evolutionMapping.baseline {
+			evolvedRPCRequestMetadata: error("RPC record schema does not match the selected rollout source")
+		}
 		let source = evolutionRPCRequestMetadataRecord.value.attributes
 		let projected = [
 			for row in source
@@ -701,6 +724,79 @@ if _evolutionOperation.kind == "rpc_request_metadata_fan_in" {
 		}
 		if len(projected) != len(source) || !list.UniqueItems([for row in projected {row.key}]) {
 			evolvedRPCRequestMetadata: error("RPC request metadata fan-in would collide; values are not merged")
+		}
+	}
+}
+
+// Authored SemConv 1.23.0 mapping is restricted to this metric. This is
+// deliberately not a generic selector interpreter or a metric codec.
+#JVMThreadDaemonMapping: {
+	apply_to_metrics!: ["jvm.thread.count"]
+	attribute_map!: {"thread.daemon"!: "jvm.thread.daemon"}
+}
+#JVMThreadDaemonRecord: {
+	direction!: "forward" | "reverse"
+	value!: {
+		schema_url!: #SchemaURL
+		metric!:     "jvm.thread.count"
+		count!:      #Int64 & >=0
+		attributes!: {
+			"thread.daemon"?:     bool
+			"jvm.thread.daemon"?: bool
+		}
+	}
+	if direction == "forward" {value: attributes: "jvm.thread.daemon"?: _|_}
+	if direction == "reverse" {value: attributes: "thread.daemon"?: _|_}
+}
+evolutionJVMThreadRecord?: #JVMThreadDaemonRecord
+if !_jvmThreadEvolution {evolutionJVMThreadRecord?: _|_}
+if _jvmThreadEvolution {
+	evolutionRecordInput?: _|_
+	evolutionRecord?:      _|_
+	let before = evolutionBaseline.metrics["jvm.thread.count"]
+	let after = evolutionHead.metrics["jvm.thread.count"]
+	let oldKey = "thread.daemon"
+	let newKey = evolutionMapping.jvm_thread_daemon_rename.attribute_map[oldKey]
+	let state = "jvm.thread.state"
+	let members = ["new", "runnable", "blocked", "waiting", "timed_waiting", "terminated"]
+	let old = evolutionBaseline.attributes.local
+	let new = evolutionHead.attributes.local
+	_payloadMappingReady: true &
+		(before.instrument == "updowncounter") & (before.unit == "{thread}") &
+		({for k, v in before if k != "attributes" {(k): v}} ==
+		{for k, v in after if k != "attributes" {(k): v}}) &
+		(len(evolutionBaseline.metrics) == 1) & (len(evolutionHead.metrics) == 1) &
+		(len(evolutionBaseline.spans) == 0) & (len(evolutionHead.spans) == 0) &
+		(len(evolutionBaseline.events) == 0) & (len(evolutionHead.events) == 0) &
+		(len(evolutionBaseline.entities) == 0) & (len(evolutionHead.entities) == 0) &
+		(len(old) == 1) & (len(new) == 2) &
+		(old == evolutionBaseline.attributes.visible) & (new == evolutionHead.attributes.visible) &
+		(old[oldKey].type == "boolean") & (old[oldKey] == new[newKey]) &
+		([for member in new[state].type.members {{id: member.id, value: member.value}}] ==
+		[for memberName in members {{id: memberName, value: memberName}}]) &
+		([for k, _ in evolutionBaseline if k == "explicit_enum_values" {k}] == []) &
+		(evolutionHead.explicit_enum_values == {(state): {for id in members {(id): id}}}) &
+		({for key, binding in before.attributes {(key): {for k, v in binding if k != "requirement_level" {(k): v}}}} == old) &
+		({for key, binding in after.attributes {(key): {for k, v in binding if k != "requirement_level" {(k): v}}}} == new) &
+		(before.attributes[oldKey].requirement_level == "recommended") &
+		(after.attributes[newKey].requirement_level == "recommended") &
+		(after.attributes[state].requirement_level == "recommended")
+	if evolutionJVMThreadRecord != _|_ && _evolutionReady {
+		let record = evolutionJVMThreadRecord
+		let input = record.value
+		let routes = {forward: {source: oldKey, target: newKey, to: evolutionMapping.head}, reverse: {source: newKey, target: oldKey, to: evolutionMapping.baseline}}
+		let route = routes[record.direction]
+		let requiredSource = {forward: evolutionMapping.baseline, reverse: evolutionMapping.head}
+		if record.value.schema_url != requiredSource[record.direction] {
+			evolvedJVMThreadRecord: error("JVM record schema does not match the selected evolution source")
+		}
+		if len(json.Marshal(record)) > 0 {
+			evolvedJVMThreadRecord: {
+				schema_url: route.to
+				metric:     input.metric
+				count:      input.count
+				attributes: {for k, v in input.attributes if k == route.source {(route.target): v}}
+			}
 		}
 	}
 }

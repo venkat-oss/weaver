@@ -199,10 +199,11 @@ with tempfile.TemporaryDirectory(prefix="gen-ai-body-preview-") as directory:
                    "--diagnostic-format", "json", ok=False)
         assert wire.returncode == 1 and not wire.stdout and not output.exists(), wire
         diagnostics = json.loads(wire.stderr)
-        assert any(re.search(
-            r"localLegacyStage\.validation\.documents\.\d+\.groups\.1\.body: field not allowed",
-            entry["diagnostic"]["message"],
-        ) for entry in diagnostics), diagnostics
+        assert any(
+            "legacy_event_body_unrepresentable_v2: V1 event body is not representable" in message
+            and "events.yaml /groups/1/body; publication refused" in message
+            for message in (entry["diagnostic"]["message"] for entry in diagnostics)
+        ), diagnostics
         print("Compiled preview matched the typed receipt; canonical package refused the first V1 body without writing.")
 
     assert path.read_bytes() == events

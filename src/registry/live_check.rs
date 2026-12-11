@@ -130,10 +130,14 @@ pub struct RegistryLiveCheckArgs {
     #[arg(long, conflicts_with = "registry")]
     cue_file: Option<Vec<PathBuf>>,
 
+    /// Replay a local JSON span sample file using a flat local V2 YAML registry through CUE.
+    /// Requires explicit -r, --v2, --skip-policies, and --cue-skip-live-advice.
+    #[arg(long, requires = "cue_skip_live_advice", conflicts_with = "cue_file")]
+    cue_local_directory: bool,
+
     /// Acknowledge that CUE replay omits bundled and custom Rego live advice.
     #[arg(
         long,
-        requires = "cue_file",
         conflicts_with_all = [
             "cue_illegal_namespace_advice",
             "cue_invalid_attribute_format_advice",
@@ -631,24 +635,52 @@ fn cue_replay_registry(
     cfg: Option<&WeaverConfig>,
     input_source: &InputSource,
     input_format: &InputFormat,
+    diag_msgs: &mut DiagnosticMessages,
 ) -> Result<Option<(ForgeResolvedRegistry, CueRegistry)>, DiagnosticMessages> {
-    let Some(files) = &args.cue_file else {
-        return Ok(None);
+    let local = if args.cue_local_directory {
+        let Some(VirtualDirectoryPath::LocalFolder { path }) = &args.registry.registry else {
+            return Err(cue_error(
+                "local CUE replay requires explicit -r with a flat local directory",
+            ));
+        };
+        if args.registry.v2 != Some(true)
+            || args.policy.skip_policies != Some(true)
+            || args.input_source.is_none()
+            || args.input_format.as_deref() != Some("json")
+            || args.format.as_deref() != Some("json")
+            || cfg.is_some_and(|c| {
+                c.registry.path.is_some() || c.policy.display_policy_coverage.is_some()
+            })
+            || args.policy.display_policy_coverage.is_some()
+            || args.diagnostic.to_effective(cfg).diagnostic_stdout
+            || weaver_common::diagnostic::is_future_mode_enabled()
+        {
+            return Err(cue_error("local CUE replay requires explicit --v2, --skip-policies, --input-source FILE, --input-format json, and --format json; no source overrides and diagnostics on stderr"));
+        }
+        Some(Path::new(path))
+    } else {
+        None
     };
+    let files = args.cue_file.as_deref();
+    if files.is_none() && local.is_none() {
+        return Ok(None);
+    }
     if !args.cue_skip_live_advice && !args.has_cue_live_advice() {
         return Err(cue_error(
             "CUE replay requires --cue-skip-live-advice or explicit CUE advice via --cue-illegal-namespace-advice, --cue-invalid-attribute-format-advice, --cue-namespace-shape-advice, --cue-invalid-metric-format-advice, or --cue-live-policy-file",
         ));
     }
-    guard_cue_registry(
-        files,
-        None,
-        cmd.registry.v2,
-        &cmd.policy,
-        &args.registry,
-        &args.policy,
-        cfg,
-    )?;
+    if let Some(files) = files {
+        guard_cue_registry(
+            files,
+            None,
+            cmd.registry.v2,
+            &cmd.policy,
+            &args.registry,
+            &args.policy,
+            cfg,
+        )?;
+    }
     if args.policy.policies.is_some()
         || args.policy.policy_timeout.is_some()
         || cmd.policy.display_policy_coverage
@@ -801,6 +833,7 @@ fn cue_replay_registry(
         } else {
             "liveMetricReplayRegistry"
         };
+        let files = files.ok_or_else(|| cue_error("advanced CUE replay requires --cue-file"))?;
         let registry = CueRegistry::snapshot(files, None, &projections)?;
         let _ = registry.validate()?;
         let input: CueReplayRegistry = registry.export(projection)?;
@@ -846,12 +879,27 @@ fn cue_replay_registry(
             ("live_organization_policy_data.cue", source.as_str()),
         ]);
     }
-    let mut registry = if live_policy.is_some() {
-        CueRegistry::snapshot_offline(files, None, &projections)?
+    let mut registry = if let Some(path) = local {
+        let (registry, warnings) = super::cue_directory_check::snapshot_local_with_policy(
+            path,
+            true,
+            None,
+            &projections,
+            Some("local CUE replay"),
+        )?;
+        diag_msgs.extend(warnings);
+        registry
     } else {
-        CueRegistry::snapshot(files, None, &projections)?
+        let files = files.ok_or_else(|| cue_error("CUE replay requires --cue-file"))?;
+        if live_policy.is_some() {
+            CueRegistry::snapshot_offline(files, None, &projections)?
+        } else {
+            CueRegistry::snapshot(files, None, &projections)?
+        }
     };
-    let _ = registry.validate()?;
+    if let Some(warnings) = registry.validate()?.filter(|_| local.is_some()) {
+        diag_msgs.extend(warnings);
+    }
     if args.cue_otlp_spans && args.has_cue_live_advice() {
         // Run the same projection before listening. Unknown observations are
         // supplied by the host only after valid frames enter the queue.
@@ -1175,7 +1223,12 @@ pub(crate) fn command(
     // Decide before creating an output processor, reading input, or booting OTLP.
     // The checker dependency can have Rego via Cargo feature unification
     // while this CLI and its live runtime are built without it.
-    if args.cue_file.is_none() && !cfg!(feature = "legacy-rego") {
+    if args.cue_skip_live_advice && args.cue_file.is_none() && !args.cue_local_directory {
+        return Err(cue_error(
+            "--cue-skip-live-advice requires --cue-file or --cue-local-directory",
+        ));
+    }
+    if args.cue_file.is_none() && !args.cue_local_directory && !cfg!(feature = "legacy-rego") {
         return Err(crate::registry::Error::Config {
             error: "Legacy live-check advice requires the legacy-rego build feature; \
                     --skip-policies only skips registry policy evaluation. \
@@ -1185,12 +1238,23 @@ pub(crate) fn command(
         .into());
     }
     let config = &cmd_config.config;
-    if config.advice_preprocessor.is_some() && args.cue_live_policy_file.is_none() {
+    if config.advice_preprocessor.is_some()
+        && args.cue_live_policy_file.is_none()
+        && !args.cue_local_directory
+    {
         weaver_forge::require_jq()?;
     }
     let input_source = InputSource::from(config.input_source.clone());
     let input_format = InputFormat::from(config.input_format.clone());
-    let cue_registry = cue_replay_registry(args, &cmd_config, cfg, &input_source, &input_format)?;
+    let mut diag_msgs = DiagnosticMessages::empty();
+    let cue_registry = cue_replay_registry(
+        args,
+        &cmd_config,
+        cfg,
+        &input_source,
+        &input_format,
+        &mut diag_msgs,
+    )?;
     let cue_replay = cue_registry.is_some();
     let registry_args = cmd_config.registry;
     let policy_args = cmd_config.policy;
@@ -1254,7 +1318,6 @@ pub(crate) fn command(
 
     info!("Weaver Registry Live Check");
 
-    let mut diag_msgs = DiagnosticMessages::empty();
     let mut cue_advice_snapshot = None;
     let registry = if let Some((registry, snapshot)) = cue_registry {
         if args.has_cue_live_advice() {

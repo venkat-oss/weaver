@@ -4,59 +4,10 @@ package registry
 
 import "list"
 
-#V1PreviewBodyMetadata: {
-	id:                string & !=""
-	brief?:            string
-	note?:             string
-	stability?:        #EventStability
-	requirement_level: #Requirement
-}
+#V1PreviewBodyField: #V1AuthoredEventBodyLeaf & {type: "enum" | "string" | "double"}
 
-// Bounded source grammar. "undefined" is a V1 spelling, not a coercion
-// to any or a V2 output. Its only admitted examples are authored strings.
-#V1PreviewBodyLeaf: {
-	#V1PreviewBodyMetadata
-	type!: "enum" | "string" | "double" | "int" | "undefined"
-	if type == "enum" {
-		members: [#V1PreviewEnumMember, ...#V1PreviewEnumMember]
-		examples?: (#TypedAttributeExamples & {kind: "string"}).value
-		if !list.UniqueItems([for member in members {member.id}]) {
-			error("duplicate V1 event body enum member ID")
-		}
-	}
-	if type == "string" || type == "double" || type == "int" {
-		examples?: (#TypedAttributeExamples & {kind: type}).value
-	}
-	if type == "undefined" {examples?: [string, ...string]}
-}
-#V1PreviewBodyField: #V1PreviewBodyLeaf & {type: "enum" | "string" | "double"}
-
-// Parameterized by depth, not event name; both shapes share the checked
-// metadata and leaf domain. No deeper containers have a source contract.
-#V1PreviewBodyTree: {
-	depth: int & >=1 & <=4
-	value: #V1PreviewBodyLeaf | {
-		#V1PreviewBodyMetadata
-		type!: "map" | "map[]"
-		if depth >= 4 {error("V1 event body exceeds four levels")}
-		if depth < 4 {
-			let NextDepth = depth + 1
-			let child = (#V1PreviewBodyTree & {depth: NextDepth}).value
-			fields: [child, ...child]
-			if !list.UniqueItems([for field in fields {field.id}]) {
-				error("duplicate V1 event body field ID")
-			}
-		}
-	}
-}
-#V1PreviewEnumMember: {
-	#EnumMember
-	value:        string
-	annotations?: _|_
-	deprecated?:  _|_
-}
 #V1PreviewBody: {
-	#V1PreviewBodyMetadata
+	#V1AuthoredEventBodyMetadata
 	type: "map"
 	fields: [#V1PreviewBodyField, ...#V1PreviewBodyField]
 	if !list.UniqueItems([for field in fields {field.id}]) {
@@ -85,7 +36,7 @@ import "list"
 	Label=name!: string
 	extends!:    "gen_ai.common.event.attributes"
 	deprecated!: {reason!: "uncategorized", note: string & !=""}
-	body: (#V1PreviewBodyTree & {depth: 1}).value
+	body: (#V1AuthoredEventBodyTree & {depth: 1}).value
 	if id != "event.\(Label)" || body.id != Label || body.type != "map" {
 		error("V1 GenAI event identities must match the authored event name and root map")
 	}

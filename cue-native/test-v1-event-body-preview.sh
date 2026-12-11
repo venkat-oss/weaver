@@ -85,7 +85,7 @@ with tempfile.TemporaryDirectory(prefix="weaver-v1-body-preview-") as temp:
     assert event.read_bytes() == untouched
 
     old_import = run("./cue-native/import-mixed.sh", "--with-sources", event)
-    assert old_import.returncode == 1 and not old_import.stdout and b"body: field not allowed" in old_import.stderr, old_import
+    assert old_import.returncode == 1 and not old_import.stdout and b"legacy_event_body_unrepresentable_v2" in old_import.stderr, old_import
 
     assert untouched.count(name_line) == 1
     prefix_body = untouched.replace(name_line, b"    prefix: legacy.browser.event\n")

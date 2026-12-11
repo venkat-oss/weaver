@@ -22,17 +22,26 @@ import (
 
 #SelectorExactID: string & =~"^[a-zA-Z0-9_]+([.][a-zA-Z0-9_]+)+$"
 #SelectorPattern: #SelectorExactID | (string & =~"^[a-zA-Z0-9_]+([.][a-zA-Z0-9_]+)*[.][*]$")
+#BoundedSelectorPatterns: [#SelectorPattern, ...#SelectorPattern] & list.MaxItems(16)
 #StagedSelectorsDefinition: {
 	file_format!: "definition/2"
 	imports!: {
-		metrics!: [#SelectorPattern, ...#SelectorPattern] & list.MaxItems(16)
-		spans!: [#SelectorPattern, ...#SelectorPattern] & list.MaxItems(16)
-	}
+		metrics!: #BoundedSelectorPatterns
+	} & ({
+		spans!:  #BoundedSelectorPatterns
+		events?: _|_
+	} | {
+		events!: #BoundedSelectorPatterns
+		spans?:  _|_
+	})
 }
 _stagedSelectorsDefinition: [#StagedSelectorsDefinition]
 _stagedSelectorsManifest: [#StagedSelectorsManifest]
 let authored = _stagedSelectorsManifest[0]
 let authoredImports = _stagedSelectorsDefinition[0].imports
+let importsEvents = authoredImports.events != _|_
+let spanPatterns = list.Concat([for k, v in authoredImports if k == "spans" {v}])
+let eventPatterns = list.Concat([for k, v in authoredImports if k == "events" {v}])
 _rootManifest: [{
 	file_format: "manifest/2.0"
 	schema_url:  authored.schema_url
@@ -70,13 +79,22 @@ let spanCandidates = list.SortStrings([for n, _ in {
 	for wire in directWires for row in wire.registry.spans
 	if !(#IsExcluded & {input: row}).value {(row.type): true}
 } {n}])
+let eventCandidates = list.SortStrings([for n, _ in {
+	if importsEvents {
+		for wire in directWires for row in wire.registry.events
+		if !(#IsExcluded & {input: row}).value {(row.name): true}
+	}
+} {n}])
 let metricMatches = [for p in authoredImports.metrics {(#ScopedStagedSelector & {names: metricCandidates, pattern: p}).matched}]
-let spanMatches = [for p in authoredImports.spans {(#ScopedStagedSelector & {names: spanCandidates, pattern: p}).matched}]
+let spanMatches = [for p in spanPatterns {(#ScopedStagedSelector & {names: spanCandidates, pattern: p}).matched}]
+let eventMatches = [for p in eventPatterns {(#ScopedStagedSelector & {names: eventCandidates, pattern: p}).matched}]
+let eventIDs = list.SortStrings([for name, _ in {for match in eventMatches for n in match {(n): true}} {name}])
 let metricIDs = list.SortStrings([for name, _ in {for match in metricMatches for n in match {(n): true}} {name}])
 let spanIDs = list.SortStrings([for name, _ in {for match in spanMatches for n in match {(n): true}} {name}])
 let selectorKeys = list.Concat([
 	[for metricID in metricIDs {{kind: "metric", namespace: "base", id: metricID}}],
 	[for spanID in spanIDs {{kind: "span", namespace: "base", id: spanID}}],
+	[for eventID in eventIDs {{kind: "event", namespace: "base", id: eventID}}],
 ])
 stagedDependencySymbols: selectorKeys
 
@@ -141,8 +159,8 @@ let chosenRows = [for item in staged.symbols {
 			}
 		}
 	}
-	if bind.symbol.kind == "metric" && list.SortStrings(checked.binding_order) != checked.binding_order {
-		error("staged metric publisher cannot preserve this binding order")
+	if bind.symbol.kind != "span" && list.SortStrings(checked.binding_order) != checked.binding_order {
+		error("staged \(bind.symbol.kind) publisher cannot preserve this binding order")
 	}
 	kind:                 bind.symbol.kind
 	id:                   bind.symbol.id
@@ -157,6 +175,7 @@ stagedPublicationSeed: {
 		root_manifest:   _stagedSelectorsManifest
 		root_definition: _stagedSelectorsDefinition
 		if !usesRelay {
+			if importsEvents {error("staged event selectors currently require the witnessed compatible owner relay")}
 			if list.SortStrings(_cliOwnerURLs) != list.SortStrings([for pin in authored.dependencies {pin.schema_url}]) {
 				error("staged base selectors require the exact authored provider set")
 			}
@@ -174,7 +193,11 @@ stagedPublicationSeed: {
 			route: relayProof
 			let fromOlder = [for row in chosenRows for offer in row.binding.encounters if offer.via == relayProof.old_via {row.kind}]
 			let fromNewer = [for row in chosenRows for offer in row.binding.encounters if offer.via == relayProof.new_via {row.kind}]
-			if len(fromOlder) == 0 || !list.Contains(fromNewer, "metric") || !list.Contains(fromNewer, "span") {
+			let pairedKind = {
+				if importsEvents {kind: "event"}
+				if !importsEvents {kind: "span"}
+			}.kind
+			if len(fromOlder) == 0 || !list.Contains(fromNewer, "metric") || !list.Contains(fromNewer, pairedKind) {
 				error("staged relay selectors require one upgraded old offer and both signal kinds through the relay")
 			}
 		}
@@ -188,10 +211,16 @@ stagedPublicationSeed: {
 		spans: {
 			for row in chosenRows if row.kind == "span" {(row.id): {for k, v in row if k != "kind" && k != "id" {(k): v}}}
 		}
+		if importsEvents {
+			events: {
+				for row in chosenRows if row.kind == "event" {(row.id): {for k, v in row if k != "kind" && k != "id" {(k): v}}}
+			}
+		}
 	}
 	publication: authoredPublication
 	warnings: list.Concat([
 		[for i, p in authoredImports.metrics if len(metricMatches[i]) == 0 {{UnmatchedImport: {pattern: p, signal: "metrics"}}}],
-		[for i, p in authoredImports.spans if len(spanMatches[i]) == 0 {{UnmatchedImport: {pattern: p, signal: "spans"}}}],
+		[for i, p in spanPatterns if len(spanMatches[i]) == 0 {{UnmatchedImport: {pattern: p, signal: "spans"}}}],
+		[for i, p in eventPatterns if len(eventMatches[i]) == 0 {{UnmatchedImport: {pattern: p, signal: "events"}}}],
 	])
 }

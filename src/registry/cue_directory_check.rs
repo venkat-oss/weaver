@@ -63,7 +63,7 @@ pub(super) fn snapshot_local_for_stats(
     snapshot_local_with_policy(path, true, None, projections, Some("local CUE stats"))
 }
 
-fn snapshot_local_with_policy(
+pub(super) fn snapshot_local_with_policy(
     path: &Path,
     require_manifest: bool,
     authoring_policy: Option<&Path>,

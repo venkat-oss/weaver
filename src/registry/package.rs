@@ -72,8 +72,8 @@ pub struct RegistryPackageArgs {
     staged_span_request: Option<PathBuf>,
 
     /// Publish one exact metric and span from a local authored staged diamond.
-    /// Shares the staged artifact request format and requires V2 and policy skipping.
-    #[arg(long, conflicts_with_all = ["registry", "cue_file", "cue_policy_file", "staged_metric_request", "staged_span_request", "cue_v1_directory"])]
+    /// Requires V2, CUE on PATH, and either policy skipping or --cue-policy-file.
+    #[arg(long, conflicts_with_all = ["registry", "cue_file", "staged_metric_request", "staged_span_request", "cue_v1_directory"])]
     #[config]
     staged_paired_request: Option<PathBuf>,
 
@@ -317,7 +317,7 @@ pub(crate) fn command(
         ));
     }
     if let Some((request, kind)) = staged {
-        // Only exact staged metric and span lanes accept an explicit standalone policy.
+        // Only exact named staged publication accepts an explicit standalone policy.
         // Existing config-based skip behavior is preserved. A config-only
         // policy path cannot silently opt a staged request in.
         let policy = args.cue_policy_file.as_deref();
@@ -326,7 +326,9 @@ pub(crate) fn command(
             || (policy.is_some()
                 && !matches!(
                     kind,
-                    StagedPublicationKind::Metric | StagedPublicationKind::Span
+                    StagedPublicationKind::Metric
+                        | StagedPublicationKind::Span
+                        | StagedPublicationKind::Paired
                 ))
             || args.registry.registry.is_some()
             || cfg.is_some_and(|c| c.registry.path.is_some())
@@ -336,7 +338,7 @@ pub(crate) fn command(
             || unsupported_local_options()
         {
             return Err(cue_error(
-                "staged publication requires --skip-policies, or an explicit --cue-policy-file for a staged metric or span (not both); other registry, resolution, and policy inputs are unsupported",
+                "staged publication requires --skip-policies, or an explicit --cue-policy-file for a staged metric, span, or pair (not both); other registry, resolution, and policy inputs are unsupported",
             ));
         }
         let uri = publication_uri(&resolved_registry_uri)?;

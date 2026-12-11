@@ -49,3 +49,9 @@ stats and CUE policy examples show real alternatives; they are not substitutes
 for arbitrary templates, queries, or policies. The stock-only scenario only
 checks that the original workflows actually exercise the pinned executable;
 it does not qualify any compiled profile or claim migration parity.
+
+A separate real baseline comparison now has a documented replacement:
+[Native stable metric binding comparison](STABLE-METRIC-BINDING-COMPARISON.md)
+mirrors Weaver's upstream custom Rego example rather than the synthetic
+publication freeze in this matrix. It does not affect the no-Regorus
+refusal of arbitrary Rego files.

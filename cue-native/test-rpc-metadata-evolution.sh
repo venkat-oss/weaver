@@ -143,6 +143,7 @@ with TemporaryDirectory(prefix="weaver-rpc-evolution-") as scratch:
     ]
     bounded = migration(row(old[0]))
     for wrong in (
+        migration(row(old[0]), version="head"),
         {**bounded, "trace_id": "out of projection"},
         {**bounded, "value": {**bounded["value"], "trace_id": "out of projection"}},
         migration({**row(old[0]), "provenance": "out of projection"}),

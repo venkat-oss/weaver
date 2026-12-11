@@ -12,7 +12,7 @@ their semantic-convention decisions to CUE where they actually consume them.
 | `weaver` | Rust host | Keep CLI parsing and configuration plumbing; audit defaults and diagnostics after cutover. |
 | `weaver registry` | Rust host | Keep dispatch; remove alternate execution paths only once their workflows have replacements. |
 | `weaver registry check` | Partial | CUE v2 check and scoped policy, including span removals and retained stable span compatibility, scoped metric naming, and previously stable metric unit/instrument, non-opt-in binding additions, stable local attribute type changes, and event binding/disappearance/stability checks against a separate CUE baseline. Broader comparisons and policy coverage remain. |
-| `weaver registry generate` | Partial | Bounded CUE targets render pinned stock Markdown trees. `multi-upstream` preserves three exact direct owner pins. Local CUE packages support typed optional attribute output a two-file conditional Markdown contract, and a bounded text/acronym projection with explicit parameter precedence. Arbitrary dependency graphs, richer namespace pages, and general template compatibility remain. |
+| `weaver registry generate` | Partial | Bounded CUE targets render pinned stock Markdown trees. `multi-upstream` preserves three exact direct owner pins. Local CUE packages support typed optional attribute output, a two-file conditional Markdown contract, a bounded text/acronym projection with explicit parameter precedence, and [grouped local metric output](LOCAL-METRIC-TREE.md). These are separate typed targets; they do not run stock templates. Arbitrary dependency graphs, richer namespace pages, and general template compatibility remain. |
 | `weaver registry resolve` | Deprecated; scoped CUE compatibility | Materialized v2 browse/export view for a dependency-free CUE registry, using built-in YAML, JSON, JSONL, or mute. Reports policy failures before writing. The engine-free profile keeps stock structured V1/V2 stdout and files and rejects other formats before registry discovery; it does not discover or invoke templates. Prefer `registry package` for distribution. |
 | `weaver registry search` | Deprecated; scoped CUE compatibility | Literal case-sensitive search of sorted unique local attribute keys from the canonical CUE registry. The v1 interactive path remains; dependency catalog and full signal search are out of scope. |
 | `weaver registry stats` | Partial | CUE v2 metric, span, and event fixtures across output formats. Engine-free legacy V1/V2 supports built-in JSON, YAML, JSONL, mute, and CUE text rendering over typed compatibility stats. Explicit `--cue-local-directory --v2 -r DIR --format json` instead loads a flat local V2 YAML directory through the shared CUE snapshot. The name-list ordering is normalized for the stock parity test. That route is stdout-only and rejects policy and template overrides; ordinary YAML and arbitrary stats templates are not migrated by it. |
@@ -114,8 +114,11 @@ including an owner-qualified same-ID alias. This receipt does not enable an
 event publisher or expand the mixed selector.
 
 The [V1 body preview](V1-EVENT-BODY-PREVIEW.md) retains ordered Browser or
-GenAI event authoring and points to fields that V2 cannot represent. It
-refuses publication; the preview is not an inverse. The separate
+GenAI event authoring and points to fields that V2 cannot represent. A
+narrower preview allowlist is intentional: the explicit mixed importer and
+V1 directory staging can refuse other typed V1 event bodies without being
+able to preview them. Retaining the source is not a reverse mapping from V2.
+The separate
 [RPC metadata migration](RPC-METADATA-EVOLUTION.md) declares a specific
 forward-only data mapping. It does not grant rollback or Rust CLI support.
 
@@ -130,8 +133,13 @@ including the `entity.` prefix. Attribute names and requirement levels do not
 imply identity. `mixedImportDiagnostics` reports the demotion code, group ID,
 and input path; this ingest sidecar is not stock's rendered warning or a
 catalog provenance field. Use `--with-sources` to retain authored V1 roles
-and distinguish omission from explicit authorship. Associations to demoted
-groups and colliding normalized group IDs are rejected, not silently repaired.
+and distinguish omission from explicit authorship. In the scoped definition
+of obsoleted, roleless `entity.otel.scope`, the generated public group matches
+stock's decoded V2 package; preserving the original entity declaration and
+absent-versus-explicit deprecation note requires the authored sidecar.
+Wire-only V1 directory publication refuses that conversion. Package readback
+alone is not an authored round trip. Associations to demoted groups and
+colliding normalized group IDs are rejected, not silently repaired.
 This slice does not admit inline entity definitions or V1 entity refinements;
 it does not weaken the V2 identity requirement.
 The original CICD and error registries plus CICD span definitions package
