@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Fail-closed local V2 directory adapter for builds without Rego.
+//! Fail-closed local V2 directory source adapter.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,7 +14,24 @@ const MAX_DEFINITIONS: usize = 32;
 
 /// Consume a flat directory in which every entry is accounted for. Never open
 /// a registry archive, use an external resolver, or fall back to Rego here.
-pub(super) fn check(path: &Path) -> Result<Option<DiagnosticMessages>, DiagnosticMessages> {
+pub(super) fn check(
+    path: &Path,
+    authoring_policy: Option<&Path>,
+) -> Result<Option<DiagnosticMessages>, DiagnosticMessages> {
+    let (registry, mut warnings) = snapshot_local(path, false, authoring_policy, &[])?;
+    if let Some(extra) = registry.validate()? {
+        warnings.extend(extra);
+    }
+    Ok(Some(warnings))
+}
+
+/// Snapshot and type-check a flat local V2 input without publishing artifacts.
+pub(super) fn snapshot_local(
+    path: &Path,
+    require_manifest: bool,
+    authoring_policy: Option<&Path>,
+    projections: &[(&str, &str)],
+) -> Result<(CueRegistry, DiagnosticMessages), DiagnosticMessages> {
     let mut models = Vec::new();
     let mut manifest = None;
     let mut policy = None;
@@ -40,10 +57,15 @@ pub(super) fn check(path: &Path) -> Result<Option<DiagnosticMessages>, Diagnosti
             Some(SOURCE_POLICY) => &mut policy,
             Some("manifest.yaml" | "manifest.yml") => &mut manifest,
             Some(name) if name.ends_with(".rego") => {
+                if require_manifest {
+                    return Err(
+                        crate::weaver::Error::from(weaver_checker::Error::RegoUnavailable).into(),
+                    );
+                }
                 return Err(cue_error(format!(
                     "directory check cannot evaluate a legacy Rego policy: {}",
                     candidate.display()
-                )))
+                )));
             }
             Some(name) if name.ends_with(".yaml") || name.ends_with(".yml") => {
                 models.push((name.to_owned(), candidate));
@@ -67,6 +89,12 @@ pub(super) fn check(path: &Path) -> Result<Option<DiagnosticMessages>, Diagnosti
             "directory check requires 1 to {MAX_DEFINITIONS} authored V2 definition files"
         )));
     }
+    if require_manifest && manifest.is_none() {
+        return Err(super::Error::PackagingRequiresManifest {
+            registry: path.display().to_string(),
+        }
+        .into());
+    }
     let stage = tempfile::tempdir().map_err(cue_error)?;
     let temp = stage.path();
     let mut inputs = Vec::with_capacity(models.len() + usize::from(manifest.is_some()));
@@ -87,28 +115,28 @@ pub(super) fn check(path: &Path) -> Result<Option<DiagnosticMessages>, Diagnosti
             &["_directoryManifests"],
         )?);
     }
+    if let Some(authoring_policy) = authoring_policy {
+        super::cue_authoring_policy::check(temp, &inputs, path, authoring_policy)?;
+    }
     let data_policy = policy
         .as_deref()
         .map(|file| isolate_policy(temp, file))
         .transpose()?;
-    let mut registry = CueRegistry::snapshot(
-        &inputs,
-        data_policy.as_deref(),
-        &[
-            (
-                "import_v2.cue",
-                include_str!("../../cue-native/import-v2.cue"),
-            ),
-            (
-                "directory_check.cue",
-                include_str!("../../cue-native/directory-check.cue"),
-            ),
-        ],
-    )?;
+    let mut contract = vec![
+        (
+            "import_v2.cue",
+            include_str!("../../cue-native/import-v2.cue"),
+        ),
+        (
+            "directory_check.cue",
+            include_str!("../../cue-native/directory-check.cue"),
+        ),
+    ];
+    contract.extend_from_slice(projections);
+    let mut registry = CueRegistry::snapshot(&inputs, data_policy.as_deref(), &contract)?;
     if let Some(policy) = policy {
         registry.set_policy_provenance(policy);
     }
-    let extra = registry.validate()?;
     // Keep the stock warning and its authored path on successful V2 loads.
     let mut warnings = DiagnosticMessages::empty();
     for (_, model) in models {
@@ -121,10 +149,7 @@ pub(super) fn check(path: &Path) -> Result<Option<DiagnosticMessages>, Diagnosti
             ),
         ));
     }
-    if let Some(extra) = extra {
-        warnings.extend(extra);
-    }
-    Ok(Some(warnings))
+    Ok((registry, warnings))
 }
 
 fn decode_yaml(
@@ -189,7 +214,11 @@ fn isolate_policy(temp: &Path, policy: &Path) -> Result<PathBuf, DiagnosticMessa
     Ok(output)
 }
 
-fn run(temp: &Path, command: &mut Command, what: &str) -> Result<Vec<u8>, DiagnosticMessages> {
+pub(super) fn run(
+    temp: &Path,
+    command: &mut Command,
+    what: &str,
+) -> Result<Vec<u8>, DiagnosticMessages> {
     let process = command
         .current_dir(temp)
         .env("CUE_REGISTRY", "none")

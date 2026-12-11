@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Install an offline Weaver/CUE pair into a new dedicated Linux directory."""
+"""Install a native Weaver/CUE pair or stage a static Linux target pair offline."""
 
 import argparse
 import ctypes
@@ -43,7 +43,7 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def verify_elf(path, machine):
+def verify_elf(path, machine, *, static=False):
     with path.open("rb") as stream:
         header = stream.read(64)
     if len(header) != 64 or header[:7] != b"\x7fELF\x02\x01\x01":
@@ -51,6 +51,54 @@ def verify_elf(path, machine):
     kind, actual = struct.unpack_from("<HH", header, 16)
     if kind not in (2, 3) or actual != machine:
         raise ValueError(f"{path.name}: wrong ELF type or machine ({kind}, {actual}); expected machine {machine}")
+    if static:
+        verify_static_segments(path, header)
+
+
+def verify_static_segments(path, header):
+    """Reject runtime linker dependencies without executing the target."""
+    version, entry, phoff = struct.unpack_from("<IQQ", header, 20)
+    ehsize, phsize, phnum = struct.unpack_from("<HHH", header, 52)
+    with path.open("rb") as stream:
+        size = os.fstat(stream.fileno()).st_size
+        if (version != 1 or ehsize != 64 or phsize != 56 or not 0 < phnum < 65535
+                or phoff < ehsize or phoff + phsize * phnum > size):
+            raise ValueError(f"{path.name}: invalid ELF program header table")
+        stream.seek(phoff)
+        segments = list(struct.iter_unpack("<IIQQQQQQ", stream.read(phsize * phnum)))
+        dynamic = []
+        has_entry = False
+        for kind, flags, offset, address, _, filesz, memsz, _ in segments:
+            if offset + filesz > size:
+                raise ValueError(f"{path.name}: ELF segment exceeds file size")
+            if kind == 3:  # PT_INTERP
+                raise ValueError(f"{path.name}: static target rejects PT_INTERP")
+            if kind == 2:  # PT_DYNAMIC (including static PIE)
+                dynamic.append((offset, filesz))
+            if kind == 1 and flags & 1 and address <= entry < address + filesz <= address + memsz:
+                has_entry = True
+        if not has_entry or len(dynamic) > 1:
+            raise ValueError(f"{path.name}: invalid ELF entry point or dynamic segment count")
+        for offset, filesz in dynamic:
+            if not filesz or filesz % 16:
+                raise ValueError(f"{path.name}: invalid ELF dynamic segment size")
+            stream.seek(offset)
+            for _ in range(filesz // 16):
+                tag, _ = struct.unpack("<qQ", stream.read(16))
+                if tag == 1:  # DT_NEEDED
+                    raise ValueError(f"{path.name}: static target rejects DT_NEEDED")
+                if tag == 0:  # DT_NULL
+                    break
+            else:
+                raise ValueError(f"{path.name}: unterminated ELF dynamic segment")
+
+
+def copy_regular_member(tar, name, output):
+    members = [m for m in tar.getmembers() if m.name in (name, f"./{name}")]
+    if len(members) != 1 or not members[0].isfile():
+        raise ValueError(f"expected exactly one regular {name} in the publisher archive")
+    with tar.extractfile(members[0]) as source, output.open("xb") as destination:
+        shutil.copyfileobj(source, destination)
 
 
 def publish(staged, destination):
@@ -72,7 +120,9 @@ def publish(staged, destination):
 
 def install(args):
     host_arch, machine, cue_archive_digest = TARGETS[args.target]
-    if platform.system() != "Linux" or platform.machine() != host_arch:
+    if platform.system() != "Linux":
+        raise ValueError("staging requires a Linux host for atomic no-replace publication")
+    if not args.stage_static_musl and platform.machine() != host_arch:
         raise ValueError(f"installation requires a native linux/{args.target} host")
     destination = args.destination
     if destination.name in ("", ".", ".."):
@@ -91,18 +141,21 @@ def install(args):
         shutil.copyfile(args.weaver, weaver)
         if digest(weaver) != args.weaver_sha256:
             raise ValueError("Weaver SHA-256 mismatch")
-        verify_elf(weaver, machine)
+        verify_elf(weaver, machine, static=args.stage_static_musl)
         archive = scratch / "cue.tar.gz"
         shutil.copyfile(args.cue_archive, archive)
         if digest(archive) != cue_archive_digest:
             raise ValueError(f"CUE publisher archive SHA-256 mismatch for linux/{args.target}")
         with tarfile.open(archive, "r:gz") as tar:
-            members = [m for m in tar if m.name in ("cue", "./cue")]
-            if len(members) != 1 or not members[0].isfile():
-                raise ValueError("expected exactly one regular CUE executable in the publisher archive")
-            with tar.extractfile(members[0]) as source, cue.open("xb") as output:
-                shutil.copyfileobj(source, output)
-        verify_elf(cue, machine)
+            copy_regular_member(tar, "cue", cue)
+            if args.stage_static_musl:
+                licenses = staged / "licenses"
+                licenses.mkdir()
+                copy_regular_member(tar, "LICENSE", licenses / "cue.txt")
+                shutil.copyfile(args.weaver_license, licenses / "weaver.txt")
+                if not (licenses / "weaver.txt").stat().st_size:
+                    raise ValueError("Weaver license file is empty")
+        verify_elf(cue, machine, static=args.stage_static_musl)
         launcher = staged / "weaver"
         launcher.write_bytes(LAUNCHER)
         for executable in (launcher, weaver, cue):
@@ -117,6 +170,13 @@ def install(args):
             "weaverSha256": args.weaver_sha256,
             "launcherSha256": digest(launcher),
         }
+        if args.stage_static_musl:
+            receipt["format"] = "weaver-static-linux-pair/v1"
+            receipt["weaverElf"] = "static-no-interp-or-needed"
+            receipt["cueElf"] = "static-no-interp-or-needed"
+            receipt["licenseSha256"] = {
+                name: digest(licenses / f"{name}.txt") for name in ("cue", "weaver")
+            }
         (staged / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
         publish(staged, destination)
     print(destination / "weaver")
@@ -128,10 +188,15 @@ def main():
     parser.add_argument("--weaver", required=True, type=Path, help="trusted candidate ELF (not an archive)")
     parser.add_argument("--weaver-sha256", required=True, help="expected digest from your trusted build record")
     parser.add_argument("--cue-archive", required=True, type=Path, help=f"CUE {CUE_RELEASE} Linux release tar.gz")
+    parser.add_argument("--stage-static-musl", action="store_true",
+                        help="stage a static Linux artifact for the given target, without executing it")
+    parser.add_argument("--weaver-license", type=Path, help="license shipped with the Weaver executable")
     parser.add_argument("destination", type=Path, help="new directory; parent must already exist")
     args = parser.parse_args()
     if not re.fullmatch("[a-f0-9]{64}", args.weaver_sha256):
         parser.error("--weaver-sha256 must contain exactly 64 lowercase hex digits")
+    if args.stage_static_musl != (args.weaver_license is not None):
+        parser.error("--stage-static-musl and --weaver-license must be supplied together")
     try:
         install(args)
     except (OSError, ValueError, tarfile.TarError) as error:

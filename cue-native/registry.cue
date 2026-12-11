@@ -1999,7 +1999,10 @@ _renameExternalMetrics: {
 						requirement_level: *"recommended" | #Requirement
 						for field, val in item if field != "ref" && field != "sampling_relevant" {(field): val}
 					}
-					(#ResolveAttribute & {base: _effectiveAttributes[attrKey], key: attrKey, ref: binding}).value
+					// Snapshot the already typed base before binding it again for
+					// each use of a shared group. This retains exact CUE values.
+					let sourceBase = json.Unmarshal(json.Marshal(_effectiveAttributes[attrKey]))
+					(#ResolveAttribute & {base: sourceBase, key: attrKey, ref: binding}).value
 					for field, val in item if field == "sampling_relevant" {(field): val}
 				}
 			}
@@ -2359,7 +2362,10 @@ _semanticSpans: {
 						selfExcluded: (#IsExcluded & {input: span}).value
 						entries: span.attribute_entries
 					}).result
-					(#BindGroupUse & {references: expansion.rows, consumer: spanType}).value
+					// Materialize typed expansion rows before binding so repeated
+					// parent/refinement reads do not re-expand each origin.
+					let rows = json.Unmarshal(json.Marshal(expansion.rows))
+					(#BindGroupUse & {references: rows, consumer: spanType}).value
 				}
 				for attributeKey, use in span.attributes {
 					(attributeKey): {

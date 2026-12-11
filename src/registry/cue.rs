@@ -363,7 +363,6 @@ impl CueRegistry {
         Ok(())
     }
 
-    #[cfg(not(feature = "legacy-rego"))]
     pub(super) fn set_policy_provenance(&mut self, path: PathBuf) {
         self.policy = Some(path);
     }

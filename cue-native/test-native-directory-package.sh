@@ -1,0 +1,173 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+set -eu
+cd "$(dirname "$0")/.."
+stock=$(realpath "$(command -v "${WEAVER:-weaver}")")
+candidate=$(realpath "${WEAVER_CLI:-target/debug/weaver}")
+exec python3 - "$stock" "$candidate" "${1:-}" <<'PY'
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+stock, candidate = map(Path, sys.argv[1:3])
+engine_free = sys.argv[3] == "--engine-free"
+assert sys.argv[3] in ("", "--engine-free")
+assert subprocess.check_output([stock, "--version"]) == b"weaver 0.29.0\n"
+cue = os.environ.get("CUE", "cue")
+repo = Path.cwd()
+authored = (repo / "tests/v2_check_before_resolution/test.yaml").read_bytes()
+assert hashlib.sha256(authored).hexdigest() == "dd10eace08cc7ae4cefa6e675300bcaca249b0025a42a6417b89f10f059a0748"
+definitions, marker, references = authored.partition(b"attribute_groups:\n")
+assert marker and references
+header = b"file_format: definition/2\n"
+owner = "https://example.test/directory/1.0.0"
+manifest = f"file_format: definition_manifest/2.0\nschema_url: {owner}\ndescription: Authored across two files.\n"
+
+with tempfile.TemporaryDirectory(prefix="directory-publication-") as temporary:
+    work = Path(temporary)
+    config = work / "empty.toml"
+    config.touch()
+    env = {**os.environ, "NO_COLOR": "1"}
+
+    def create(name, stability=None):
+        source = work / name
+        source.mkdir()
+        (source / "z-attributes.yaml").write_bytes(definitions)
+        (source / "a uses.yml").write_bytes(header + marker + references)
+        (source / "manifest.yaml").write_text(
+            manifest + (f"stability: {stability}\n" if stability else ""))
+        return source
+
+    def invoke(binary, source, output, *args, environment=env):
+        result = subprocess.run(
+            [binary, "--quiet", "--config", config, "registry", "package", "--v2",
+             "-r", source, "--diagnostic-format", "json", "--resolved-registry-uri",
+             "resolved.yaml", "-o", output, *args], cwd=work, env=environment,
+            capture_output=True, timeout=60)
+        assert not result.stdout, result
+        return result
+
+    def load(file):
+        return json.loads(subprocess.check_output([cue, "export", file], timeout=30))
+
+    def inspect(folder):
+        assert {item.name for item in folder.iterdir()} == {"manifest.yaml", "resolved.yaml"}
+        return tuple(load(folder / name) for name in ("manifest.yaml", "resolved.yaml"))
+
+    def warning_key(record):
+        return record["error"]["FailToResolveDefinition"]["UnstableFileFormat"]["provenance"]
+
+    def refusal(source, output, message, *args, environment=env, violation=None):
+        before = {p.name: (p.read_bytes(), p.stat().st_ino, p.stat().st_mtime_ns)
+                  for p in output.iterdir()} if output.is_dir() else None
+        result = invoke(candidate, source, output, *args, environment=environment)
+        assert result.returncode == 1, result
+        diagnostics = json.loads(result.stderr)
+        if violation:
+            assert any(row["error"].get("violation", {}).get("id") == violation
+                       and row["error"]["provenance"] == str(source / "registry-policy.cue")
+                       for row in diagnostics), diagnostics
+        else:
+            assert any(message in row["diagnostic"]["message"] for row in diagnostics), diagnostics
+        if before is None:
+            assert not output.exists() and not output.is_symlink()
+        else:
+            assert before == {p.name: (p.read_bytes(), p.stat().st_ino, p.stat().st_mtime_ns)
+                              for p in output.iterdir()}
+
+    for stability in (None, "stable", "development"):
+        label = stability or "omitted"
+        source = create(label, stability)
+        expected, actual = work / f"{label}-stock", work / f"{label}-candidate"
+        stock_result = invoke(stock, source, expected)
+        actual_result = invoke(candidate, source, actual)
+        assert stock_result.returncode == actual_result.returncode == 0, (stock_result, actual_result)
+        assert inspect(actual) == inspect(expected), (inspect(actual), inspect(expected))
+        assert inspect(actual)[0]["stability"] == (stability or "development")
+        warnings = sorted(json.loads(stock_result.stderr), key=warning_key)
+        assert len(warnings) == 2
+        reported = json.loads(actual_result.stderr)
+        assert sorted(reported, key=warning_key) == warnings
+        if engine_free:
+            assert reported == warnings
+            refusal(source, actual, "Failed to write output file")
+
+    # A separately authored stock consumer resolves the CUE package by owner.
+    consumer = work / "consumer"
+    consumer.mkdir()
+    (consumer / "manifest.yaml").write_text(
+        f"file_format: definition_manifest/2.0\nschema_url: https://example.test/consumer/1.0.0\n"
+        f"dependencies:\n  - schema_url: {owner}\n    registry_path: '{work / 'stable-candidate'}'\n")
+    (consumer / "model.yaml").write_text(
+        header.decode() + "metrics:\n  - name: app.requests\n    brief: App requests.\n"
+        "    instrument: counter\n    unit: 1\n    stability: stable\n"
+        "    requirement_level: recommended\n    attributes:\n      - ref: my.attr\n"
+        "        requirement_level: required\n")
+    model = consumer / "model.yaml"
+    model.write_text(model.read_text().replace("unit: 1", 'unit: "1"'))
+    downstream = work / "downstream"
+    result = invoke(stock, consumer, downstream)
+    assert result.returncode == 0, result
+    _, resolved = inspect(downstream)
+    assert resolved["dependencies"] == [owner]
+    metric, = resolved["registry"]["metrics"]
+    bound, = metric["attributes"]
+    assert resolved["attribute_catalog"][bound["base"]]["key"] == "my.attr"
+
+    if not engine_free:
+        print("Ordinary directory package preserves the default stock path.")
+        sys.exit(0)
+
+    output = work / "should-not-exist"
+    plain = create("guards", "stable")
+    staged_manifest = plain / "manifest.yaml"
+    original_manifest = staged_manifest.read_bytes()
+    staged_manifest.unlink()
+    refusal(plain, output, "manifest")
+    staged_manifest.write_bytes(original_manifest.replace(
+        b"definition_manifest/2.0", b"manifest/2.0") + b"resolved_registry_uri: prior.yaml\n")
+    refusal(plain, output, "file_format")
+    staged_manifest.write_bytes(original_manifest + b"dependencies: [{schema_url: https://dep.test/1.0.0}]\n")
+    refusal(plain, output, "dependencies")
+    staged_manifest.write_bytes(original_manifest)
+    (plain / "manifest.yml").write_bytes(original_manifest)
+    refusal(plain, output, "at most one manifest")
+    (plain / "manifest.yml").unlink()
+
+    (plain / "README.md").write_text("unaudited")
+    refusal(plain, output, "unsupported local directory")
+    (plain / "README.md").unlink()
+    (plain / "alias.yaml").symlink_to(plain / "z-attributes.yaml")
+    refusal(plain, output, "requires regular files")
+    (plain / "alias.yaml").unlink()
+    refusal(plain, output, "does not accept", "--follow-symlinks")
+    refusal(plain, output, "could not decode", environment={**env, "PATH": "/no-cue-in-this-test"})
+    (plain / "dup.yaml").write_bytes(definitions)
+    refusal(plain, output, "_attributeKeys")
+    (plain / "dup.yaml").unlink()
+    (plain / "invalid.yaml").write_bytes(header + b"\n---\n" + header)
+    refusal(plain, output, "invalid.yaml")
+    (plain / "invalid.yaml").unlink()
+
+    local_policy = plain / "registry-policy.cue"
+    local_policy.write_text("package rules\npackagePolicy: metric_brief_period: true\n")
+    accepted = work / "policy-accepted"
+    result = invoke(candidate, plain, accepted)
+    assert result.returncode == 0 and inspect(accepted) == inspect(work / "stable-candidate"), result
+    (plain / "a uses.yml").write_bytes(
+        header + marker + references.replace(b"A count of something.", b"A count of something"))
+    refusal(plain, output, "", violation="naming_convention_metric_brief_period")
+    refusal(plain, accepted, "", violation="naming_convention_metric_brief_period")
+    result = invoke(candidate, plain, output, "--skip-policies")
+    assert result.returncode == 0, result
+    assert inspect(output)[0]["schema_url"] == owner
+    shutil.rmtree(output)
+    local_policy.write_text("package rules\npackagePolicy: unrecognized: true\n")
+    refusal(plain, output, "unrecognized")
+    print("Engine-free directory package: stock parity/readback, native policy, and no-write guards.")
+PY

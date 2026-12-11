@@ -17,7 +17,7 @@ cfg="$module/before-resolution-policy-config.cue"
 "$cue" export "$cfg" "$2" -e 'beforeResolutionPolicy & #BeforeResolutionPolicy' >"$tmp/policy.json"
 "$cue" import -p registry --list -l _beforeResolutionRawDocuments: "yaml:" "$1" -o "$tmp/authoring.cue"
 set -- "$module/registry.cue" "$module/import-v2.cue" "$cfg" \
-    "$module/before-resolution-policy.cue" "$tmp/authoring.cue" "$tmp/policy.json" \
+    "$module/before-resolution-rule.cue" "$module/before-resolution-policy.cue" "$tmp/authoring.cue" "$tmp/policy.json" \
     -l _beforeResolutionConfig:
 # Force validation of every declaration even if the policy examines only
 # metrics. Discard this typed view rather than feed defaults back to ingress.

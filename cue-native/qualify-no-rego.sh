@@ -97,11 +97,11 @@ with tempfile.TemporaryDirectory(prefix="weaver-no-rego-") as tmp:
     assert diff.returncode == 0, diff
     assert isinstance(json.loads(diff.stdout), dict), diff
 
-    # Registry policy rejection must happen before opening even a missing source.
-    # The existing and absent destinations separately cover overwrite/create.
+    # An explicit legacy policy must fail before opening even a missing source.
+    # A local directory containing a Rego policy must separately refuse.
     for source in (registry, root / "missing-registry"):
-        denied(cmd(restricted, "registry package", *pack, "-r", source, "-o", output),
-               unavailable=True)
+        denied(cmd(restricted, "registry package", *pack, "-r", source, "-o", output,
+                   "--policy", registry / "guard.rego"), unavailable=True)
         assert not output.exists()
     output.mkdir()
     sentinel = b"previously verified artifact\n"

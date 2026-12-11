@@ -34,3 +34,22 @@ This narrow command does not install a default policy, replace post-resolution
 policy, execute or translate Rego, alter `weaver registry check`, or accept a
 directory or imported dependency graph. Its scope is not a claim of stock
 before-resolution parity.
+
+## Run the same rules in Weaver
+
+```sh
+weaver registry check -r ./model --cue-authoring-policy-file ./authoring-policy.cue
+```
+
+The flag opts into the CUE route in either build profile. Use a regular policy
+file outside the flat model directory. The checker can read 1–32 V2 YAML
+definitions and an optional dependency-free V2 manifest. A denial identifies
+the authored file and its source-list position, without materializing the
+registry. If the authored check passes, the same decoded files go through
+canonical validation, then the optional `registry-policy.cue` in the model
+directory. This later policy sees the resolved registry, not authored omissions.
+
+The option does not accept legacy Rego, skipped policies, remote inputs,
+baselines, or resolution/policy overrides. Ordinary checks without the flag
+are unchanged. This authored phase is a new CUE capability, not a port of
+stock V2 behavior; stock does not evaluate V2 before-resolution Rego rules.

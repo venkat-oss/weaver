@@ -8,7 +8,7 @@ use crate::weaver::WeaverEngine;
 use crate::{DiagnosticArgs, ExitDirectives};
 use clap::Args;
 use log::info;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use weaver_common::diagnostic::DiagnosticMessages;
 use weaver_common::vdir::{VirtualDirectoryLoader, VirtualDirectoryPath};
 use weaver_config::{WeaverCommand, WeaverConfig};
@@ -36,6 +36,10 @@ pub struct RegistryCheckArgs {
     /// Check enum member collisions in one authored V2 enum-only YAML definition.
     #[arg(long, conflicts_with_all = ["registry", "baseline_registry", "cue_file", "cue_policy_file", "cue_baseline_file"])]
     cue_authoring_enum_file: Option<PathBuf>,
+
+    /// CUE policy to enforce on raw definitions in a flat local V2 registry.
+    #[arg(long, conflicts_with_all = ["baseline_registry", "cue_file", "cue_authoring_enum_file", "cue_policy_file", "cue_baseline_file"])]
+    cue_authoring_policy_file: Option<PathBuf>,
 
     /// Separate baseline CUE registry source for span removal checks.
     #[arg(long, conflicts_with = "baseline_registry")]
@@ -65,6 +69,37 @@ pub(crate) fn command(
     vdir_loader: &VirtualDirectoryLoader,
 ) -> Result<ExitDirectives, DiagnosticMessages> {
     let cmd_config = load_config(args, cfg)?;
+    if let Some(policy) = &args.cue_authoring_policy_file {
+        let VirtualDirectoryPath::LocalFolder { path } = &cmd_config.registry.registry else {
+            return Err(cue_error(
+                "CUE authoring policy requires a flat local V2 registry directory",
+            ));
+        };
+        if cmd_config.config.cue_file.is_some()
+            || cmd_config.config.cue_baseline_file.is_some()
+            || cmd_config.config.cue_policy_file.is_some()
+            || cmd_config.policy.skip_policies
+            || args.policy.policies.is_some()
+            || !cmd_config.policy.policies.is_empty()
+            || unsupported_directory_options(
+                &args.registry,
+                &args.policy,
+                &cmd_config.registry,
+                &cmd_config.policy,
+                &cmd_config.resolve,
+                cfg,
+            )
+        {
+            return Err(cue_error(
+                "CUE authoring policy does not accept these registry, resolution, or policy options",
+            ));
+        }
+        let warnings = super::cue_directory_check::check(Path::new(path), Some(policy))?;
+        return Ok(ExitDirectives {
+            exit_code: 0,
+            warnings,
+        });
+    }
     if let Some(path) = &args.cue_authoring_enum_file {
         if cmd_config.config.cue_file.is_some()
             || cmd_config.config.cue_policy_file.is_some()
@@ -141,33 +176,23 @@ pub(crate) fn command(
         && args.baseline_registry.is_none()
         && cmd_config.policy.policies.is_empty()
     {
-        use std::path::Path;
         use VirtualDirectoryPath::LocalFolder;
 
         if !weaver_checker::REGO_AVAILABLE {
             if let LocalFolder { path } = &cmd_config.registry.registry {
-                if cmd_config.registry.follow_symlinks
-                    || cmd_config.registry.include_unreferenced
-                    || cmd_config.policy.display_policy_coverage
-                    || args.policy.policy_timeout.is_some()
-                    || !cmd_config.policy.finding_filters.is_empty()
-                    || !cmd_config.resolve.schema_url_overrides.is_empty()
-                    || cfg.is_some_and(|cfg| {
-                        cfg.policy.paths.is_some()
-                            || cfg.policy.timeout.is_some()
-                            || cfg.policy.finding_filters.is_some()
-                    })
-                    || args
-                        .registry
-                        .v2
-                        .or_else(|| cfg.and_then(|cfg| cfg.registry.v2))
-                        == Some(false)
-                {
+                if unsupported_directory_options(
+                    &args.registry,
+                    &args.policy,
+                    &cmd_config.registry,
+                    &cmd_config.policy,
+                    &cmd_config.resolve,
+                    cfg,
+                ) {
                     return Err(cue_error(
                         "local V2 directory check does not accept these registry, resolution, or policy options",
                     ));
                 }
-                let warnings = crate::registry::cue_directory_check::check(Path::new(path))?;
+                let warnings = crate::registry::cue_directory_check::check(Path::new(path), None)?;
                 return Ok(ExitDirectives {
                     exit_code: 0,
                     warnings,
@@ -212,6 +237,31 @@ pub(crate) fn command(
         exit_code: 0,
         warnings: None,
     })
+}
+
+fn unsupported_directory_options(
+    registry_args: &RegistryArgs,
+    policy_args: &PolicyArgs,
+    registry: &weaver_config::EffectiveRegistryConfig,
+    policy: &weaver_config::EffectivePolicyConfig,
+    resolve: &weaver_config::EffectiveResolveConfig,
+    cfg: Option<&WeaverConfig>,
+) -> bool {
+    registry.follow_symlinks
+        || registry.include_unreferenced
+        || policy.display_policy_coverage
+        || policy_args.policy_timeout.is_some()
+        || !policy.finding_filters.is_empty()
+        || !resolve.schema_url_overrides.is_empty()
+        || cfg.is_some_and(|cfg| {
+            cfg.policy.paths.is_some()
+                || cfg.policy.timeout.is_some()
+                || cfg.policy.finding_filters.is_some()
+        })
+        || registry_args
+            .v2
+            .or_else(|| cfg.and_then(|cfg| cfg.registry.v2))
+            == Some(false)
 }
 
 #[cfg(test)]
@@ -320,6 +370,7 @@ mod tests {
                     baseline_registry: None,
                     cue_file: None,
                     cue_authoring_enum_file: None,
+                    cue_authoring_policy_file: None,
                     cue_policy_file: None,
                     cue_baseline_file: None,
                     policy: PolicyArgs {
@@ -355,6 +406,7 @@ mod tests {
                     baseline_registry: None,
                     cue_file: None,
                     cue_authoring_enum_file: None,
+                    cue_authoring_policy_file: None,
                     cue_policy_file: None,
                     cue_baseline_file: None,
                     policy: PolicyArgs {
@@ -384,6 +436,7 @@ mod tests {
                 baseline_registry: None,
                 cue_file: None,
                 cue_authoring_enum_file: None,
+                cue_authoring_policy_file: None,
                 cue_policy_file: None,
                 cue_baseline_file: None,
                 policy: PolicyArgs {
@@ -425,6 +478,7 @@ mod tests {
                 baseline_registry: None,
                 cue_file: None,
                 cue_authoring_enum_file: None,
+                cue_authoring_policy_file: None,
                 cue_policy_file: None,
                 cue_baseline_file: None,
                 policy: PolicyArgs {
@@ -470,6 +524,7 @@ mod tests {
                 baseline_registry: None,
                 cue_file: None,
                 cue_authoring_enum_file: None,
+                cue_authoring_policy_file: None,
                 cue_policy_file: None,
                 cue_baseline_file: None,
                 policy: PolicyArgs {
@@ -514,6 +569,7 @@ mod tests {
                 },
                 cue_file: None,
                 cue_authoring_enum_file: None,
+                cue_authoring_policy_file: None,
                 cue_policy_file: None,
                 cue_baseline_file: None,
                 baseline_registry: Some(VirtualDirectoryPath::LocalFolder {
@@ -559,6 +615,7 @@ mod tests {
                 baseline_registry: None,
                 cue_file: None,
                 cue_authoring_enum_file: None,
+                cue_authoring_policy_file: None,
                 cue_policy_file: None,
                 cue_baseline_file: None,
                 policy: PolicyArgs {
@@ -599,6 +656,7 @@ mod tests {
                 baseline_registry: None,
                 cue_file: None,
                     cue_authoring_enum_file: None,
+                    cue_authoring_policy_file: None,
                 cue_policy_file: None,
                     cue_baseline_file: None,
                 policy: PolicyArgs {

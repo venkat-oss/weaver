@@ -87,7 +87,10 @@ _metricRefinementSignals: {
 }
 _metricRefinementUseRows: (#SignalCatalogRows & {signals: _metricRefinementSignals}).rows
 _useRows: (#SignalCatalogRows & {signals: resolvedRegistry.metrics}).rows
-_spanUseRows: (#SignalCatalogRows & {signals: resolvedRegistry.spans}).rows
+// Concrete span rows and refinements are reused by catalog expansion and
+// by wire signals; do not replay the evaluator's group overlays per index.
+_publicationSpans: json.Unmarshal(json.Marshal(resolvedRegistry.spans))
+_spanUseRows: (#SignalCatalogRows & {signals: _publicationSpans}).rows
 _publicationSpanRefinements: json.Unmarshal(json.Marshal(resolvedRegistry.refinements.spans))
 _spanRefinementSignals: {for id, ref in _publicationSpanRefinements {(id): ref.resolved}}
 _spanRefinementUseRows: (#SignalCatalogRows & {signals: _spanRefinementSignals}).rows
@@ -114,7 +117,7 @@ _entityRefinementIdentityRows: [
 ]
 
 _spanLinkCatalogRows: [
-	for spanSet in [resolvedRegistry.spans, _spanRefinementSignals] for _, span in spanSet
+	for spanSet in [_publicationSpans, _spanRefinementSignals] for _, span in spanSet
 	for field, links in span if field == "links" for link in links for attr in link.attributes {
 		(#BoundCatalogRow & {attributeKey: attr.key, bound: attr}).value
 	},
@@ -266,11 +269,11 @@ _metricRefinementWire: {
 		}
 	}
 }
-_spanKeys: list.SortStrings([for k, _ in resolvedRegistry.spans {k}])
+_spanKeys: list.SortStrings([for k, _ in _publicationSpans {k}])
 _resolvedSpans: [
 	for n in _spanKeys {
 		(#SpanWireProjection & {
-			input:       resolvedRegistry.spans[n]
+			input:       _publicationSpans[n]
 			requirement: resolvedRegistry.explicit_requirements.spans[n]
 			rows:        _spanUseRows[n]
 		}).value

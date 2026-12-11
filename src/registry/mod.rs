@@ -34,7 +34,7 @@ use weaver_live_check::advice::AdvicePolicySource;
 
 mod check;
 pub(crate) mod cue;
-#[cfg(not(feature = "legacy-rego"))]
+mod cue_authoring_policy;
 mod cue_directory_check;
 mod diff;
 mod emit;

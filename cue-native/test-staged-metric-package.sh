@@ -1,0 +1,127 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+set -eu
+cd "$(dirname "$0")/.."
+exec python3 - <<'PY'
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+repo = Path.cwd()
+stock = shutil.which(os.getenv("WEAVER", "weaver"))
+cue = shutil.which(os.getenv("CUE", "cue"))
+assert stock and cue
+fixture = repo / "crates/weaver_resolver/data/transitive-provenance/main/registry"
+publisher = repo / "cue-native/package-staged-metric.sh"
+
+
+def decode(path):
+    return json.loads(subprocess.check_output([cue, "export", path], timeout=20))
+
+
+with tempfile.TemporaryDirectory(prefix="weaver-staged-metric-package-") as directory:
+    root = Path(directory)
+    evidence = root / "oracle"
+    subprocess.run([repo / "cue-native/test-staged-dependency-payload.sh", "--stock-only",
+                    "--evidence", evidence], check=True, timeout=120)
+    source = evidence / "transitive-provenance"
+    oracle = source / "stock/package"
+    middle, leaf = (source / f"providers/{name}" for name in ("middle", "base"))
+    published = root / "native"
+    manifest, model = (fixture / name for name in ("manifest.yaml", "imports.yaml"))
+
+    def publish(output, root_manifest=manifest, root_model=model, a=middle, b=leaf, error=None):
+        got = subprocess.run([publisher, output, root_manifest, root_model, a, b],
+                             capture_output=True, timeout=30, env={**os.environ, "CUE": cue})
+        assert not got.stdout, got
+        if error:
+            assert got.returncode != 0 and error.encode() in got.stderr, got
+        else:
+            assert got.returncode == 0 and not got.stderr, got
+
+    publish(published)
+    repeat = root / "reversed"
+    publish(repeat, a=leaf, b=middle)
+    before = {}
+    for name in ("manifest.yaml", "resolved.yaml"):
+        assert decode(published / name) == decode(oracle / name), name
+        before[name] = (published / name).read_bytes()
+        assert before[name] == (repeat / name).read_bytes(), name
+    assert {file.name for file in published.iterdir()} == set(before)
+    assert decode(published / "manifest.yaml")["dependencies"] == [
+        {"schema_url": "https://example.com/middle/0.1.0"}
+    ]
+
+    def assert_binding(wire):
+        assert wire["registry"]["attributes"] == []
+        metric, = wire["registry"]["metrics"]
+        refinement, = wire["refinements"]["metrics"]
+        assert refinement == {**metric, "id": "base.uptime"}
+        assert metric["name"] == "base.uptime" and "requirement_level" not in metric
+        use, = metric["attributes"]
+        assert use["requirement_level"] == "recommended"
+        attribute = wire["attribute_catalog"][use["base"]]
+        assert attribute["key"] == "base.host.id"
+        assert attribute["examples"] == ["abc123"]
+        for row in (attribute, metric, refinement):
+            assert wire["dependencies"][row["provenance"]["source"]] == "https://example.com/base/1.0.0"
+
+    assert_binding(decode(published / "resolved.yaml"))
+
+    # Stock must consume each independently emitted root through the same
+    # authored downstream import and explicit local overrides.
+    next_reg = root / "downstream"
+    next_reg.mkdir()
+    (next_reg / "imports.yaml").write_bytes(model.read_bytes())
+    (next_reg / "manifest.yaml").write_text(
+        "file_format: definition_manifest/2.0\nschema_url: https://example.com/final/1.0.0\n"
+        "dependencies:\n  - schema_url: https://example.com/main/0.1.0\n"
+    )
+    downstream = []
+    for label, imported in (("native", published), ("stock", oracle)):
+        cfg = root / f"{label}.toml"
+        cfg.write_text(
+            "[resolve.schema_url_overrides]\n"
+            f'"https://example.com/main/0.1.0" = {json.dumps(str(imported))}\n'
+            f'"https://example.com/middle/0.1.0" = {json.dumps(str(middle))}\n'
+            f'"https://example.com/base/1.0.0" = {json.dumps(str(leaf))}\n'
+        )
+        output = root / f"read-{label}"
+        got = subprocess.run(
+            [stock, "--quiet", "--config", cfg, "registry", "package", "--v2", "--skip-policies",
+             "-r", next_reg, "-o", output, "--resolved-registry-uri", "resolved.yaml"],
+            capture_output=True, timeout=30,
+        )
+        assert got.returncode == 0, got
+        downstream.append(tuple(decode(output / n) for n in ("manifest.yaml", "resolved.yaml")))
+    assert downstream[0] == downstream[1]
+    assert_binding(downstream[0][1])
+
+    missing = root / "refused"
+    publish(missing, b=root / "missing-leaf", error="Expected regular artifact")
+    publish(missing, b=middle, error="duplicate exact manifest owner")
+    publish(missing, root_manifest=oracle / "manifest.yaml", error="file_format")
+    unsupported = root / "unsupported.yaml"
+    unsupported.write_text("file_format: definition/2\nimports: {metrics: ['base.*']}\n")
+    publish(missing, root_model=unsupported, error="invalid value")
+    unsupported.write_bytes(model.read_bytes() + b"\n---\nfile_format: definition/2\n")
+    publish(missing, root_model=unsupported, error="incompatible list lengths")
+    unsupported.write_bytes(model.read_bytes() + b"\nattributes: []\n")
+    publish(missing, root_model=unsupported, error="field not allowed")
+
+    forged = root / "forged"
+    shutil.copytree(middle, forged)
+    (forged / "resolved.yaml").write_bytes((forged / "resolved.yaml").read_bytes().replace(
+        b"Uptime metric defined in base.", b"Injected metric brief."
+    ))
+    publish(missing, a=forged, error="staged offer payload differs")
+    publish(published, a=forged, error="Output already exists")
+    assert not missing.exists()
+    assert {name: (published / name).read_bytes() for name in before} == before
+    assert not list(root.glob(".weaver-cue.*"))
+
+print("Staged authored metric publication matches stock, including downstream readback and refusals.")
+PY

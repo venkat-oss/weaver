@@ -19,6 +19,8 @@ use crate::registry::{load_config, Error, PolicyArgs, RegistryArgs};
 use crate::weaver::WeaverEngine;
 use crate::{DiagnosticArgs, ExitDirectives};
 use weaver_common::vdir::VirtualDirectoryLoader;
+#[cfg(not(feature = "legacy-rego"))]
+use weaver_common::vdir::VirtualDirectoryPath;
 use weaver_config::{WeaverCommand, WeaverConfig};
 use weaver_macros::weaver_command;
 
@@ -84,27 +86,66 @@ struct CuePackage {
     resolved: String,
 }
 
-#[expect(
-    clippy::create_dir,
-    reason = "reserve a fresh output without overwriting"
-)]
+const PACKAGE_PROJECTION: (&str, &str) =
+    ("package.cue", include_str!("../../cue-native/package.cue"));
+
+fn publication_uri(resolved_registry_uri: &str) -> Result<String, DiagnosticMessages> {
+    let encoded_uri = serde_json::to_string(resolved_registry_uri).map_err(cue_error)?;
+    Ok(format!(
+        "package registry\n_resolvedRegistryURI: {encoded_uri}\n"
+    ))
+}
+
 fn package_cue(
     files: &[PathBuf],
     policy: Option<&Path>,
     resolved_registry_uri: &str,
     output: &Path,
 ) -> Result<ExitDirectives, DiagnosticMessages> {
-    let encoded_uri = serde_json::to_string(resolved_registry_uri).map_err(cue_error)?;
-    let uri = format!("package registry\n_resolvedRegistryURI: {encoded_uri}\n");
+    let uri = publication_uri(resolved_registry_uri)?;
     let cue = CueRegistry::snapshot(
         files,
         policy,
+        &[PACKAGE_PROJECTION, ("publication_uri.cue", &uri)],
+    )?;
+    publish_cue(&cue, output, DiagnosticMessages::empty())
+}
+
+#[cfg(not(feature = "legacy-rego"))]
+fn package_directory(
+    path: &Path,
+    resolved_registry_uri: &str,
+    output: &Path,
+) -> Result<ExitDirectives, DiagnosticMessages> {
+    let uri = publication_uri(resolved_registry_uri)?;
+    let (cue, warnings) = super::cue_directory_check::snapshot_local(
+        path,
+        true,
+        None,
         &[
-            ("package.cue", include_str!("../../cue-native/package.cue")),
+            PACKAGE_PROJECTION,
             ("publication_uri.cue", &uri),
+            (
+                "directory_publication.cue",
+                include_str!("../../cue-native/directory-publication.cue"),
+            ),
         ],
     )?;
-    let warnings = cue.validate()?;
+    publish_cue(&cue, output, warnings)
+}
+
+#[expect(
+    clippy::create_dir,
+    reason = "reserve a fresh output without overwriting"
+)]
+fn publish_cue(
+    cue: &CueRegistry,
+    output: &Path,
+    mut warnings: DiagnosticMessages,
+) -> Result<ExitDirectives, DiagnosticMessages> {
+    if let Some(extra) = cue.validate()? {
+        warnings.extend(extra);
+    }
     let rendered: CuePackage = cue.export("publicationWire")?;
 
     if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -137,7 +178,7 @@ fn package_cue(
     ));
     Ok(ExitDirectives {
         exit_code: 0,
-        warnings,
+        warnings: (!warnings.is_empty()).then_some(warnings),
     })
 }
 
@@ -183,6 +224,29 @@ pub(crate) fn command(
 
     if cmd_config.config.cue_policy_file.is_some() {
         return Err(cue_error("--cue-policy-file requires CUE registry files"));
+    }
+
+    #[cfg(not(feature = "legacy-rego"))]
+    if !cmd_config.policy.skip_policies && cmd_config.policy.policies.is_empty() {
+        if let VirtualDirectoryPath::LocalFolder { path } = &cmd_config.registry.registry {
+            if cmd_config.registry.follow_symlinks
+                || cmd_config.registry.include_unreferenced
+                || cmd_config.policy.display_policy_coverage
+                || args.policy.policy_timeout.is_some()
+                || !cmd_config.policy.finding_filters.is_empty()
+                || !cmd_config.resolve.schema_url_overrides.is_empty()
+                || cfg.is_some_and(|cfg| {
+                    cfg.policy.paths.is_some()
+                        || cfg.policy.timeout.is_some()
+                        || cfg.policy.finding_filters.is_some()
+                })
+            {
+                return Err(cue_error(
+                    "local V2 directory package does not accept these registry, resolution, or policy options",
+                ));
+            }
+            return package_directory(Path::new(path), &resolved_registry_uri, &output);
+        }
     }
 
     info!("Packaging registry `{}`", cmd_config.registry.registry);
@@ -437,6 +501,9 @@ mod tests {
             "https://test/semconv/1.0.0/resolved.yaml",
         );
         args.policy.skip_policies = None;
+        args.policy.policies = Some(vec![VirtualDirectoryPath::LocalFolder {
+            path: "explicit-policy.rego".to_owned(),
+        }]);
         let loader = VirtualDirectoryLoader::new();
         let assert_refused = || {
             let result = command(&args, None, &loader);

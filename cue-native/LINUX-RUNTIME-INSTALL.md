@@ -49,3 +49,40 @@ launcher both by PATH and by explicit path, publishes and decodes a real CUE
 registry, and checks that an incomplete install refuses instead of using the
 ambient PATH. It is not a Docker, musl, package-manager, or cross-target release
 qualification.
+
+## Stage a static musl build for a declared Linux target
+
+A Linux build host can prepare the same relocatable directory layout for
+`linux/amd64` or `linux/arm64` without executing Weaver or CUE. Supply a trusted
+Weaver ELF built for the intended musl target, its SHA-256, and the license
+shipped with it. Use the matching pinned publisher CUE archive:
+
+```sh
+cue-native/install-linux-runtime.py --stage-static-musl --target amd64 \
+  --weaver build/weaver-x86_64-unknown-linux-musl \
+  --weaver-sha256 "$TRUSTED_WEAVER_SHA256" --weaver-license LICENSE \
+  --cue-archive cue_v0.17.1_linux_amd64.tar.gz ./weaver-static-amd64
+```
+
+The stager checks both ELF machines and rejects a program interpreter or a
+`DT_NEEDED` entry, including in a position-independent executable. Target
+selection does not use the build host CPU. These structural checks do not
+identify the libc used at compile time or establish runtime compatibility;
+the trusted build record must establish musl provenance. The resulting
+directory includes both project licenses and their digests in its receipt.
+Publication remains atomic and refuses an existing destination.
+
+For the pinned stock amd64 structural control, select the existing v0.29.0
+musl distribution archive, the matching CUE archive, and an actual
+dynamically linked amd64 GNU executable:
+
+```sh
+cue-native/qualify-staged-static-runtime.py \
+  --stock-archive weaver-x86_64-unknown-linux-musl.tar.xz \
+  --cue-archive cue_v0.17.1_linux_amd64.tar.gz --gnu-elf /usr/bin/true
+```
+
+The control stages the exact stock and publisher bytes, checks licenses and
+receipt, and tests denial of dynamic, wrong-machine, and corrupted artifacts
+without creating or altering a destination. This does not qualify a
+CUE-capable musl Weaver binary, Docker, or arm64 execution.

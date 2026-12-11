@@ -47,9 +47,13 @@ optional dependency-free V2 manifest, and an optional `registry-policy.cue`.
 Files are decoded separately, then resolved as one declaration stream so
 cross-file references work and duplicate declarations are still rejected.
 The policy must export only a `packagePolicy` object; it cannot supply
-registry data. The default legacy build retains its old route. This
-does not replace arbitrary authored Rego, archives, dependency graphs,
-baseline comparisons, or the other commands' default loaders.
+registry data. The default legacy build retains its old route. An explicit
+`--cue-authoring-policy-file` checks original V2 declaration occurrences before
+canonical resolution and any post-resolution policy in either profile. In a
+build without Rego, ordinary [local V2 directory packaging](DIRECTORY-PACKAGE.md)
+uses the same canonical snapshot and will not overwrite an existing package.
+These routes do not replace arbitrary authored Rego, archives, dependency
+graphs, or baseline comparisons.
 
 [The resolved CUE contract](MODEL.md) is shared by existing native workflows.
 Extend it for rich attributes, groups, broader dependency graphs, and
@@ -74,6 +78,12 @@ The bounded local CLI readback loads explicitly supplied files; it does not
 fetch dependencies or re-export a production package. Separately, the
 [published witness](PUBLISHED-DEPENDENCY-WITNESS.md) checks historical wire
 ownership without turning it into an authored manifest edge.
+A [scoped offline package proof](STAGED-METRIC-PACKAGE.md) now publishes an
+import-only root with one exact transitive metric. It starts from authored
+root files, not a stock-generated root package, and stock can consume the
+result downstream. The [staged span receipt](STAGED-SPAN-OWNER.md) proves
+selected owner, binding order, requirement presence, and the same-ID alias
+without claiming span package publication.
 The mixed YAML importer
 normalizes supported local V1/V2 attributes, metrics, base spans, named events,
 and V1 base entities with local attribute references through the same CUE
@@ -107,9 +117,12 @@ Unmodified CLI/process/error files qualify real private-helper inheritance.
 A direct local V1 span extending another span can import as a refinement
 with exact parent and child IDs, inherited binding requirements and sampling,
 and child-specific names and notes. This covers one edge, unchanged kind,
-and no explicit signal requirement. The locked small case matches both stock
-base and refinement wire data. Full GenAI scale, nested span inheritance,
-and public-to-private extends remain unqualified.
+and no explicit signal requirement. The small case and a derived GenAI
+selection (Anthropic, GenAI, and Bedrock) match decoded stock publication,
+including private helper inheritance and use-site overrides. Materializing
+already typed span rows avoids reevaluating group overlays during publication.
+The complete GenAI input, nested span inheritance, and public-to-private
+extends remain unqualified.
 For scoped V1 metric, span, and event bindings, an authored brief override
 changes the consumer, not the shared attribute definition. The nearest
 override wins and unchanged sibling consumers retain their briefs. Untouched
