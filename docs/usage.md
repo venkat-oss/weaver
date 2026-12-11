@@ -488,7 +488,7 @@ This uses the standard OpenTelemetry SDK, defaulting to OTLP gRPC on localhost:4
   Possible values: `true`, `false`
 
 * `--cue-file <CUE_FILE>` — Standalone CUE registry source (repeat for multiple files)
-* `--cue-local-directory` — Preview local flat V2 YAML events and histograms through CUE on stdout. Requires explicit -r, --v2, --stdout and --skip-policies; never sends OTLP
+* `--cue-local-directory` — Preview local flat V2 YAML events, histograms, and spans through CUE on stdout. Requires explicit -r, --v2, --stdout and --skip-policies; never sends OTLP
 * `--cue-policy-file <CUE_POLICY_FILE>` — CUE policy to enforce before emitting telemetry
 * `-p`, `--policy <POLICIES>` — Optional list of policy files or directories to check against the files of the semantic convention registry.  If a directory is provided all `.rego` files in the directory will be loaded
 * `--skip-policies <SKIP_POLICIES>` — Skip the policy checks. A bare `--skip-policies` means `true`; use the `=` form (e.g. `--skip-policies=false`) to override a `.weaver.toml` value from the CLI. [default: false]
@@ -705,7 +705,7 @@ Packages a semantic convention registry into a self-contained artifact.
 * `--cue-v1-recursive` — Include bounded nested directories in explicit local V1 input
 * `--cue-file <CUE_FILE>` — CUE registry source file (repeat for multiple files). Requires CUE on PATH and either a CUE policy file or effective policy skipping
 * `--staged-metric-request <STAGED_METRIC_REQUEST>` — Publish one exact transitive metric from a local authored JSON request. Requires V2, CUE on PATH, and an explicit policy skip
-* `--staged-span-request <STAGED_SPAN_REQUEST>` — Publish one exact span from a local authored staged dependency diamond. Requires V2, CUE on PATH, and an explicit policy skip
+* `--staged-span-request <STAGED_SPAN_REQUEST>` — Publish one exact span from a local authored staged dependency diamond. Requires V2, CUE on PATH, and either policy skipping or --cue-policy-file
 * `--staged-paired-request <STAGED_PAIRED_REQUEST>` — Publish one exact metric and span from a local authored staged diamond. Shares the staged artifact request format and requires V2 and policy skipping
 * `--staged-base-selectors-request <STAGED_BASE_SELECTORS_REQUEST>` — Publish bounded metric and span selectors from exact local staged packages. Accepts two direct leaves or a five-provider relay. Requires V2, CUE on PATH, and an explicit policy skip
 * `--cue-policy-file <CUE_POLICY_FILE>` — Standalone CUE package policy. Cannot be combined with Rego policies or policy skipping

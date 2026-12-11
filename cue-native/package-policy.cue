@@ -36,9 +36,28 @@ import (
 	kind:  "stable_metric_external_entity"
 	owner: #SchemaURL
 }
+// Match only a concrete base span selected by the dependency resolver. Its
+// exact selected owner is distinct from an authored or encounter-time URL.
+#PolicySpanSamplingState: "absent" | "explicit_false" | "explicit_true"
+#PolicySpanSamplingSelector: {
+	kind:      "span_sampling"
+	owner:     #SchemaURL
+	span_type: string & !=""
+	attribute: string & !=""
+	state:     #PolicySpanSamplingState
+}
+#PolicySpanSamplingFact: {
+	binding: #ResolvedAttributeUse
+	state: #PolicySpanSamplingState
+	if binding.sampling_relevant == _|_ {state: "absent"}
+	if binding.sampling_relevant != _|_ {
+		if binding.sampling_relevant == false {state: "explicit_false"}
+		if binding.sampling_relevant == true {state: "explicit_true"}
+	}
+}
 #PolicyRuleID: string & =~"^[a-z][a-z0-9_.-]*$"
 #DeclarativePostResolutionRule: {
-	select: #PolicyMetricBindingSelector | #SchemaPublicationSelector | #PolicyExternalEntityStabilitySelector
+	select: #PolicyMetricBindingSelector | #SchemaPublicationSelector | #PolicyExternalEntityStabilitySelector | #PolicySpanSamplingSelector
 	diagnostic: {
 		level:   "violation"
 		message: string & !=""
@@ -1109,6 +1128,24 @@ _declarativePolicyFindings: [
 			signal_name: name
 			message:     "\(disposition.message) '\(name)' is associated with entity '\(target.type)', which is '\(target.value)'"
 			context: {entity_type: target.type, entity_stability: target.value}
+		},
+		if selector.kind == "span_sampling"
+		for name, span in resolvedRegistry.spans
+		if name == selector.span_type
+		for scope, symbols in resolvedRegistry.dependency_symbols if scope == "spans"
+		for symbolID, symbol in symbols if symbolID == name
+		if symbol.selected_owner == selector.owner
+		let key = selector.attribute
+		let bound = span.attributes[key]
+		if bound != _|_
+		let state = (#PolicySpanSamplingFact & {binding: bound}).state
+		if state == selector.state {
+			id:          ruleID
+			level:       disposition.level
+			message:     disposition.message
+			signal_type: "span"
+			signal_name: name
+			context: {attr: key, owner: selector.owner, sampling_state: state}
 		},
 		if selector.kind == "metric_binding"
 		for name in list.SortStrings([for id, _ in resolvedRegistry.metrics {id}])

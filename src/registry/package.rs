@@ -66,8 +66,8 @@ pub struct RegistryPackageArgs {
     staged_metric_request: Option<PathBuf>,
 
     /// Publish one exact span from a local authored staged dependency diamond.
-    /// Requires V2, CUE on PATH, and an explicit policy skip.
-    #[arg(long, conflicts_with_all = ["registry", "cue_file", "cue_policy_file", "staged_metric_request", "cue_v1_directory"])]
+    /// Requires V2, CUE on PATH, and either policy skipping or --cue-policy-file.
+    #[arg(long, conflicts_with_all = ["registry", "cue_file", "staged_metric_request", "cue_v1_directory"])]
     #[config]
     staged_span_request: Option<PathBuf>,
 
@@ -317,22 +317,29 @@ pub(crate) fn command(
         ));
     }
     if let Some((request, kind)) = staged {
+        // Only the staged span lane accepts an explicit standalone policy.
+        // Existing config-based skip behavior is preserved. A config-only
+        // policy path cannot silently opt a staged request in.
+        let policy = args.cue_policy_file.as_deref();
         if cmd_config.config.cue_file.is_some()
-            || cmd_config.config.cue_policy_file.is_some()
+            || (cmd_config.config.cue_policy_file.is_some() && policy.is_none())
+            || (policy.is_some() && !matches!(kind, StagedPublicationKind::Span))
             || args.registry.registry.is_some()
             || cfg.is_some_and(|c| c.registry.path.is_some())
-            || !cmd_config.policy.skip_policies
+            || (policy.is_some() == cmd_config.policy.skip_policies)
+            || args.policy.policies.is_some()
             || !cmd_config.policy.policies.is_empty()
             || unsupported_local_options()
         {
             return Err(cue_error(
-                "staged publication requires --skip-policies and does not accept other registry, resolution, or policy inputs",
+                "staged publication requires --skip-policies, or an explicit --cue-policy-file for a staged span (not both); other registry, resolution, and policy inputs are unsupported",
             ));
         }
         let uri = publication_uri(&resolved_registry_uri)?;
         let (snapshot, warnings) = staged_publication_snapshot(
             request,
             kind,
+            policy,
             &[PACKAGE_PROJECTION, ("publication_uri.cue", &uri)],
         )?;
         return publish_cue(&snapshot, &output, warnings);

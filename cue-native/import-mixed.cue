@@ -86,9 +86,12 @@ import (
 
 	annotations?: #AttributeUseAnnotations
 }
+#LegacyGroupIdentity: {
+	id:    string & !=""
+	brief: string & !=""
+}
 #LegacyGroupBase: {
-	id:        string & !=""
-	brief:     string & !=""
+	#LegacyGroupIdentity
 	stability: "stable" | "development"
 }
 #LegacyAttributeGroup: {
@@ -199,7 +202,11 @@ import (
 	stability?:         #V2SignalStability | null
 }
 #LegacySpanGroup: {
-	#LegacyGroupBase
+	#LegacyGroupIdentity
+
+	// Stock preserves this transitional stability on both V1 spans and V2
+	// refinements; do not widen other groups or the authored V2 source lane.
+	stability:          "stable" | "development" | "release_candidate"
 	extends?:           string & !=""
 	type:               "span"
 	span_kind:          #SpanKind

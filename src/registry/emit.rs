@@ -50,7 +50,7 @@ pub struct RegistryEmitArgs {
     #[config]
     cue_file: Option<Vec<PathBuf>>,
 
-    /// Preview local flat V2 YAML events and histograms through CUE on stdout.
+    /// Preview local flat V2 YAML events, histograms, and spans through CUE on stdout.
     /// Requires explicit -r, --v2, --stdout and --skip-policies; never sends OTLP.
     #[arg(long, conflicts_with_all = ["cue_file", "cue_policy_file", "endpoint"])]
     cue_local_directory: bool,
@@ -246,16 +246,16 @@ fn emit_local_directory(path: &Path) -> Result<ExitDirectives, DiagnosticMessage
     }
     let schema_url: SchemaUrl = cue.export("resolvedRegistry.publication.schema_url")?;
     let signals: CueEmitSignals = cue.export("materialized")?;
-    if !signals.spans.is_empty()
-        || signals
-            .metrics
-            .iter()
-            .any(|metric| metric.signal.instrument != InstrumentSpec::Histogram)
+    if signals
+        .metrics
+        .iter()
+        .any(|metric| metric.signal.instrument != InstrumentSpec::Histogram)
         || signals
             .metrics
             .iter()
             .flat_map(|signal| &signal.attributes)
             .chain(signals.events.iter().flat_map(|signal| &signal.attributes))
+            .chain(signals.spans.iter().flat_map(|signal| &signal.attributes))
             .any(|attribute| {
                 !matches!(
                     attribute.r#type,
@@ -269,7 +269,7 @@ fn emit_local_directory(path: &Path) -> Result<ExitDirectives, DiagnosticMessage
             })
     {
         return Err(cue_error(
-            "local CUE emit supports only base events and histograms with scalar primitive attributes",
+            "local CUE emit supports only base events, histograms, and spans with scalar primitive attributes",
         ));
     }
 

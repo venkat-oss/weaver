@@ -134,6 +134,7 @@ enum StagedPublicationWarning {
 pub(super) fn staged_publication_snapshot(
     request: &Path,
     kind: StagedPublicationKind,
+    policy: Option<&Path>,
     package_projections: &[(&str, &str)],
 ) -> Result<(CueRegistry, DiagnosticMessages), DiagnosticMessages> {
     if !fs::symlink_metadata(request).map_err(cue_error)?.is_file() {
@@ -245,7 +246,54 @@ pub(super) fn staged_publication_snapshot(
     );
     let mut projections = package_projections.to_vec();
     projections.push(("verified_staged_seed.cue", &canonical));
-    Ok((CueRegistry::snapshot(&[], None, &projections)?, warnings))
+    let snapshot = if let Some(path) = policy {
+        let policy_data = staged_policy_data(&artifacts, path)?;
+        let mut snapshot = CueRegistry::snapshot_offline(&[], Some(&policy_data), &projections)?;
+        snapshot.set_policy_provenance(path.to_path_buf());
+        snapshot
+    } else {
+        CueRegistry::snapshot(&[], None, &projections)?
+    };
+    Ok((snapshot, warnings))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StagedPolicyData {
+    #[serde(rename = "packagePolicy")]
+    _package_policy: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
+}
+
+fn staged_policy_data(
+    artifacts: &Artifacts<'_>,
+    policy: &Path,
+) -> Result<PathBuf, DiagnosticMessages> {
+    let meta = fs::symlink_metadata(policy).map_err(cue_error)?;
+    if policy.extension().is_none_or(|ext| ext != "cue") || !meta.is_file() {
+        return Err(cue_error(
+            "expected a regular staged CUE policy file without symlinks",
+        ));
+    }
+    let source_path = artifacts.stage.join("standalone_policy.cue");
+    let _ = fs::copy(policy, &source_path).map_err(cue_error)?;
+    // Evaluate this file by itself, offline. Apart from the data under
+    // packagePolicy, its expressions and declarations must never unify with
+    // the staged seed or its publication projection.
+    let bytes = artifacts.run(
+        Command::new("cue")
+            .args(["export", "--out", "json"])
+            .arg(source_path),
+        "could not evaluate standalone staged CUE policy",
+    )?;
+    let _: StagedPolicyData = serde_json::from_slice(&bytes).map_err(|err| {
+        cue_error(format!(
+            "expected only the packagePolicy object in staged CUE policy: {err}"
+        ))
+    })?;
+    let policy_data = String::from_utf8(bytes).map_err(cue_error)?;
+    let output = artifacts.stage.join("staged_policy_data.cue");
+    fs::write(&output, format!("package registry\n{policy_data}")).map_err(cue_error)?;
+    Ok(output)
 }
 
 struct Artifacts<'a> {

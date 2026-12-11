@@ -7,12 +7,15 @@ weaver registry emit --cue-local-directory -r ./registry \
 
 This opt-in reads a flat local V2 YAML registry with a dependency-free
 manifest. It validates all definitions in the same CUE snapshot before
-handing base events and histogram examples to the existing stdout
+handing base event, histogram, and span examples to the existing stdout
 exporter. It accepts only scalar boolean, signed integer, double, and
 string attributes on those signals. It does not read refinements as
 additional emit targets. The test covers the first binding-level event
 example and a histogram attribute above JavaScript's exact safe-integer
-range.
+range. Span coverage checks the base span types, kinds, attributes, and
+parent trace, and that sampling off emits nothing. As with stock Weaver,
+the preview does not turn span-name templates, links, or refinements
+into emitted span names, links, or additional spans.
 
 The route requires explicit policy skipping and refuses a local policy
 sidecar, alternate policy settings, unsupported source or resolution
