@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"encoding/yaml"
 	"list"
+	"math"
 )
 
 // Publication records the exact versioned URLs selected from local inputs.
@@ -284,7 +285,7 @@ _resolvedSpans: [
 			requirement: resolvedRegistry.explicit_requirements.spans[n]
 			rows:        _spanUseRows[n]
 			if resolvedRegistry.dependency_symbols.spans[n] != _|_ {
-				owner: resolvedRegistry.dependency_symbols.spans[n].selected_owner
+				owner:    resolvedRegistry.dependency_symbols.spans[n].selected_owner
 				ordering: resolvedRegistry.span_binding_order[n]
 			}
 		}).value
@@ -297,13 +298,13 @@ _spanRefinementWire: {
 		(refinementID): {
 			id: refinementID
 			(#SpanWireProjection & {
-				input:       refinement.resolved
+				input: refinement.resolved
 				requirement: {
 					if !(#IsNestedLegacySpan & {declaration: refinement.declaration}).value {
 						resolvedRegistry.explicit_requirements.spans[refinement.parent]
 					}
 				}
-				rows:        _spanRefinementUseRows[refinementID]
+				rows: _spanRefinementUseRows[refinementID]
 			}).value
 		}
 	}
@@ -406,6 +407,23 @@ _entityRefinementWire: {
 // attribute projection does not claim the provider's graph is known here.
 dependencyGraph: resolvedRegistry.dependencies.observed
 
+// Metrics may carry JSON integers and decimals on stock package wire.
+// Keep authored values, rejecting decimals outside the conservative stock
+// round-trip scope instead of rounding them or publishing unreadable bytes.
+#WireMetricConfigInteger: int & >=-9223372036854775808 & <=18446744073709551615
+
+// Exact bounded decimal lattice: six fractional and up to eight whole digits.
+#WireMetricConfigDecimal: float & >=-100000000 & <=100000000 & math.MultipleOf(0.000001)
+#WireMetricConfig: null | bool | #WireMetricConfigInteger | #WireMetricConfigDecimal | string |
+	[...#WireMetricConfig] | {[string]: #WireMetricConfig}
+#StockMetricConfigWire: {
+	annotations?: {
+		config?: #WireMetricConfig
+		...
+	}
+	...
+}
+
 publicationArtifacts: {
 	manifest: _manifest
 	resolved: {
@@ -427,14 +445,14 @@ publicationArtifacts: {
 					]
 				},
 			]
-			spans:    _resolvedSpans
-			metrics:  _resolvedMetrics
+			spans: _resolvedSpans
+			metrics: [for metric in _resolvedMetrics {metric & #StockMetricConfigWire}]
 			events:   _resolvedEvents
 			entities: _resolvedEntities
 		}
 		refinements: {
 			spans: [for id in list.SortStrings([for id, _ in _spanRefinementWire {id}]) {_spanRefinementWire[id]}]
-			metrics: [for id in list.SortStrings([for id, _ in _metricRefinementWire {id}]) {_metricRefinementWire[id]}]
+			metrics: [for id in list.SortStrings([for id, _ in _metricRefinementWire {id}]) {_metricRefinementWire[id] & #StockMetricConfigWire}]
 			events: [for id in list.SortStrings([for id, _ in _eventRefinementWire {id}]) {_eventRefinementWire[id]}]
 			entities: [for id in list.SortStrings([for id, _ in _entityRefinementWire {id}]) {_entityRefinementWire[id]}]
 		}

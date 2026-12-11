@@ -8,15 +8,26 @@ import "list"
 // CUE unifies identical values at a field, but Weaver rejects duplicate source
 // definitions even when their values agree.
 #SourceAttribute: {
-	#LocalAttribute
-	key: string & !=""
+	#AttributeFields
+	deprecated?: #V2Deprecation
+	key:         string & !=""
+	// Stock accepts this exact V2 authored alias; keep raw source spelling.
+	stability: #V2SignalStability | "experimental"
+}
+#SourceAttributeGroupHeader: {
+	id: string & !=""
+	// These are trusted adapter overlays, not V2 source fields.
+	legacy_clear_binding_notes?: error("authored V2 attribute groups reject legacy_clear_binding_notes")
+	retain_legacy_catalog?:      error("authored V2 attribute groups reject retain_legacy_catalog")
 }
 #SourceAttributeGroup: {
-	#AttributeGroup
-	id: string & !=""
-	// Only verified legacy source normalization can supply these markers.
-	legacy_clear_binding_notes?: error("authored V2 attribute groups reject legacy_clear_binding_notes")
-	retain_legacy_catalog?: error("authored V2 attribute groups reject retain_legacy_catalog")
+	#SourceAttributeGroupHeader
+	#AttributeGroupEntries
+	visibility!: "internal"
+} | {
+	#SourceAttributeGroupHeader
+	#PublicAttributeGroupFields
+	visibility!: "public"
 }
 #SourceMetric: {
 	annotations?: #MetricPolicyAnnotations
@@ -68,6 +79,7 @@ import "list"
 		annotations?:      #AttributeUseAnnotations
 		ref:               string & !=""
 		requirement_level: *"recommended" | #Requirement
+		brief?:            string & !=""
 		note?:             string
 		examples?:         #Examples
 	}]
@@ -172,9 +184,10 @@ registry: {
 		for i, k in _attributeKeys {
 			let a = source.attributes[i]
 			(k): {
-				type:      a.type
-				stability: a.stability
-				brief:     a.brief
+				type: a.type
+				if a.stability == "experimental" {stability: "development"}
+				if a.stability != "experimental" {stability: a.stability}
+				brief: a.brief
 				if a.note != _|_ {note: a.note}
 				if a.examples != _|_ {examples: a.examples}
 				for k, v in a if k == "deprecated" || k == "annotations" {(k): v}

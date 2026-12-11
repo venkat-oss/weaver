@@ -9,10 +9,24 @@ package registry
 	stability?:   #V2SignalStability | "experimental"
 	dependencies?: []
 }
-_directoryManifests?: [#DirectoryDefinitionManifest]
+
+// Named manifests exist in upstream fixtures although stock does not use the
+// name to identify, resolve, or publish the registry. Only read-only stats
+// may retain this authored label; check and package keep the strict schema.
+#DirectoryStatsManifest: {
+	#DirectoryDefinitionManifest
+	name?: string
+}
+_statsManifestSource: *false | bool
+#DirectoryManifestSource: {
+	if _statsManifestSource {#DirectoryStatsManifest}
+	if !_statsManifestSource {#DirectoryDefinitionManifest}
+}
+
+_directoryManifests?: [#DirectoryManifestSource]
 
 #DirectoryManifestFormat: {
-	documents: [#DirectoryDefinitionManifest]
+	documents: [#DirectoryManifestSource]
 	// Stock treats a missing or explicit null format as legacy, not an empty string.
 	needs_format_warning: len([for key, val in documents[0]
 		if key == "file_format" && val != null {val}]) == 0

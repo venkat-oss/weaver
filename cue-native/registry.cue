@@ -199,13 +199,17 @@ import (
 	}
 }
 
-#Attribute: {
+#AttributeFields: {
 	annotations?: #AttributeAnnotations
 	type:         #AttributeType
-	stability:    #V2SignalStability
 	brief:        string & !=""
 	note?:        string
 	examples?: (#TypedAttributeExamples & {kind: type}).value
+}
+
+#Attribute: {
+	#AttributeFields
+	stability: #V2SignalStability
 }
 
 #LocalAttribute: {
@@ -298,6 +302,10 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 #ExpandedGroupAttribute: {
 	#SpanGroupAttributeRef
 	provider_base?: #ResolvedAttributeUse
+	// Internal state of the selected authored note layer. A source V1
+	// clear carries its owner through helper inheritance; it is never wire.
+	// #ExpandEntries checks concrete authored note presence before tagging.
+	legacy_note_clear?: {owner: string & !=""}
 }
 #GroupDependency: {
 	schema_url: #SchemaURL
@@ -314,21 +322,29 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 
 #GroupEntries: [...(#GroupRef | #GroupAttributeRef)]
 #DependencyExclusion: {dependency_resolution?: {exclude: bool}}
-#AttributeGroup: {
-	visibility: "internal"
+
+// Share public semantics without sharing the canonical adapter markers or
+// the normal/required presence of the visibility discriminator.
+#AttributeGroupEntries: {
 	attributes: *[] | #GroupEntries
-	// V1 packages retain catalog variants from private inheritance helpers
-	// even when no public signal binds that intermediate projection.
-	retain_legacy_catalog?: true
-	legacy_clear_binding_notes?: [string & !=""]: true
-} | {
-	visibility: "public"
-	attributes: *[] | #GroupEntries
+}
+#PublicAttributeGroupFields: {
+	#AttributeGroupEntries
 	brief:        string & !=""
 	stability:    #V2SignalStability
 	note?:        string
 	deprecated?:  #V2Deprecation
 	annotations?: #DependencyExclusion
+}
+#AttributeGroup: {
+	#AttributeGroupEntries
+	visibility: "internal"
+	// V1 packages retain catalog variants from private inheritance helpers
+	// even when no public signal binds that intermediate projection.
+	retain_legacy_catalog?: true
+} | {
+	#PublicAttributeGroupFields
+	visibility: "public"
 }
 
 #Metric: {
@@ -500,7 +516,8 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	attributes: [string]: #Reference
 }
 
-#EntityPolicyAnnotations: #SignalPolicyAnnotations & {dependency_resolution?: _|_}
+#EntityPolicyAnnotations: #SignalPolicyAnnotations
+#EntityRefinementPolicyAnnotations: #SignalPolicyAnnotations & {dependency_resolution?: _|_}
 
 #Entity: {
 	annotations?:       #EntityPolicyAnnotations
@@ -521,7 +538,7 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	examples?:    #Examples
 }
 #EntityRefinement: {
-	annotations?: #EntityPolicyAnnotations
+	annotations?: #EntityRefinementPolicyAnnotations
 	ref:          string & !=""
 	identity?: [...#EntityIdentityPatch]
 	description?: [...(#GroupAttributeRef | #AttributeRemoval)]
@@ -540,7 +557,35 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	#SignalPolicyAnnotationNamespaces
 }
 
+// Stock resolves the explicitly supported metric config namespace as JSON data.
+// No other annotation namespace inherits this open recursive value type.
+#MetricConfigValue: null | bool | number | string | [...#MetricConfigValue] | {[string]: #MetricConfigValue}
+
+#MergeMetricConfig: {
+	parent: #MetricConfigValue
+	child:  #MetricConfigValue
+	let old = parent
+	let patch = child
+	if (old & {...}) != _|_ && (patch & {...}) != _|_ {
+		value: {
+			let oldKeys = [for k, _ in old {k}]
+			let patchKeys = [for k, _ in patch {k}]
+			for k, v in old if !list.Contains(patchKeys, k) {(k): v}
+			for k, v in patch {
+				(k): {
+					if !list.Contains(oldKeys, k) {v}
+					if list.Contains(oldKeys, k) {
+						(#MergeMetricConfig & {parent: old[k], child: v}).value
+					}
+				}
+			}
+		}
+	}
+	if (old & {...}) == _|_ || (patch & {...}) == _|_ {value: patch}
+}
+
 #MetricPolicyAnnotations: {
+	config?: #MetricConfigValue
 	#DependencyExclusion
 	#SignalPolicyAnnotationNamespaces
 	code_generation?: {
@@ -1231,7 +1276,9 @@ registry: close({
 	attributes: [string]:              #LocalAttribute
 	attribute_groups: [string & !=""]: #AttributeGroup
 	// Exact V1 private helper reference flags, consumed only by span bindings.
-	legacy_helper_sampling?: [string & !=""]: [string & !=""]:                      bool
+	legacy_helper_sampling?: [string & !=""]: [string & !=""]: bool
+	// Internal mixed-V1 source overlay. Never an authored V2 group field.
+	legacy_helper_note_clears?: [string & !=""]: [string & !=""]:                   true
 	legacy_helper_replace_attribute_annotations?: [string & !=""]: [string & !=""]: #AttributeUseAnnotations
 	metrics: {[string]: #Metric}
 	metric_refinements: [string & !=""]: #MetricRefinement
@@ -1976,6 +2023,8 @@ _renameExternalMetrics: {
 	selfExcluded: bool
 	entries:      #SpanGroupEntries
 	available: {...}
+	clearLegacyNotes: [string]: true
+	let clearKeys = [for key, _ in clearLegacyNotes {key}]
 	_ready: [for id, _ in available {id}]
 	let rawEntries = entries
 	_children: [
@@ -1996,7 +2045,19 @@ _renameExternalMetrics: {
 	]
 
 	_inherited: [for child in _children for ref in child.refs {ref}]
-	_inline: [for entry in entries if entry.ref != _|_ {entry}]
+	_authoredRefs: [for entry in entries if entry.ref != _|_ {entry}]
+	_inline: [for entry in _authoredRefs {
+		entry
+		if list.Contains(clearKeys, entry.ref) {
+			if entry.note == _|_ {
+				error("V1 helper note clear requires an explicitly empty authored note: \(consumer)/\(entry.ref)")
+			}
+			if entry.note != _|_ && entry.note != "" {
+				error("V1 helper note clear cannot discard a nonempty authored note: \(consumer)/\(entry.ref)")
+			}
+			legacy_note_clear: owner: consumer
+		}
+	}]
 	_exclusions: [
 		if selfExcluded {consumer},
 		for child in _children for origin in child.origins {origin},
@@ -2004,6 +2065,11 @@ _renameExternalMetrics: {
 	_keys: [for ref in _inherited {ref.ref}]
 	let allRefs = [for ref in _inherited {ref}, for ref in _inline {ref}]
 	result: {
+		for key in clearKeys {
+			if len([for entry in _authoredRefs if entry.ref == key {true}]) != 1 {
+				error("V1 helper note clear requires exactly one authored ref: \(consumer)/\(key)")
+			}
+		}
 		if public && !selfExcluded && len(_exclusions) > 0 {
 			error("excluded attribute group \(_exclusions[0]) cannot be used in \(consumer)")
 		}
@@ -2016,9 +2082,19 @@ _renameExternalMetrics: {
 				let patches = [for ref in allRefs if ref.ref == k {ref}]
 				#ExpandedGroupAttribute & {
 					ref: k
-					for field, _ in {for patch in patches for field, _ in patch if field != "ref" && field != "annotations" {(field): true}} {
+					for field, _ in {for patch in patches for field, _ in patch if !list.Contains(["ref", "annotations", "note", "legacy_note_clear"], field) {(field): true}} {
 						let values = [for patch in patches for k, val in patch if k == field {val}]
 						(field): values[len(values)-1]
+					}
+
+					// Presence participates in the fold; absence is no
+					// operation. The selected note and its provenance
+					// must come from the same last writer.
+					let notes = [for patch in patches for field, _ in patch if field == "note" {patch}]
+					if len(notes) > 0 {
+						let selected = notes[len(notes)-1]
+						note: selected.note
+						for field, origin in selected if field == "legacy_note_clear" {(field): origin}
 					}
 					let authoredAnnotations = [for patch in patches for field, val in patch if field == "annotations" {val}]
 
@@ -2064,19 +2140,6 @@ _renameExternalMetrics: {
 	references: [...#ExpandedGroupAttribute]
 	consumer:         string
 	preserveSampling: *false | bool
-	clearLegacyNotes: [string]: true
-	for key, _ in clearLegacyNotes {
-		let rows = [for item in references if item.ref == key {item}]
-		if len(rows) != 1 {error("V1 note clear requires a bound local reference: \(consumer)/\(key)")}
-		if len(rows) == 1 {
-			if rows[0].provider_base != _|_ || rows[0].note == _|_ {
-				error("V1 note clear requires an explicitly empty local note: \(consumer)/\(key)")
-			}
-			if rows[0].note != _|_ && rows[0].note != "" {
-				error("V1 note clear cannot discard a nonempty note: \(consumer)/\(key)")
-			}
-		}
-	}
 	value: {
 		for item in references {
 			let attrKey = item.ref
@@ -2092,16 +2155,16 @@ _renameExternalMetrics: {
 					error("unresolved attribute \(attrKey) used in \(consumer)")
 				}
 				if item.provider_base == _|_ && list.Contains(_declaredAttributeKeys, attrKey) {
+					let isClear = len([for key, _ in item if key == "legacy_note_clear" {key}]) > 0
 					let binding = #Reference & {
 						requirement_level: *"recommended" | #Requirement
-						for field, val in item if field != "ref" && field != "sampling_relevant" {(field): val}
+						for field, val in item if field != "ref" && field != "sampling_relevant" && field != "legacy_note_clear" {(field): val}
 					}
 
 					// Snapshot the already typed base before binding it again for
 					// each use of a shared group. This retains exact CUE values.
 					let sourceBase = json.Unmarshal(json.Marshal(_effectiveAttributes[attrKey]))
 					let resolved = (#ResolveAttribute & {base: sourceBase, key: attrKey, ref: binding}).value
-					let isClear = list.Contains([for key, _ in clearLegacyNotes {key}], attrKey)
 					for field, val in resolved if field != "note" || !isClear {(field): val}
 					if preserveSampling {for field, val in item if field == "sampling_relevant" {(field): val}}
 				}
@@ -2125,6 +2188,10 @@ _legacyHelperSamplingChecks: {
 		}
 	}
 }
+_legacyHelperAuthoredNoteClears: {
+	for field, clear in registry if field == "legacy_helper_note_clears" {clear}
+}
+
 #GroupPass: {
 	previous: {...}
 	_ready: [for id, _ in previous {id}]
@@ -2145,6 +2212,7 @@ _legacyHelperSamplingChecks: {
 						}
 					}]
 					available: previous
+					for owner, val in _legacyHelperAuthoredNoteClears if owner == groupID {clearLegacyNotes: val}
 				}).result
 			}
 		}
@@ -2172,17 +2240,13 @@ _semanticAttributeGroups: {
 			selfExcluded: (#IsExcluded & {input: group}).value
 			entries:   group.attributes
 			available: _groupsForInclusion
+			for owner, val in _legacyHelperAuthoredNoteClears if owner == groupID {clearLegacyNotes: val}
 		}).result
 		(groupID): {
 			declaration: group
 			exclusions:  expansion.exclusions
 			if registry.legacy_helper_replace_attribute_annotations[groupID] == _|_ {
-				attributes: (#BindGroupUse & {
-					references: expansion.rows, consumer: groupID
-					if group.visibility == "internal" {
-						for field, val in group if field == "legacy_clear_binding_notes" {clearLegacyNotes: val}
-					}
-				}).value
+				attributes: (#BindGroupUse & {references: expansion.rows, consumer: groupID}).value
 			}
 			if registry.legacy_helper_replace_attribute_annotations[groupID] != _|_ {
 				if group.visibility != "internal" || group.retain_legacy_catalog == _|_ {
@@ -2295,11 +2359,7 @@ _semanticMetrics: {
 						selfExcluded: (#IsExcluded & {input: metric}).value
 						entries: metric.attribute_entries
 					}).result
-					attributes: (#BindGroupUse & {
-						references: expansion.rows, consumer: metricName
-						for groupID in (#EntryTargets & {entries: metric.attribute_entries}).value if list.Contains(_declaredGroupIDs, groupID)
-						for field, val in registry.attribute_groups[groupID] if field == "legacy_clear_binding_notes" {clearLegacyNotes: val}
-					}).value
+					attributes: (#BindGroupUse & {references: expansion.rows, consumer: metricName}).value
 				}
 				attributes: {
 					for attributeKey, use in metric.attributes {
@@ -2319,11 +2379,17 @@ _semanticMetrics: {
 #OverlayAttributeUse: {
 	original: {...}
 	patch: #ExpandedGroupAttribute
+	let isClear = len([for key, _ in patch if key == "legacy_note_clear" {key}]) > 0
 	value: {
+		if isClear && patch.provider_base != _|_ {
+			error("V1 helper note clears cannot target externally provided attribute slots")
+		}
 		for field, val in original if !list.Contains([for key, _ in patch {key}], field) {
 			(field): val
 		}
-		for field, val in patch if field != "ref" && field != "provider_base" && field != "annotations" {(field): val}
+		for field, val in patch if !list.Contains(["ref", "provider_base", "annotations", "legacy_note_clear"], field) {
+			if field != "note" || !isClear {(field): val}
+		}
 		if patch.annotations != _|_ {
 			let mergedAnnotations = (#MergeAttributeUseAnnotations & {
 				layers: [for layer in [original, patch] for k, v in layer if k == "annotations" {v}]
@@ -2798,6 +2864,10 @@ _semanticEntities: {
 	let overlayKeys = [for item in overlays {item.ref}]
 	let descEdits = [for field, items in patch if field == "description" for item in items {item}]
 	value: #ResolvedEntity & {
+		if (#IsExcluded & {input: base}).value {
+			error("refining a dependency-excluded entity is outside this scope")
+		}
+
 		if !list.UniqueItems(overlayKeys) {error("duplicate identifying attribute patch in \(consumer)")}
 		for key in overlayKeys if !list.Contains(identityKeys, key) {
 			error("attribute \(key) cannot become an identifying attribute in \(consumer)")
@@ -2874,7 +2944,7 @@ _semanticEntityRefinements: {
 		let namespaces = list.Concat([
 			for entry in list.Concat([parentAnnotations, childAnnotations]) {[for ns, _ in entry {ns}]},
 		])
-		for annotation, _ in {for ns in namespaces {(ns): true}} {
+		for annotation, _ in {for ns in namespaces {(ns): true}} if !metric || annotation != "config" {
 			(annotation): {
 				let childNamespace = [for x in childAnnotations for k, v in x if k == annotation {v}]
 				let childKeys = list.Concat([for x in childNamespace {[for k, _ in x {k}]}])
@@ -2883,6 +2953,16 @@ _semanticEntityRefinements: {
 				for body in childNamespace {body}
 			}
 		}
+		if metric {
+			let baseConfig = [for body in parentAnnotations for ns, v in body if ns == "config" {v}]
+			let patchConfig = [for body in childAnnotations for ns, v in body if ns == "config" {v}]
+			if len(baseConfig) > 0 && len(patchConfig) == 0 {config: baseConfig[0]}
+			if len(baseConfig) == 0 && len(patchConfig) > 0 {config: patchConfig[0]}
+			if len(baseConfig) > 0 && len(patchConfig) > 0 {
+				config: (#MergeMetricConfig & {parent: baseConfig[0], child: patchConfig[0]}).value
+			}
+		}
+
 	}
 }
 
@@ -3633,7 +3713,49 @@ _localEnumKeys: [for key, attr in registry.attributes if attr.type.members != _|
 	}
 }
 
+// Keep the private definition on the local wire without exposing an
+// association from a non-private signal that consumers could not follow.
+_privateEntityAssociationIDs: [
+	for id, entity in registry.entities if (#IsExcluded & {input: entity}).value {id},
+]
+#LocalAssociationLeaves: {
+	association: #ResolvedAssociation
+	value: [
+		for k, v in association if k == "type" && association.provenance == _|_ {v},
+		for k, v in association if k == "one_of" || k == "all_of"
+		for child in v for typ in (#LocalAssociationLeaves & {association: child}).value {typ},
+	]
+}
+
 resolvedRegistry: #ResolvedRegistry & {
+	if len(_privateEntityAssociationIDs) > 0 {
+		let associationSources = [
+			for family in [_semanticMetrics, _semanticSpans, _semanticEvents]
+			for signalID, item in family {id: signalID, signal: item},
+			for family in [_semanticMetricRefinements, _semanticSpanRefinements]
+			for signalID, item in family {id: signalID, signal: item.resolved},
+			for signalID, item in _semanticEventRefinements {id: signalID, signal: item},
+		]
+		for entry in associationSources
+		if !(#IsExcluded & {input: entry.signal}).value
+		for k, associations in entry.signal if k == "entity_associations"
+		for a in associations for target in (#LocalAssociationLeaves & {association: a}).value
+		if list.Contains(_privateEntityAssociationIDs, target) {
+			error("non-excluded signal \(entry.id) cannot associate with dependency-excluded entity \(target)")
+		}
+	}
+
+	for owner, _ in _legacyHelperAuthoredNoteClears {
+		if !list.Contains(_declaredGroupIDs, owner) {
+			error("V1 authored helper note clear has no declared owner: \(owner)")
+		}
+		if list.Contains(_declaredGroupIDs, owner) {
+			let group = registry.attribute_groups[owner]
+			if group.visibility != "internal" || group.retain_legacy_catalog == _|_ {
+				error("V1 authored helper note clear requires a retained private helper: \(owner)")
+			}
+		}
+	}
 	if registry.legacy_helper_replace_attribute_annotations != _|_ {
 		for helperID, _ in registry.legacy_helper_replace_attribute_annotations
 		if len(json.Marshal(#LegacyHelperAnnotationEdges & {helper: helperID})) == 0 {

@@ -160,10 +160,15 @@ with tempfile.TemporaryDirectory() as d:
     richer = work / "richer.yaml"
     original = paths["rpc/metrics.yaml"].read_bytes()
     assert original.count(b'        note: ""\n') == 2
-    richer.write_bytes(original.replace(b'        note: ""\n', b'        note: ""\n        brief: Unsupported override.\n', 1))
+    richer.write_bytes(original.replace(
+        b'      - ref: server.address\n        note: ""\n        requirement_level: opt_in\n',
+        b'      - ref: server.address\n        note: ""\n        requirement_level: opt_in\n'
+        b'      - ref: server.address\n        note: Conflicting sibling writer.\n',
+        1,
+    ))
     rejected = run(root/"cue-native/import-mixed.sh","--with-sources",richer,
                    *(paths[k] for k in sorted(paths) if k != "rpc/metrics.yaml"),ok=False)
-    assert not rejected.stdout and b"unsupported fields on V1 private helper note clear" in rejected.stderr
+    assert not rejected.stdout and b"requires exactly one authored ref" in rejected.stderr, rejected
     rejected = run(root/"cue-native/import-mixed.sh",*(paths[k] for k in sorted(paths)),ok=False)
     assert not rejected.stdout and b"V1 private helper note clears require retained authored sources" in rejected.stderr
 

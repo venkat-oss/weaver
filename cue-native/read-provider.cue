@@ -34,7 +34,11 @@ _selected: [{#Attribute, key: requested, type: #ConcreteAttributeType, provenanc
 let provider = {
 	schema_url: providerManifest.schema_url
 	attributes: (requested): {
-		for k, v in _selected[0] if k != "key" {(k): v}
+		// Package/catalog field order is not protocol data. Emit the
+		// companion data in one stable order for both stock and CUE wires.
+		for k in list.SortStrings([for key, _ in _selected[0] if key != "key" {key}]) {
+			(k): _selected[0][k]
+		}
 	}
 }
 providerProjection: {

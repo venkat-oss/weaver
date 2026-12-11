@@ -154,6 +154,38 @@ with TemporaryDirectory(prefix="weaver-staged-mixed-event-selectors-") as tmp:
         assert readbacks[0] == readbacks[1]
     assert outcomes["forward"][1] == outcomes["reverse"][1]
 
+    # The existing read-only CLI must not release the baseline report until
+    # the internal event carrier proof succeeds on the same frozen inputs.
+    def dependency_report(executable, cells, failure=None):
+        request = work / "dependency-request.json"
+        request.write_text(json.dumps({
+            "root_manifest": "stock-forward/manifest.yaml",
+            "providers": [{"manifest": str((p / "manifest.yaml").relative_to(work)),
+                           "wire": str((p / "resolved.yaml").relative_to(work))} for p in cells],
+            "symbols": [{"kind": kind, "namespace": "base", "id": name}
+                        for kind, name in (("metric", "lab.request"), ("event", "lab.request"),
+                                           ("event", "lab.new"))],
+        }))
+        sent = {p / f: ((p / f).read_bytes(), (p / f).stat().st_ino) for p in cells for f in file_names}
+        result = subprocess.run(
+            [Path(executable).resolve(), "--quiet", "--config", config, "registry", "verify-dependencies",
+             "--diagnostic-format", "json", "--request", request], cwd=work, env=lock["ENV"],
+            capture_output=True, timeout=25)
+        assert sent == {p: (p.read_bytes(), p.stat().st_ino) for p in sent}
+        if failure:
+            assert result.returncode != 0 and not result.stdout and failure in result.stderr.decode(), result
+            return
+        assert result.returncode == 0 and not result.stderr, result
+        report = json.loads(result.stdout)
+        assert [row["binding"]["symbol"]["kind"] for row in report["symbols"]] == ["metric", "event", "event"]
+        for row in report["symbols"]:
+            assert row["binding"]["selected_owner"] == uris["new"]
+            assert row["payload"]["attributes"]["lab.id"]["examples"] == [number]
+        assert report["graph"]["direct"] == [uris["a"], uris["b"]]
+
+    if cli := os.getenv("WEAVER_CLI"):
+        dependency_report(cli, tuple(providers.values()))
+
     refused = work / "refused"
     forged = work / "forged"
     existing = work / "native-forward"
@@ -169,6 +201,13 @@ with TemporaryDirectory(prefix="weaver-staged-mixed-event-selectors-") as tmp:
     wire["refinements"]["events"][0]["brief"] = "Forged same-ID event alias."
     put("resolved.yaml", wire)
     native(refused, changed, failure="staged same-ID event refinement differs from base")
+    if cli := os.getenv("WEAVER_CLI"):
+        dependency_report(cli, changed, failure="staged same-ID event refinement differs from base")
+        silent = copy.deepcopy(clean_wire)
+        silent["registry"]["events"] = []
+        silent["refinements"]["events"] = []
+        put("resolved.yaml", silent)
+        dependency_report(cli, changed, failure="no complete authored carrier route")
     wire = copy.deepcopy(clean_wire)
     wire["registry"]["events"].append(copy.deepcopy(wire["registry"]["events"][0]))
     put("resolved.yaml", wire)

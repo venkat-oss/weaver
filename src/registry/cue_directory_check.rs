@@ -47,7 +47,7 @@ pub(super) fn snapshot_local(
 pub(super) fn snapshot_local_without_policy(
     path: &Path,
 ) -> Result<(CueRegistry, DiagnosticMessages), DiagnosticMessages> {
-    snapshot_local_with_policy(path, false, None, &[], Some("local CUE Markdown"))
+    snapshot_local_impl(path, false, None, &[], LocalV2Purpose::Markdown)
 }
 
 pub(super) fn snapshot_local_for_emit(
@@ -60,7 +60,12 @@ pub(super) fn snapshot_local_for_stats(
     path: &Path,
     projections: &[(&str, &str)],
 ) -> Result<(CueRegistry, DiagnosticMessages), DiagnosticMessages> {
-    snapshot_local_with_policy(path, true, None, projections, Some("local CUE stats"))
+    let mut contract = projections.to_vec();
+    contract.push((
+        "stats_manifest_source.cue",
+        include_str!("../../cue-native/stats-manifest-source.cue"),
+    ));
+    snapshot_local_with_policy(path, true, None, &contract, Some("local CUE stats"))
 }
 
 pub(super) fn snapshot_local_with_policy(
@@ -70,12 +75,43 @@ pub(super) fn snapshot_local_with_policy(
     projections: &[(&str, &str)],
     no_directory_policy_for: Option<&str>,
 ) -> Result<(CueRegistry, DiagnosticMessages), DiagnosticMessages> {
+    snapshot_local_impl(
+        path,
+        require_manifest,
+        authoring_policy,
+        projections,
+        LocalV2Purpose::Existing(no_directory_policy_for),
+    )
+}
+
+#[derive(Clone, Copy)]
+enum LocalV2Purpose<'a> {
+    Existing(Option<&'a str>),
+    Markdown,
+}
+
+impl<'a> LocalV2Purpose<'a> {
+    fn sidecar_denial(self) -> Option<&'a str> {
+        match self {
+            Self::Existing(denial) => denial,
+            Self::Markdown => Some("local CUE Markdown"),
+        }
+    }
+}
+
+fn snapshot_local_impl(
+    path: &Path,
+    require_manifest: bool,
+    authoring_policy: Option<&Path>,
+    projections: &[(&str, &str)],
+    purpose: LocalV2Purpose<'_>,
+) -> Result<(CueRegistry, DiagnosticMessages), DiagnosticMessages> {
     let LocalDirectory {
         models,
         manifest,
         policy,
     } = scan(path, require_manifest)?;
-    if let Some(consumer) = no_directory_policy_for.filter(|_| policy.is_some()) {
+    if let Some(consumer) = purpose.sidecar_denial().filter(|_| policy.is_some()) {
         return Err(cue_error(format!(
             "{consumer} does not accept a registry-policy.cue sidecar",
         )));
@@ -112,7 +148,13 @@ pub(super) fn snapshot_local_with_policy(
         DIRECTORY_MANIFEST,
     ];
     contract.extend_from_slice(projections);
-    let mut registry = CueRegistry::snapshot(&inputs, data_policy.as_deref(), &contract)?;
+    let mut registry = if matches!(purpose, LocalV2Purpose::Markdown) {
+        // Neither the closed #V2Source nor the closed directory manifest
+        // can declare selectors. Whole-input vet still checks both schemas.
+        CueRegistry::snapshot_closed_markdown_directory(&inputs, &contract)?
+    } else {
+        CueRegistry::snapshot(&inputs, data_policy.as_deref(), &contract)?
+    };
     if let Some(policy) = policy {
         registry.set_policy_provenance(policy);
     }

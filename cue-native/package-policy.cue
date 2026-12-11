@@ -458,16 +458,24 @@ _attributeCompatibilityFindings: [
 	for key in list.SortStrings([for key, _ in _attributeCompatibilityUnique {key}]) {_attributeCompatibilityUnique[key]},
 ]
 
+// Read only present fields: refinement annotations are produced lazily,
+// and chained optional lookups can leave a missing namespace incomplete.
+#HasEventRemovalException: {
+	input: #ResolvedEvent
+	value: len([
+		for field, annotations in input if field == "annotations"
+		for namespace, fields in annotations if namespace == "compatibility"
+		for key, exceptions in fields if key == "policy_exceptions"
+		if list.Contains(exceptions, "event_missing") {true},
+	]) > 0
+}
 // The published stock refinement index includes the base event rows too.
-_eventRemovalExceptions: list.Concat([[
+_eventRemovalExceptions: [
 	for name, event in resolvedRegistry.events
-	if event.annotations.compatibility.policy_exceptions != _|_
-	if list.Contains(event.annotations.compatibility.policy_exceptions, "event_missing") {name},
-], [
+	if (#HasEventRemovalException & {input: event}).value {name},
 	for id, refinement in resolvedRegistry.refinements.events
-	if refinement.resolved.annotations.compatibility.policy_exceptions != _|_
-	if list.Contains(refinement.resolved.annotations.compatibility.policy_exceptions, "event_missing") {id},
-]])
+	if (#HasEventRemovalException & {input: refinement.resolved}).value {id},
+]
 _eventRemovalFindings: [
 	if packagePolicy.event_removals
 	for name in list.SortStrings([for key, _ in _policyBaselineFacts.events {key}])

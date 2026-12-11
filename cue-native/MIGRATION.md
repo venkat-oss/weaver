@@ -69,6 +69,12 @@ rejects legacy template options and directory policy sidecars, and does not
 replace arbitrary jq expressions. It retains local loader warnings on success
 and stale dry runs, not the full stock diagnostic stream.
 
+Explicit local JSON stats can additionally read a typed authored manifest
+`name`. The label stays in the authored input; it is not a schema identity
+or a package field. The ordinary native directory check and package lanes
+retain their stricter manifest contract. This does not switch ordinary stats
+to the CUE loader or change the retained resolver.
+
 [The resolved CUE contract](MODEL.md) is shared by existing native workflows.
 Extend it for rich attributes, groups, broader dependency graphs, and
 refinements before using those features in downstream commands. Keep telemetry

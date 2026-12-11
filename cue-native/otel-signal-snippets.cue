@@ -41,7 +41,11 @@ otelSignalSnippets: {
 		for id, metric in _otelDocumentedMetrics {
 			let current = metric
 			let row = #OtelMetricPageRow & {metric: current, renderEnums: true}
-			("metric:" + id): (#OtelPackageSnippet & {body: row.section + "\n"}).text
+
+			// Stock's snippet framing adds no extra blank line without an
+			// attribute table. Keep the generated metric page body intact.
+			let padding = {if len(metric.attributes) == 0 {""}, if len(metric.attributes) > 0 {"\n"}}
+			("metric:" + id): (#OtelPackageSnippet & {body: row.section + padding}).text
 		}
 	}
 }

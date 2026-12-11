@@ -21,12 +21,21 @@ git -C "$1" archive "$pin" templates/docs/markdown >"$tmp/corpus.tar"
 tar -xf "$tmp/corpus.tar" -C "$tmp"
 fixture="$tmp/templates/docs/markdown/tests/entity-associations"
 cp -R "$fixture/markdown" "$tmp/stock-snippets"
+mkdir "$tmp/stock-empty-metrics"
+# Both metric declarations and the association provider are untouched upstream
+# examples. Exercise them as snippets in addition to their stock registry pages.
+for name in myapp.host.uptime myapp.request.active; do
+    printf '<!-- weaver .registry.metrics[] | select(.name == "%s") -->\n<!-- endweaver -->\n' "$name"
+done >"$tmp/empty-metrics.md"
+cp "$tmp/empty-metrics.md" "$tmp/stock-empty-metrics/"
 (
     cd "$fixture"
     "$stock" --quiet registry generate --v2 --skip-policies -r registry --params params.yaml \
         --templates "$tmp/templates" docs/markdown "$tmp/stock"
     "$stock" --quiet registry update-markdown --v2 -r registry --params params.yaml \
         --templates "$tmp/templates" --target docs/markdown "$tmp/stock-snippets"
+    "$stock" --quiet registry update-markdown --v2 -r registry --params params.yaml \
+        --templates "$tmp/templates" --target docs/markdown "$tmp/stock-empty-metrics"
     "$stock" --quiet registry package --v2 --skip-policies -r _upstream \
         --resolved-registry-uri resolved.yaml -o "$tmp/provider"
     "$stock" --quiet registry package --v2 --skip-policies -r registry \
@@ -128,9 +137,17 @@ updated, count = re.subn(selectors, fill, original)
 assert count == 4
 (root / "direct-snippets.md").write_text(updated)
 
+empty_metrics = (root / "empty-metrics.md").read_text()
+updated, count = re.subn(selectors, fill, empty_metrics)
+assert count == 2
+assert resolved["metrics"]["myapp.host.uptime"]["attributes"] == {}
+assert resolved["metrics"]["myapp.request.active"]["attributes"] == {}
+(root / "direct-empty-metrics.md").write_text(updated)
+
 PY
 diff -ru "$fixture/expected" "$tmp/direct"
 cmp "$fixture/expected-markdown/myapp.md" "$tmp/direct-snippets.md"
+cmp "$tmp/stock-empty-metrics/empty-metrics.md" "$tmp/direct-empty-metrics.md"
 
 if [ -n "$native" ]; then
     "$native" --quiet registry package --v2 --skip-policies --cue-file "$tmp/model.cue" \
@@ -167,6 +184,9 @@ if [ -n "$native" ]; then
     test ! -e "$tmp/absent"
 
     cp -R "$fixture/markdown" "$tmp/native-snippets"
+    cp "$tmp/empty-metrics.md" "$tmp/native-snippets/"
+    cp -R "$tmp/native-snippets" "$tmp/before-update"
+    cp "$tmp/stock-empty-metrics/empty-metrics.md" "$tmp/stock-snippets/"
     update() {
         "$native" --quiet registry update-markdown --v2 --target cue-otel-signals-markdown \
             --cue-file "$tmp/model.cue" --cue-file "$tmp/manifest.cue" --cue-file "$tmp/pin.cue" \
@@ -177,12 +197,12 @@ if [ -n "$native" ]; then
         exit 1
     fi
     grep -Fi 'differences in dry-run' "$tmp/dry.log" >/dev/null
-    diff -ru "$fixture/markdown" "$tmp/native-snippets"
+    diff -ru "$tmp/before-update" "$tmp/native-snippets"
     if update >"$tmp/missing.log" 2>&1; then
         echo "Missing provider unexpectedly updated snippets" >&2
         exit 1
     fi
-    diff -ru "$fixture/markdown" "$tmp/native-snippets"
+    diff -ru "$tmp/before-update" "$tmp/native-snippets"
     update --cue-file "$tmp/provider.cue"
     diff -ru "$tmp/stock-snippets" "$tmp/native-snippets"
     update --dry-run --cue-file "$tmp/provider.cue"

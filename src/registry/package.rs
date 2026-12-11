@@ -8,13 +8,14 @@ use std::path::{Path, PathBuf};
 
 use clap::Args;
 use log::info;
+use weaver_checker::FindingModifier;
 use weaver_common::log_success;
 
 use weaver_common::diagnostic::{DiagnosticMessage, DiagnosticMessages};
 use weaver_semconv::registry_repo::RegistryRepo;
 use weaver_semconv::v2::manifest::{PublicationRegistryManifest, RegistryManifest};
 
-use crate::registry::cue::{cue_error, guard_cue_registry, CueRegistry};
+use crate::registry::cue::{cue_error, guard_cue_registry_with_finding_filters, CueRegistry};
 use crate::registry::verify_dependencies::{staged_publication_snapshot, StagedPublicationKind};
 use crate::registry::{load_config, Error, PolicyArgs, RegistryArgs};
 use crate::weaver::WeaverEngine;
@@ -136,6 +137,7 @@ fn publication_uri(resolved_registry_uri: &str) -> Result<String, DiagnosticMess
 fn package_cue(
     files: &[PathBuf],
     policy: Option<&Path>,
+    finding_modifier: Option<FindingModifier>,
     resolved_registry_uri: &str,
     output: &Path,
 ) -> Result<ExitDirectives, DiagnosticMessages> {
@@ -144,7 +146,8 @@ fn package_cue(
         files,
         policy,
         &[PACKAGE_PROJECTION, ("publication_uri.cue", &uri)],
-    )?;
+    )?
+    .with_policy_finding_modifier(finding_modifier);
     publish_cue(&cue, output, DiagnosticMessages::empty())
 }
 
@@ -353,16 +356,22 @@ pub(crate) fn command(
 
     if let Some(files) = cmd_config.config.cue_file {
         let cue_policy = cmd_config.config.cue_policy_file.as_deref();
-        guard_cue_registry(
+        let finding_modifier = guard_cue_registry_with_finding_filters(
             &files,
-            cue_policy,
+            (cue_policy, args.cue_policy_file.is_some()),
             cmd_config.registry.v2,
             &cmd_config.policy,
             &args.registry,
             &args.policy,
             cfg,
         )?;
-        return package_cue(&files, cue_policy, &resolved_registry_uri, &output);
+        return package_cue(
+            &files,
+            cue_policy,
+            finding_modifier,
+            &resolved_registry_uri,
+            &output,
+        );
     }
 
     if cmd_config.config.cue_policy_file.is_some() {

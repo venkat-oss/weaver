@@ -9,7 +9,7 @@ use std::process::Command;
 
 use globset::{Glob, GlobSetBuilder};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use weaver_checker::{NameMatcher, PolicyFinding};
+use weaver_checker::{FindingMatcher, FindingModifier, NameMatcher, PolicyFinding};
 use weaver_common::diagnostic::{DiagnosticMessage, DiagnosticMessages};
 use weaver_config::{EffectivePolicyConfig, WeaverConfig};
 use weaver_forge::v2::registry::ForgeResolvedRegistry;
@@ -93,13 +93,22 @@ struct PolicyNameGlobProof {
     names: Vec<String>,
 }
 
+#[derive(Clone, Copy)]
+enum SelectorHandling {
+    MatchFromSnapshot,
+    NoPatternsInSnapshot,
+    DisallowedByClosedDirectory,
+}
+
 pub(crate) struct CueRegistry {
     staging: tempfile::TempDir,
     paths: Vec<PathBuf>,
     policy: Option<PathBuf>,
+    finding_modifier: Option<FindingModifier>,
     required_policy_baseline_rule: Option<String>,
     policy_baseline_attached: bool,
     offline: bool,
+    selectors: SelectorHandling,
 }
 
 impl CueRegistry {
@@ -108,7 +117,13 @@ impl CueRegistry {
         policy: Option<&Path>,
         projections: &[(&str, &str)],
     ) -> Result<Self, DiagnosticMessages> {
-        Self::snapshot_with_registry(files, policy, projections, false)
+        Self::snapshot_with_registry(
+            files,
+            policy,
+            projections,
+            false,
+            SelectorHandling::MatchFromSnapshot,
+        )
     }
 
     /// Snapshot and evaluate standalone inputs without a CUE module registry.
@@ -117,7 +132,29 @@ impl CueRegistry {
         policy: Option<&Path>,
         projections: &[(&str, &str)],
     ) -> Result<Self, DiagnosticMessages> {
-        Self::snapshot_with_registry(files, policy, projections, true)
+        Self::snapshot_with_registry(
+            files,
+            policy,
+            projections,
+            true,
+            SelectorHandling::MatchFromSnapshot,
+        )
+    }
+
+    /// Called only after the Markdown directory loader freezes the closed
+    /// V2 definition stream and rejects any user-supplied CUE policy. Its
+    /// directory manifest permits only an empty dependency array.
+    pub(super) fn snapshot_closed_markdown_directory(
+        files: &[PathBuf],
+        directory_contract: &[(&str, &str)],
+    ) -> Result<Self, DiagnosticMessages> {
+        Self::snapshot_with_registry(
+            files,
+            None,
+            directory_contract,
+            false,
+            SelectorHandling::DisallowedByClosedDirectory,
+        )
     }
 
     fn snapshot_with_registry(
@@ -125,6 +162,7 @@ impl CueRegistry {
         policy: Option<&Path>,
         projections: &[(&str, &str)],
         offline: bool,
+        selectors: SelectorHandling,
     ) -> Result<Self, DiagnosticMessages> {
         let staging = tempfile::tempdir().map_err(cue_error)?;
         let mut contract = vec![
@@ -184,11 +222,15 @@ impl CueRegistry {
             staging,
             paths,
             policy: policy.map(Path::to_path_buf),
+            finding_modifier: None,
             required_policy_baseline_rule: None,
             policy_baseline_attached: false,
             offline,
+            selectors,
         };
-        registry.match_dependency_selectors()?;
+        if matches!(selectors, SelectorHandling::MatchFromSnapshot) {
+            registry.match_dependency_selectors()?;
+        }
         if registry.policy.is_some() {
             registry.prepare_policy()?;
         }
@@ -214,6 +256,9 @@ impl CueRegistry {
     fn match_dependency_selectors(&mut self) -> Result<(), DiagnosticMessages> {
         let DependencySelectorInput { metrics, events } = self.export("dependencySelectorInput")?;
         if metrics.patterns.is_empty() && events.patterns.is_empty() {
+            // These lists came from the same frozen input that validation
+            // will use. An empty pattern list cannot produce unmatched rows.
+            self.selectors = SelectorHandling::NoPatternsInSnapshot;
             return Ok(());
         }
 
@@ -415,6 +460,14 @@ impl CueRegistry {
         self.policy = Some(path);
     }
 
+    pub(super) fn with_policy_finding_modifier(
+        mut self,
+        modifier: Option<FindingModifier>,
+    ) -> Self {
+        self.finding_modifier = modifier;
+        self
+    }
+
     pub(crate) fn validate(&self) -> Result<Option<DiagnosticMessages>, DiagnosticMessages> {
         if let (Some(rule), false) = (
             &self.required_policy_baseline_rule,
@@ -426,10 +479,21 @@ impl CueRegistry {
         }
         let _ = self.run(&["vet", "-c"])?;
         if let Some(policy) = &self.policy {
-            let findings: Vec<PolicyFinding> = self.export("packageFindings")?;
+            let mut findings: Vec<PolicyFinding> = self.export("packageFindings")?;
+            // Only successfully produced typed findings can be suppressed.
+            // Baseline, model and policy evaluation errors return before this.
+            if let Some(modifier) = &self.finding_modifier {
+                findings = findings
+                    .into_iter()
+                    .filter_map(|finding| modifier.apply(finding))
+                    .collect();
+            }
             if !findings.is_empty() {
                 return Err(policy_findings(findings, &policy.display().to_string()));
             }
+        }
+        if !matches!(self.selectors, SelectorHandling::MatchFromSnapshot) {
+            return Ok(None);
         }
         let UnmatchedDependencySelectors { metrics, events } =
             self.export("unmatchedDependencySelectors")?;
@@ -605,6 +669,29 @@ pub(crate) fn guard_cue_registry(
     policy_args: &PolicyArgs,
     config: Option<&WeaverConfig>,
 ) -> Result<(), DiagnosticMessages> {
+    guard_cue_registry_with_finding_filters(
+        files,
+        (cue_policy, false),
+        v2,
+        policy,
+        registry_args,
+        policy_args,
+        config,
+    )
+    .map(|_| ())
+}
+
+/// Filters apply only to explicitly selected CUE policies in callers that
+/// attach the returned modifier to their immutable check/package snapshot.
+pub(super) fn guard_cue_registry_with_finding_filters(
+    files: &[PathBuf],
+    (cue_policy, filters_allowed): (Option<&Path>, bool),
+    v2: bool,
+    policy: &EffectivePolicyConfig,
+    registry_args: &RegistryArgs,
+    policy_args: &PolicyArgs,
+    config: Option<&WeaverConfig>,
+) -> Result<Option<FindingModifier>, DiagnosticMessages> {
     guard_cue_inputs(files, v2, registry_args, config)?;
     if cue_policy.is_some() {
         if policy.skip_policies {
@@ -615,18 +702,31 @@ pub(crate) fn guard_cue_registry(
         if policy_args.policies.is_some()
             || policy_args.policy_timeout.is_some()
             || policy.display_policy_coverage
-            || config.is_some_and(|c| {
-                c.policy.paths.is_some()
-                    || c.policy.timeout.is_some()
-                    || c.policy.finding_filters.is_some()
-            })
+            || config.is_some_and(|c| c.policy.paths.is_some() || c.policy.timeout.is_some())
         {
-            return Err(cue_error("CUE registry policies do not support Weaver's Rego policy paths, timeout, coverage, or finding filters"));
+            return Err(cue_error(
+                "CUE registry policies do not support Weaver's Rego policy paths, timeout, or coverage",
+            ));
         }
+        if !filters_allowed
+            && (!policy.finding_filters.is_empty()
+                || config.is_some_and(|c| c.policy.finding_filters.is_some()))
+        {
+            return Err(cue_error(
+                "configured finding filters require an explicit --cue-policy-file on CUE registry check or package",
+            ));
+        }
+        let matchers = policy
+            .finding_filters
+            .iter()
+            .map(FindingMatcher::try_from)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(crate::weaver::Error::from)?;
+        return Ok(FindingModifier::from_matchers(matchers));
     } else if !policy.skip_policies {
         return Err(cue_error("the CUE backend cannot enforce Weaver policies; select --cue-policy-file, use a YAML registry, or explicitly disable policies with --skip-policies=true"));
     }
-    Ok(())
+    Ok(None)
 }
 
 #[cfg(test)]

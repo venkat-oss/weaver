@@ -123,8 +123,9 @@ denied "$tmp/reference-filtered" "$tmp/stock.json" package "$reference" "$tmp/ex
 denied "$tmp/native-filtered" "$tmp/native.json" native "$tmp/default.toml" "$tmp/native-filtered" \
     --cue-file "$fixtures/violations.cue" --cue-file "$fixtures/frontend-exception.cue"
 compare_denials '["demo.backend.duration"]'
-denied "$tmp/native-legacy" "$tmp/unsupported.json" native "$tmp/exclude.toml" "$tmp/native-legacy"
-grep -F 'finding filters' "$tmp/unsupported.json" >/dev/null
+denied "$tmp/native-config-filter" "$tmp/native.json" native "$tmp/exclude.toml" "$tmp/native-config-filter" \
+    --cue-file "$fixtures/violations.cue"
+compare_denials '["demo.backend.duration"]'
 denied "$tmp/native-rego" "$tmp/unsupported.json" native "$tmp/default.toml" "$tmp/native-rego" -p "$tmp/registry/policy.rego"
 grep -F 'Rego policy paths' "$tmp/unsupported.json" >/dev/null
 denied "$tmp/native-skipped" "$tmp/skipped.json" native "$tmp/default.toml" "$tmp/native-skipped" --skip-policies=true

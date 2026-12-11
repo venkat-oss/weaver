@@ -2,7 +2,10 @@
 
 //! Check a semantic convention registry.
 
-use crate::registry::cue::{check_authored_enum, cue_error, guard_cue_registry, CueRegistry};
+use crate::registry::cue::{
+    check_authored_enum, cue_error, guard_cue_registry, guard_cue_registry_with_finding_filters,
+    CueRegistry,
+};
 use crate::registry::{load_config, PolicyArgs, RegistryArgs};
 use crate::weaver::WeaverEngine;
 use crate::{DiagnosticArgs, ExitDirectives};
@@ -228,16 +231,17 @@ pub(crate) fn command(
             return Err(cue_error("CUE check does not support baseline comparison"));
         }
         let cue_policy = cmd_config.config.cue_policy_file.as_deref();
-        guard_cue_registry(
+        let finding_modifier = guard_cue_registry_with_finding_filters(
             files,
-            cue_policy,
+            (cue_policy, args.cue_policy_file.is_some()),
             cmd_config.registry.v2,
             &cmd_config.policy,
             &args.registry,
             &args.policy,
             cfg,
         )?;
-        let mut registry = CueRegistry::snapshot(files, cue_policy, &[])?;
+        let mut registry = CueRegistry::snapshot(files, cue_policy, &[])?
+            .with_policy_finding_modifier(finding_modifier);
         if let Some(baseline_files) = &cmd_config.config.cue_baseline_file {
             if baseline_files.is_empty() || cue_policy.is_none() {
                 return Err(cue_error(

@@ -2,7 +2,7 @@
 
 //! Read package artifacts for the bounded staged dependency CUE projection.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
@@ -10,6 +10,7 @@ use std::process::Command;
 
 use clap::Args;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use weaver_common::diagnostic::{DiagnosticMessage, DiagnosticMessages};
 
 use crate::registry::cue::{cue_error, import_yaml_documents, strict_yaml_preflight, CueRegistry};
@@ -57,6 +58,20 @@ pub(super) fn command(args: &VerifyDependenciesArgs) -> Result<ExitDirectives, D
     let base = args.request.parent().unwrap_or_else(|| Path::new("."));
     let stage = tempfile::tempdir().map_err(cue_error)?;
     let mut artifacts = Artifacts::new(base, stage.path());
+    let event_count = request
+        .symbols
+        .iter()
+        .filter(|item| item.kind == "event")
+        .count();
+    if event_count > 0 {
+        // Bound snapshot evaluation work, not any topology shape.
+        if event_count.saturating_mul(request.providers.len()) > 64 {
+            return Err(cue_error(
+                "staged event carrier proof exceeds 64 package-symbol cells",
+            ));
+        }
+        artifacts.exact_digests = Some(BTreeMap::new());
+    }
     artifacts.load(&request.root_manifest, "rootManifest")?;
     let symbols = serde_json::to_string(&request.symbols).map_err(cue_error)?;
     artifacts.load_providers(
@@ -70,6 +85,9 @@ pub(super) fn command(args: &VerifyDependenciesArgs) -> Result<ExitDirectives, D
             .args(&artifacts.inputs),
         "could not verify staged dependencies",
     )?;
+    if event_count > 0 {
+        artifacts.verify_event_carriers(&bytes, request.providers.len(), event_count)?;
+    }
     io::stdout().lock().write_all(&bytes).map_err(cue_error)?;
     Ok(ExitDirectives {
         exit_code: 0,
@@ -261,7 +279,7 @@ pub(super) fn staged_publication_snapshot(
 #[serde(deny_unknown_fields)]
 struct StagedPolicyData {
     #[serde(rename = "packagePolicy")]
-    _package_policy: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
+    _package_policy: BTreeMap<String, serde::de::IgnoredAny>,
 }
 
 fn staged_policy_data(
@@ -300,6 +318,7 @@ struct Artifacts<'a> {
     base: &'a Path,
     stage: &'a Path,
     seen: BTreeSet<PathBuf>,
+    exact_digests: Option<BTreeMap<String, String>>,
     inputs: Vec<PathBuf>,
 }
 
@@ -309,6 +328,7 @@ impl<'a> Artifacts<'a> {
             base,
             stage,
             seen: BTreeSet::new(),
+            exact_digests: None,
             inputs: Vec::new(),
         }
     }
@@ -380,6 +400,9 @@ impl<'a> Artifacts<'a> {
         // bytes (including exact integers) as the source of witness values.
         let _ = strict_yaml_preflight(&bytes)
             .map_err(|err| cue_error(format!("invalid YAML artifact {}: {err}", path.display())))?;
+        if let Some(digests) = &mut self.exact_digests {
+            let _ = digests.insert(name.to_owned(), format!("{:x}", Sha256::digest(&bytes)));
+        }
         let source = self.stage.join(format!("{name}.yaml"));
         let output = self.stage.join(format!("{name}.cue"));
         fs::write(&source, bytes).map_err(cue_error)?;
@@ -388,6 +411,100 @@ impl<'a> Artifacts<'a> {
             &format!("could not import {}", path.display()),
         )?;
         self.inputs.push(output);
+        Ok(())
+    }
+
+    /// Complete carrier evidence for event reports, before stdout is touched.
+    /// Each exact input is frozen by load(); the report and seed numbers
+    /// are carried as raw CUE/JSON, never reserialized by Rust.
+    fn verify_event_carriers(
+        &mut self,
+        report: &[u8],
+        provider_count: usize,
+        event_count: usize,
+    ) -> Result<(), DiagnosticMessages> {
+        #[derive(Deserialize)]
+        struct CarrierHandoff {
+            seed_json: String,
+        }
+
+        let digests = self
+            .exact_digests
+            .as_ref()
+            .ok_or_else(|| cue_error("missing frozen carrier digests"))?;
+        let digest = |name: &str| {
+            digests
+                .get(name)
+                .ok_or_else(|| cue_error("missing digest for frozen carrier artifact"))
+        };
+        let mut pairs = Vec::with_capacity(provider_count);
+        for i in 0..provider_count {
+            pairs.push(serde_json::json!({
+                "manifest_sha256": digest(&format!("manifest{i}"))?,
+                "wire_sha256": digest(&format!("wire{i}"))?,
+            }));
+        }
+        let digest_root = serde_json::to_string(digest("rootManifest")?).map_err(cue_error)?;
+        let pairs = serde_json::to_string(&pairs).map_err(cue_error)?;
+        let report = std::str::from_utf8(report).map_err(cue_error)?;
+        let handoff = self.stage.join("event_carrier_handoff.cue");
+        fs::write(
+            &handoff,
+            format!("package registry\n_confirmedDependencyReport: {report}\n_rootCarrierDigest: {digest_root}\n_carrierPairDigests: {pairs}\n"),
+        )
+        .map_err(cue_error)?;
+        self.attach_contracts([
+            (
+                "staged_carrier_batch.cue",
+                include_str!("../../cue-native/staged-carrier-batch.cue"),
+            ),
+            (
+                "staged_carrier_boundary.cue",
+                include_str!("../../cue-native/staged-carrier-boundary.cue"),
+            ),
+            (
+                "staged_exact_offer_witness.cue",
+                include_str!("../../cue-native/staged-exact-offer-witness.cue"),
+            ),
+        ])?;
+        let seed = self.run(
+            Command::new("cue")
+                .args(["export", "-e", "stagedEventCarrierSeeds", "--out", "json"])
+                .args(&self.inputs)
+                .arg(handoff),
+            "could not snapshot complete staged event carriers",
+        )?;
+        let handoffs: Vec<CarrierHandoff> = serde_json::from_slice(&seed).map_err(cue_error)?;
+        if handoffs.len() != event_count {
+            return Err(cue_error(
+                "staged carrier proof count differs from requested events",
+            ));
+        }
+
+        // Open a new evaluator on each concrete event seed. The batch
+        // provenance checks have already run; lazy nested re-entry can
+        // produce CUE v0.17.1 structural cycles even for valid inputs.
+        let proof_path = self.stage.join("event_carrier_proof.cue");
+        for handoff in handoffs {
+            fs::write(
+                &proof_path,
+                format!(
+                    "package registry\nconfirmed: #ProveStagedOffer & {}\n",
+                    handoff.seed_json
+                ),
+            )
+            .map_err(cue_error)?;
+            let _proof = self.run(
+                Command::new("cue")
+                    .args(["export", "-e", "confirmed", "--out", "json"])
+                    .arg(self.stage.join("registry.cue"))
+                    .arg(self.stage.join("staged_dependency_graph.cue"))
+                    .arg(self.stage.join("staged_dependency_payload.cue"))
+                    .arg(self.stage.join("staged_exact_offer_witness.cue"))
+                    .arg(&proof_path),
+                "could not prove complete staged event carrier routes",
+            )?;
+        }
         Ok(())
     }
 

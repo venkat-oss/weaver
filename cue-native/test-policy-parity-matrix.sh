@@ -131,8 +131,9 @@ deny native-filtered check_native default --cue-file "$tmp/finding.cue"
 deny native-wrong-context check_native default --cue-file "$tmp/wrong-finding.cue"
 deny native-invalid-context check_native default --cue-file "$tmp/invalid-context.cue"
 grep -F 'context.other' "$tmp/native-invalid-context.json" >/dev/null
-deny native-unsupported check_native filter
-grep -F 'finding filters' "$tmp/native-unsupported.json" >/dev/null
+deny native-config-filtered check_native filter
+deny native-config-wrong-type check_native wrong-type
+deny native-config-wrong-context check_native wrong-context
 
 # Match the exact stock matcher, including ranges, negation, and alternation.
 for pair in 'range:[f-h]*' 'both:[bf]*' 'negated:[!f-h]*' 'alternation:{frontend,backend}' 'invalid:['; do
@@ -143,6 +144,7 @@ for pair in 'range:[f-h]*' 'both:[bf]*' 'negated:[!f-h]*' 'alternation:{frontend
         "$tmp/finding.cue" >"$tmp/$label.cue"
     deny "stock-$label" check_stock "$label"
     deny "native-$label" check_native default --cue-file "$tmp/$label.cue"
+    deny "native-config-$label" check_native "$label"
 done
 # The compiled rule index is its position in the mixed exact/glob exclusion list.
 cat >"$tmp/mixed.cue" <<'CUE'
@@ -222,9 +224,9 @@ backend = ("demo.backend.duration", "demo.request.id")
 frontend_request = ("demo.frontend.duration", "demo.request.id")
 frontend_customer = ("demo.frontend.duration", "demo.customer.id")
 all_findings = [backend, frontend_customer, frontend_request]
-for case in ("stock-all", "stock-wrong-type", "stock-wrong-context", "native-all", "native-wrong-context"):
+for case in ("stock-all", "stock-wrong-type", "stock-wrong-context", "native-all", "native-wrong-context", "native-config-wrong-type", "native-config-wrong-context"):
     assert findings(case) == all_findings, (case, findings(case))
-for case in ("stock-filtered", "native-filtered"):
+for case in ("stock-filtered", "native-filtered", "native-config-filtered"):
     assert findings(case) == [backend, frontend_customer], (case, findings(case))
 assert findings("native-whole") == [backend], findings("native-whole")
 for case, remain in {
@@ -234,10 +236,10 @@ for case, remain in {
     "alternation": [frontend_customer],
     "mixed": [frontend_customer],
 }.items():
-    for prefix in ("stock", "native"):
+    for prefix in (("stock", "native") if case == "mixed" else ("stock", "native", "native-config")):
         label = f"{prefix}-{case}"
         assert findings(label) == remain, (label, findings(label))
-for label in ("stock-invalid", "native-invalid", "native-invalid-package", "native-invalid-without-findings"):
+for label in ("stock-invalid", "native-invalid", "native-config-invalid", "native-invalid-package", "native-invalid-without-findings"):
     rows = json.loads((root / f"{label}.json").read_text())
     error, = [row["error"]["Checker"] for row in rows if "Checker" in row.get("error", {})]
     assert error["type"] == "invalid_glob_pattern", error
