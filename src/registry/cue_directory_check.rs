@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Fail-closed local V2 directory adapter for builds without Rego.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::registry::cue::{cue_error, CueRegistry};
+use weaver_common::diagnostic::DiagnosticMessages;
+
+const SOURCE_POLICY: &str = "registry-policy.cue";
+
+/// Consume a flat directory in which every entry is accounted for. Never open
+/// a registry archive, use an external resolver, or fall back to Rego here.
+pub(super) fn check(path: &Path) -> Result<Option<DiagnosticMessages>, DiagnosticMessages> {
+    let mut model = None;
+    let mut manifest = None;
+    let mut policy = None;
+    if !fs::symlink_metadata(path).map_err(cue_error)?.is_dir() {
+        return Err(cue_error("local directory check requires a real directory"));
+    }
+    let mut entries = fs::read_dir(path)
+        .map_err(cue_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(cue_error)?;
+    entries.sort_by_key(fs::DirEntry::file_name);
+    for entry in entries {
+        let filename = entry.file_name();
+        let kind = entry.file_type().map_err(cue_error)?;
+        let candidate = entry.path();
+        if !kind.is_file() {
+            return Err(cue_error(format!(
+                "directory check requires regular files; unsupported entry {}",
+                candidate.display()
+            )));
+        }
+        let slot = match filename.to_str() {
+            Some(SOURCE_POLICY) => &mut policy,
+            Some("manifest.yaml" | "manifest.yml") => &mut manifest,
+            Some(name) if name.ends_with(".rego") => {
+                return Err(cue_error(format!(
+                    "directory check cannot evaluate a legacy Rego policy: {}",
+                    candidate.display()
+                )))
+            }
+            Some(name) if name.ends_with(".yaml") || name.ends_with(".yml") => &mut model,
+            _ => {
+                return Err(cue_error(format!(
+                    "unsupported local directory check entry: {}",
+                    candidate.display()
+                )))
+            }
+        };
+        if slot.replace(candidate).is_some() {
+            return Err(cue_error(
+                "directory check supports exactly one authored V2 definition and at most one manifest",
+            ));
+        }
+    }
+    let model =
+        model.ok_or_else(|| cue_error("expected one authored V2 definition in directory"))?;
+    let stage = tempfile::tempdir().map_err(cue_error)?;
+    let temp = stage.path();
+    let mut inputs = vec![decode_yaml(
+        temp,
+        &model,
+        "definition",
+        "_directoryDefinitions",
+    )?];
+    if let Some(manifest) = manifest {
+        inputs.push(decode_yaml(
+            temp,
+            &manifest,
+            "manifest",
+            "_directoryManifests",
+        )?);
+    }
+    let data_policy = policy
+        .as_deref()
+        .map(|file| isolate_policy(temp, file))
+        .transpose()?;
+    let mut registry = CueRegistry::snapshot(
+        &inputs,
+        data_policy.as_deref(),
+        &[
+            (
+                "import_v2.cue",
+                include_str!("../../cue-native/import-v2.cue"),
+            ),
+            (
+                "directory_check.cue",
+                include_str!("../../cue-native/directory-check.cue"),
+            ),
+        ],
+    )?;
+    if let Some(policy) = policy {
+        registry.set_policy_provenance(policy);
+    }
+    let extra = registry.validate()?;
+    // Keep the stock warning and its authored path on successful V2 loads.
+    let mut warnings = DiagnosticMessages::from(weaver_resolver::Error::FailToResolveDefinition(
+        weaver_semconv::Error::UnstableFileFormat {
+            file_format: "definition/2".to_owned(),
+            provenance: model.display().to_string(),
+        },
+    ));
+    if let Some(extra) = extra {
+        warnings.extend(extra);
+    }
+    Ok(Some(warnings))
+}
+
+fn decode_yaml(
+    temp: &Path,
+    path: &Path,
+    stem: &str,
+    field: &str,
+) -> Result<PathBuf, DiagnosticMessages> {
+    let bytes = fs::read(path).map_err(cue_error)?;
+    // Only a key/tag preflight; CUE receives the original file bytes, not
+    // a serde round trip that could change numeric or authored values.
+    let mut options = serde_saphyr::Options::default();
+    options.duplicate_keys = serde_saphyr::DuplicateKeyPolicy::Error;
+    options.merge_keys = serde_saphyr::MergeKeyPolicy::Error;
+    options.reject_unsupported_tags = true;
+    let _: serde_json::Value =
+        serde_saphyr::from_slice_with_options(&bytes, options).map_err(cue_error)?;
+    let source = temp.join(format!("{stem}.yaml"));
+    let output = temp.join(format!("{stem}.cue"));
+    fs::write(&source, bytes).map_err(cue_error)?;
+    let _ = run(
+        temp,
+        Command::new("cue")
+            .args(["import", "-p", "registry", "--list", "-l"])
+            .arg(format!("{field}:"))
+            .arg("yaml:")
+            .arg(source)
+            .arg("-o")
+            .arg(&output),
+        "could not decode directory YAML",
+    )?;
+    Ok(output)
+}
+
+fn isolate_policy(temp: &Path, policy: &Path) -> Result<PathBuf, DiagnosticMessages> {
+    let source = temp.join(SOURCE_POLICY);
+    let _ = fs::copy(policy, &source).map_err(cue_error)?;
+    // Evaluate the local policy independently: it can define CUE helpers but
+    // cannot unify additional data into the canonical registry. The complete
+    // exported package must consist only of concrete packagePolicy data.
+    let encoded = run(
+        temp,
+        Command::new("cue")
+            .args(["export", "--out", "json"])
+            .arg(source),
+        "could not evaluate directory CUE policy",
+    )?;
+    let fields: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_slice(&encoded).map_err(cue_error)?;
+    if fields.len() != 1
+        || !fields
+            .get("packagePolicy")
+            .is_some_and(serde_json::Value::is_object)
+    {
+        return Err(cue_error(
+            "directory CUE policy must export only a packagePolicy object",
+        ));
+    }
+    let output = temp.join("isolated_policy.cue");
+    let body = String::from_utf8(encoded).map_err(cue_error)?;
+    fs::write(&output, format!("package registry\n{body}\n")).map_err(cue_error)?;
+    Ok(output)
+}
+
+fn run(temp: &Path, command: &mut Command, what: &str) -> Result<Vec<u8>, DiagnosticMessages> {
+    let process = command
+        .current_dir(temp)
+        .env("CUE_REGISTRY", "none")
+        .env("CUE_CACHE_DIR", temp.join("cue-cache"))
+        .output()
+        .map_err(|err| cue_error(format!("{what}: {err}")))?;
+    if !process.status.success() {
+        return Err(cue_error(format!(
+            "{what} ({}): {}",
+            process.status,
+            String::from_utf8_lossy(&process.stderr).trim()
+        )));
+    }
+    Ok(process.stdout)
+}

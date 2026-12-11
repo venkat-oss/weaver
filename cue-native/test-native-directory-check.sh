@@ -1,0 +1,150 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+set -eu
+cd "$(dirname "$0")/.."
+root=$PWD
+stock=$(realpath "$(command -v "${WEAVER:-weaver}")")
+candidate=$(realpath "${WEAVER_CLI:-target/debug/weaver}")
+exec python3 - "$root" "$stock" "$candidate" "${1:-}" <<'PY'
+import hashlib
+import json
+from pathlib import Path
+import os
+import subprocess
+import sys
+import tempfile
+
+root, stock, candidate = map(Path, sys.argv[1:4])
+mode = sys.argv[4]
+assert mode in ("", "--engine-free")
+original = root / "tests/v2_check_before_resolution"
+model = (original / "test.yaml").read_bytes()
+rego = (original / "before_resolution_error.rego").read_bytes()
+assert hashlib.sha256(model).hexdigest() == "dd10eace08cc7ae4cefa6e675300bcaca249b0025a42a6417b89f10f059a0748"
+assert hashlib.sha256(rego).hexdigest() == "0e6ffd502eb3c003a4badd34dc8b3c2ac7a5f2699f14aed92aadeefa919c32fb"
+assert subprocess.check_output([stock, "--version"]) == b"weaver 0.29.0\n"
+env = {k: v for k, v in os.environ.items() if not k.startswith("WEAVER_")}
+env["NO_COLOR"] = "1"
+
+with tempfile.TemporaryDirectory(prefix="native-directory-policy-") as td:
+    work = Path(td)
+    config = work / "empty.toml"
+    config.touch()
+
+    def snapshot(folder):
+        return {p.name: ("link", os.readlink(p)) if p.is_symlink() else
+                ("file", p.read_bytes()) if p.is_file() else ("dir", sorted(q.name for q in p.iterdir()))
+                for p in folder.iterdir()}
+
+    def run(binary, folder, *args, cwd=work, cfg=config):
+        before = snapshot(folder) if folder.is_dir() else None
+        output = subprocess.run([binary, "--quiet", "--config", cfg, "registry", "check",
+                                 "-r", folder, "--diagnostic-format", "json", *args],
+                                cwd=cwd, env=env, capture_output=True, timeout=60)
+        assert not output.stdout, (binary, output)
+        if before is not None:
+            assert snapshot(folder) == before, (binary, output)
+        return output
+
+    def make(name, source=model):
+        folder = work / name
+        folder.mkdir()
+        (folder / "test.yaml").write_bytes(source)
+        return folder
+
+    def expect_error(out, message):
+        assert out.returncode == 1, out
+        rows = json.loads(out.stderr)
+        assert any(message in row["diagnostic"]["message"] for row in rows), rows
+        assert not any("violation" in row.get("error", {}) for row in rows), rows
+
+    plain = make("plain")
+    expected = run(stock, plain)
+    assert expected.returncode == 0, expected
+    assert json.loads(expected.stderr)[0]["error"] == {
+        "FailToResolveDefinition": {"UnstableFileFormat": {
+            "file_format": "definition/2", "provenance": str(plain / "test.yaml")}}}
+    observed = run(candidate, plain)
+    # No --v2, --cue-file, policy, or skip flag: qualification in each build.
+    assert observed.returncode == 0 and observed.stderr == expected.stderr, observed
+
+    before = make("pristine-before")
+    (before / "before_resolution_error.rego").write_bytes(rego)
+    stock_before = run(stock, before, "--v2")
+    assert stock_before.returncode == 0, stock_before
+    assert any(x["error"] == "BeforeResolutionUnsupported" for x in json.loads(stock_before.stderr))
+    if not mode:
+        legacy_before = run(candidate, before, "--v2")
+        assert legacy_before.returncode == 0 and legacy_before.stderr == stock_before.stderr, legacy_before
+    else:
+        expect_error(run(candidate, before), "cannot evaluate a legacy Rego policy")
+
+    # An ordinary CUE policy directory opts in through its authored file,
+    # not through additional CLI flags. The original metric brief is valid.
+    unmet = make("metric-no-ending", model.replace(b"A count of something.", b"A count of something"))
+    policy = unmet / "registry-policy.cue"
+    policy.write_text('package rules\npackagePolicy: metric_brief_period: true\n')
+    if not mode:
+        # The Rego-enabled build still routes ordinary input exactly as stock.
+        legacy = run(candidate, unmet)
+        stock_legacy = run(stock, unmet)
+        assert legacy.returncode == stock_legacy.returncode == 0 and legacy.stderr == stock_legacy.stderr
+        print("Native directory adapter leaves the ordinary stock legacy path unchanged.")
+        sys.exit(0)
+
+    accepted = make("metric-good-brief")
+    (accepted / policy.name).write_bytes(policy.read_bytes())
+    good = run(candidate, accepted)
+    assert good.returncode == 0, good
+    bad = run(candidate, unmet)
+    assert bad.returncode == 1, bad
+    error, = [row["error"] for row in json.loads(bad.stderr)]
+    assert error["provenance"] == str(policy)
+    assert error["violation"]["id"] == "naming_convention_metric_brief_period"
+    assert error["violation"]["signal_name"] == "my.metric"
+    assert error["violation"]["context"] == {"brief": "A count of something"}
+
+    # A manifest must be typed and dependency-free; unknown metadata is not
+    # silently dropped. Duplicate keys, extra docs, and extra artifacts fail.
+    manifest = plain / "manifest.yaml"
+    manifest.write_text("file_format: definition_manifest/2.0\nschema_url: https://example.test/schemas/1.0.0\n"
+                        "stability: stable\ndependencies: []\n")
+    valid_manifest = run(candidate, plain)
+    assert valid_manifest.returncode == 0, valid_manifest
+    manifest.write_text(manifest.read_text().replace("dependencies: []",
+                        "dependencies: [{schema_url: 'https://example.test/dep/1.0.0'}]"))
+    expect_error(run(candidate, plain), "_directoryManifests")
+    manifest.unlink()
+
+    duplicate = make("duplicate", model.replace(b"file_format: definition/2",
+                                                  b"file_format: definition/2\nfile_format: definition/2"))
+    expect_error(run(candidate, duplicate), "duplicate")
+    multi = make("multi", model + b"\n---\n" + model)
+    out = run(candidate, multi)
+    assert out.returncode == 1 and out.stderr
+    extra = make("extra")
+    (extra / "README.md").write_text("irrelevant")
+    expect_error(run(candidate, extra), "unsupported local directory check entry")
+    symlink = make("symlink")
+    (symlink / "extra.yaml").symlink_to(plain / "test.yaml")
+    expect_error(run(candidate, symlink), "requires regular files")
+    extra_model = make("multi-file")
+    (extra_model / "also.yml").write_bytes(model)
+    expect_error(run(candidate, extra_model), "exactly one authored V2 definition")
+
+    unsupported = make("unsupported-policy")
+    (unsupported / policy.name).write_text('package rules\npackagePolicy: metric_brief_period: true\n'
+                                           'registry: injected: true\n')
+    expect_error(run(candidate, unsupported), "must export only a packagePolicy")
+    (unsupported / policy.name).write_text('package rules\npackagePolicy: unknown_rule: true\n')
+    expect_error(run(candidate, unsupported), "field not allowed")
+
+    expect_error(run(candidate, plain, "--v2=false"), "does not accept these registry")
+    expect_error(run(candidate, plain, "--follow-symlinks"), "does not accept these registry")
+    archive = work / "missing.tar.gz"
+    restricted = run(candidate, archive)
+    assert restricted.returncode == 1 and b"rego_unavailable" in restricted.stderr, restricted
+    custom = run(candidate, plain, "-p", work / "missing.rego")
+    assert custom.returncode == 1 and b"rego_unavailable" in custom.stderr, custom
+    print("Engine-free ordinary local check verifies CUE scope, policy and source-preserving refusals.")
+PY

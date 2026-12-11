@@ -1,0 +1,48 @@
+# Staged dependency payload readback
+
+The staged graph already preserves authored direct edges, original package
+closure, selected version closure and exact package URLs. The separate
+`staged-dependency-payload.cue` projection uses that graph and exact requested
+base metric/span IDs to read **complete, independently obtained resolved wire
+documents**, keyed by exact URL. This is a readback surface, not a new
+declarative registry or a production CLI loader.
+
+Evaluate with:
+
+```sh
+cue export cue-native/registry.cue cue-native/staged-dependency-graph.cue \
+  cue-native/staged-dependency-payload.cue staged.cue -e stagedDependencyPayload
+```
+
+In addition to `stagedDependencyGraphInput`, supply:
+
+- `stagedDependencyWire`: the complete decoded `resolved/2.0` document for each
+  exact package URL in the **original** closure. A missing or extra witness,
+  different URL, or different physical dependency order rejects. A relay cannot
+  supply an owner's independently witnessed package.
+- `stagedDependencySymbols`: a list of exact `{kind, namespace: "base", id}`
+  requests. This lane admits base metric/span only. It does not choose wildcard
+  or refinement policies.
+
+The projection obtains offers from the root's direct packages, retaining their
+authored order through `#BindDependencySymbol`. It compares the offered payload,
+ordered bindings and explicit-vs-absent wire requirement to the original
+defining package, resolving physical source/base indexes against the **container
+of each index**. Multiple observed offers must agree on a single exact original
+owner and payload; distinct rival owners are refused. After selecting the graph
+winner, it **reads the complete same-ID local export from that selected owner**
+and all its bound attributes. No fieldwise merge or old-version fallback occurs.
+The output is a graph witness and ordered `{binding, payload}` list, with each
+payload conforming to `#ResolvedMetric` or `#ResolvedSpan` and concrete bound
+attribute provenance. The span's owner is in its binding; the existing
+canonical span shape has no separate provenance field. A missing signal
+requirement materializes the canonical recommendation; there is no wire
+re-export claim from this projection.
+
+This lane requires signal-owned public base bindings and does not admit
+cross-owner attribute bindings, links, associations, or unresolved templates.
+A staged re-export with different inherited metadata, invalid physical indexes,
+or unwitnessed original explicit requirements fails before output. Older
+manifest/2.0 artifacts whose transitive claims lack independently witnessed
+direct edges remain unsupported. These boundaries are explicit rather than
+silently treating incomplete evidence as an empty graph or ignored payload.

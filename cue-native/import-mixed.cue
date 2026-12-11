@@ -72,16 +72,17 @@ import (
 	note?:              string
 	examples?:          #Examples
 }
+
 // Reference-only groups with no public visibility are V1 inheritance helpers.
 // Keep their exact raw IDs in the internal group graph. Source-only metadata is
 // retained in the authored sidecar, not turned into a public group declaration.
 #LegacyPrivateHelper: {
-	id: string & !=""
-	type: "attribute_group"
-	brief: string & !=""
-	note?: string
+	id:         string & !=""
+	type:       "attribute_group"
+	brief:      string & !=""
+	note?:      string
 	stability?: #V2SignalStability
-	extends?: string & !=""
+	extends?:   string & !=""
 	attributes: *[] | [...{
 		#MixedGroupAttributeRef
 		brief?: string & !=""
@@ -105,7 +106,7 @@ import (
 #LegacyPublicAttributeGroup: #LegacyPublicGroupDefinition | #LegacyPublicGroupExtension
 #LegacyMetricGroup: {
 	#LegacyGroupBase
-	extends?: string & !=""
+	extends?:     string & !=""
 	type:         "metric"
 	annotations?: #MetricPolicyAnnotations
 	entity_associations?: [...string & !=""]
@@ -131,6 +132,7 @@ import (
 #LegacyAttributeReference: {
 	ref:                string & !=""
 	requirement_level?: #Requirement
+	brief?:             string & !=""
 	note?:              string
 	examples?:          #Examples
 }
@@ -140,7 +142,7 @@ import (
 }
 #LegacySpanGroup: {
 	#LegacyGroupBase
-	extends?: string & !=""
+	extends?:           string & !=""
 	type:               "span"
 	span_kind:          #SpanKind
 	name?:              string
@@ -150,7 +152,7 @@ import (
 }
 #LegacyEventGroup: {
 	#LegacyGroupBase
-	extends?: string & !=""
+	extends?:           string & !=""
 	type:               "event"
 	name:               string & !=""
 	note?:              string
@@ -211,10 +213,47 @@ import (
 	identity: [for binding in bindings if binding.isIdentifying {binding.identityRef}]
 	description: [for binding in bindings if !binding.isIdentifying {binding.projected}]
 }
-#LegacyGroup: *#LegacyAttributeGroup | #LegacyPublicAttributeGroup | *#LegacyPrivateHelper | #LegacyMetricGroup | #LegacySpanGroup | #LegacyEventGroup | #LegacyEntityGroup
-#LegacySource: {
+
+// Select the shape from decoded discriminants before applying a closed
+// payload type. A disjunction of whole groups repeatedly evaluates nested
+// enum members and their examples, even though the group tag is known.
+#LegacyGroupHeader: {
+	type: "attribute_group" | "metric" | "span" | "event" | "entity"
+	...
+}
+#DispatchLegacyGroup: {
+	raw:     #LegacyGroupHeader
+	checked: raw
+	if raw.type == "metric" {checked: #LegacyMetricGroup}
+	if raw.type == "span" {checked: #LegacySpanGroup}
+	if raw.type == "event" {checked: #LegacyEventGroup}
+	if raw.type == "entity" {checked: #LegacyEntityGroup}
+	if raw.type == "attribute_group" {
+		let keys = [for k, _ in raw {k}]
+		let isPublic = list.Contains(keys, "visibility")
+		let extends = list.Contains(keys, "extends")
+		if isPublic {
+			if extends {checked: #LegacyPublicGroupExtension}
+			if !extends {checked: #LegacyPublicGroupDefinition}
+		}
+		if !isPublic {
+			let defs = [for k, v in raw if k == "attributes" for attr in v
+				for field, _ in attr if field == "id" {field}]
+			if len(defs) > 0 {checked: #LegacyAttributeGroup}
+			if len(defs) == 0 {checked: #LegacyPrivateHelper}
+		}
+	}
+}
+#LegacySourceHeader: {
 	file_format?: "definition/1"
-	groups: [#LegacyGroup, ...#LegacyGroup]
+	groups: [#LegacyGroupHeader, ...#LegacyGroupHeader]
+}
+#DispatchLegacySource: {
+	raw: #LegacySourceHeader
+	checked: {
+		for k, v in raw if k != "groups" {(k): v}
+		groups: [for group in raw.groups {(#DispatchLegacyGroup & {raw: group}).checked}]
+	}
 }
 
 #MixedV2Source: {
@@ -263,24 +302,34 @@ import (
 
 // The loader supplies one manifest-free YAML definition per numbered input.
 // Keep authored source identity separate from the canonical schema owner.
-mixedSources: [string]: [string]: [{...}]
+mixedSources: [string]: [string]: [...{...}]
 _mixedInputs: [
 	for ordinal in list.SortStrings([for name, _ in mixedSources {name}])
 	for sourcePath, document in mixedSources[ordinal] {
-		path:       sourcePath
+		path:           sourcePath
+		document_count: true & (len(document) == 1)
+		if len(document) != 1 {
+			document_count: error("expected exactly one YAML document in \(sourcePath)")
+		}
 		definition: document[0]
-		validated:  definition & (#MixedV2Source | #LegacySource)
 		versions: [for k, v in document[0] if k == "file_format" {v}]
+		if list.Contains(versions, "definition/2") {
+			validated: definition & #MixedV2Source
+		}
+		if !list.Contains(versions, "definition/2") {
+			validated: (#DispatchLegacySource & {raw: definition}).checked
+		}
 	},
 ]
 _mixedRetainsAuthoredSources: *false | true
+_mixedLosses: {}
 _mixedLegacyDisplayNames: [
 	for input in _mixedInputs
 	for k, groups in input.definition if k == "groups"
 	for group in groups for key, _ in group if key == "display_name" {group.id},
 ]
 if len(_mixedLegacyDisplayNames) > 0 && !_mixedRetainsAuthoredSources {
-	_mixedDisplayNameLoss: error("V1 attribute group display_name is source-only; rerun with --with-sources")
+	_mixedLosses: display_name: error("V1 attribute group display_name is source-only; rerun with --with-sources")
 }
 _mixedPaths: [for input in _mixedInputs {input.path}] & list.UniqueItems()
 _legacyIDs: [
@@ -311,7 +360,7 @@ _legacyAuthoredRolePath: [
 	for attr in attrs for field, _ in attr if field == "role" {input.path},
 ]
 if len(_legacyAuthoredRolePath) > 0 && !_mixedRetainsAuthoredSources {
-	_mixedRoleLoss: error("V1 attribute role is source-only; rerun with --with-sources")
+	_mixedLosses: role: error("V1 attribute role is source-only; rerun with --with-sources")
 }
 _legacyEntityShapes: {
 	for input in _mixedInputs
@@ -347,12 +396,12 @@ _legacyPrivateHelpers: {
 	for i, group in groups if group.type == "attribute_group" {
 		let helper = input.validated.groups[i] & #LegacyPrivateHelper
 		if helper != _|_ {
-			(helper.id): helper
+			(helper.id): group
 		}
 	}
 }
 if len(_legacyPrivateHelpers) > 0 && !_mixedRetainsAuthoredSources {
-	_mixedPrivateHelperLoss: error("V1 private helper metadata is source-only; rerun with --with-sources")
+	_mixedLosses: private_helper: error("V1 private helper metadata is source-only; rerun with --with-sources")
 }
 #LegacyPrivateGroupInclusion: {
 	rawParent: string
@@ -363,14 +412,24 @@ if len(_legacyPrivateHelpers) > 0 && !_mixedRetainsAuthoredSources {
 		value: error("unresolved V1 private attribute helper \(rawParent)")
 	}
 }
+// Select the ordered path for consumer-local brief overlays as well as
+// inheritance. The V2 input grammar remains unchanged.
+#LegacyNeedsOrderedSignalEntries: {
+	signal: {...}
+	value: len([for k, _ in signal if k == "extends" {true}]) +
+		len([for k, attrs in signal if k == "attributes"
+			for attr in attrs for key, _ in attr if key == "brief" {true},
+		]) > 0
+}
 #LegacyPrivateSignalEntries: {
 	signal: {...}
-	inlineKeys: [for attr in signal.attributes {attr.ref}] & list.UniqueItems()
+	let attributes = list.Concat([for k, v in signal if k == "attributes" {v}])
+	inlineKeys: [for attr in attributes {attr.ref}] & list.UniqueItems()
 	value: list.Concat([
 		[for k, parent in signal if k == "extends" {
 			(#LegacyPrivateGroupInclusion & {rawParent: parent}).value
 		}],
-		[for i, key in inlineKeys if key != "" {signal.attributes[i]}],
+		[for i, key in inlineKeys if key != "" {attributes[i]}],
 	])
 }
 #LegacyParentGroupInclusion: {
@@ -384,18 +443,27 @@ if len(_legacyPrivateHelpers) > 0 && !_mixedRetainsAuthoredSources {
 		ref_group: strings.TrimPrefix(parent.id, "attribute_group.")
 	}
 }
+
+// Share the checked parent projection between normalization and the stage
+// witness. Runtime list concatenation alone can hide an inner CUE error.
+_legacyParentInclusions: {
+	for id, group in _legacyPublicGroups
+	for key, parent in group if key == "extends" {
+		(id): (#LegacyParentGroupInclusion & {children: _legacyPublicGroups, rawParent: parent}).value
+	}
+}
 _normalizedSources: [
 	for input in _mixedInputs {
-		#V2Source
-		file_format: "definition/2"
 		if list.Contains(input.versions, "definition/2") {
 			attributes: input.validated.attributes
-			metrics:    input.validated.metrics
-			spans:      input.validated.spans
-			events:     input.validated.events
+			attribute_groups: []
+			entities: []
+			metrics: input.validated.metrics
+			spans:   input.validated.spans
+			events:  input.validated.events
 		}
 		if !list.Contains(input.versions, "definition/2") {
-			let file = input.validated & #LegacySource
+			let file = input.validated
 			attributes: [
 				for group in file.groups if group.type == "attribute_group"
 				for attribute in group.attributes for field, id in attribute if field == "id" {
@@ -413,9 +481,7 @@ _normalizedSources: [
 					visibility: "public"
 					for k, v in group if k == "brief" || k == "stability" || k == "note" {(k): v}
 					attributes: list.Concat([
-						[for k, parentID in group if k == "extends" {
-							(#LegacyParentGroupInclusion & {children: _legacyPublicGroups, rawParent: parentID}).value
-						}],
+						[for k, _ in group if k == "extends" {_legacyParentInclusions[group.id]}],
 						[for attribute in group.attributes {
 							for k, id in attribute if k == "id" {
 								ref:               id
@@ -429,8 +495,8 @@ _normalizedSources: [
 				for group in file.groups if group.type == "attribute_group"
 				if list.Contains([for id, _ in _legacyPrivateHelpers {id}], group.id) {
 					let helper = _legacyPrivateHelpers[group.id]
-					id: helper.id
-					visibility: "internal"
+					id:                    helper.id
+					visibility:            "internal"
 					retain_legacy_catalog: true
 					attributes: (#LegacyPrivateSignalEntries & {signal: helper}).value
 				},
@@ -468,21 +534,25 @@ _normalizedSources: [
 				},
 			]
 			spans: [
-				for group in file.groups if group.type == "span" {
+				for i, group in file.groups if group.type == "span" {
 					// Strip only the leading legacy namespace. A string V1
 					// name documents naming; braces there are not templates.
 					type: strings.TrimPrefix(group.id, "span.")
 					kind: group.span_kind
 					name: {for k, v in group if k == "name" {note: v}}
 					for k, v in group if k != "id" && k != "type" && k != "span_kind" && k != "name" && k != "extends" && k != "attributes" {(k): v}
-					if group.extends == _|_ {attributes: group.attributes}
+					if !(#LegacyNeedsOrderedSignalEntries & {signal: input.definition.groups[i]}).value {
+						attributes: group.attributes
+					}
 				},
 			]
 			events: [
-				for group in file.groups if group.type == "event" {
+				for i, group in file.groups if group.type == "event" {
 					// Event identity is the authored name, never the group ID.
 					for k, v in group if k != "id" && k != "type" && k != "extends" && k != "attributes" {(k): v}
-					if group.extends == _|_ {attributes: group.attributes}
+					if !(#LegacyNeedsOrderedSignalEntries & {signal: input.definition.groups[i]}).value {
+						attributes: group.attributes
+					}
 				},
 			]
 		}
@@ -491,23 +561,22 @@ _normalizedSources: [
 
 // Accumulate declarations before projecting to dictionaries. A per-file
 // projection would silently coalesce identical declarations across files.
-source: {
+_normalizedDefinition: {
 	file_format: "definition/2"
-	for k, _ in #V2Source if k != "file_format" {
-		(k): list.Concat([for entry in _normalizedSources {entry[k]}])
+	for field in ["attributes", "attribute_groups", "entities", "metrics", "spans", "events"] {
+		(field): list.Concat([for entry in _normalizedSources {entry[field]}])
 	}
 }
 
 // The mixed V1 ingress carries ordered inherited bindings into the shared
 // resolver. The ordinary V2 source grammar is not widened by this adapter.
-registry: {
+_legacyRegistryOverlays: {
 	for input in _mixedInputs
 	for field, groups in input.definition if field == "groups"
 	for i, original in groups if original.type == "span" || original.type == "event"
-	for k, _ in original if k == "extends" {
+	if (#LegacyNeedsOrderedSignalEntries & {signal: original}).value {
 		let originalSignal = input.validated.groups[i]
-		let decl = originalSignal
-		let entries = (#LegacyPrivateSignalEntries & {signal: decl}).value
+		let entries = (#LegacyPrivateSignalEntries & {signal: original}).value
 		if original.type == "span" {
 			spans: (strings.TrimPrefix(originalSignal.id, "span.")): attribute_entries: entries
 		}
@@ -517,16 +586,25 @@ registry: {
 	}
 }
 
-// The snapshot is an opt-in sidecar for retaining authored distinctions that
-// cannot be recovered from a package (such as source files and V1 group IDs).
-let canonicalInput = registry
-mixedImport: {
-	registry: canonicalInput
+// The shell serializes this barrier before invoking the canonical resolver.
+// Include validation in the private intermediate to force every document,
+// even those fields which the normalized projection does not read.
+mixedStage: {
+	source:   _normalizedDefinition
+	overlays: _legacyRegistryOverlays
+	validation: {
+		paths:                _mixedPaths
+		group_ids:            _legacyIDs
+		public_parent_checks: _legacyParentInclusions
+		document_counts: [for input in _mixedInputs {input.document_count}]
+		documents: [for input in _mixedInputs {input.validated}]
+		losses: _mixedLosses
+	}
 	if len(_legacyDemotions) > 0 {mixedImportDiagnostics: _legacyDemotions}
-}
-mixedImportWithSources: mixedImport & {
-	mixedInputSources: [for source in _mixedInputs {
-		path:       source.path
-		definition: source.definition
-	}]
+	if _mixedRetainsAuthoredSources {
+		mixedInputSources: [for input in _mixedInputs {
+			path:       input.path
+			definition: input.definition
+		}]
+	}
 }

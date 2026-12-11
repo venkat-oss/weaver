@@ -23,7 +23,7 @@ their semantic-convention decisions to CUE where they actually consume them.
 | `weaver registry live-check` | Partial; Rust effects | CUE-backed JSON replay covers spans and bounded standalone metric samples, with scoped advice. Namespace shape replay records actual binding lookup per bounded scalar span-event occurrence. Loopback OTLP admits one scalar span per request, optionally with bounded context and naming advice, or a bounded context-free gauge or cumulative counter export with advice disabled. More OTLP shapes, real remote ingress, and custom formats remain. |
 | `weaver registry mcp` | Partial; Rust protocol | Local CUE package backs read-only stdio browse/search; registry switching and live checking stay out of this lane. |
 | `weaver registry infer` | Partial; Rust sample collection | Explicit CUE output validates the exact inferred proposal before writing, distinct from authoritative definitions. Default YAML is unchanged; wider telemetry shapes remain. |
-| `weaver registry package` | Partial | Pinned CUE v2 dependency, signal, override, provenance, and exact published event-parent fixtures. General graphs, other imports, rich attributes, and full policy gate remain. |
+| `weaver registry package` | Partial | Pinned CUE v2 dependency, signal, override, provenance, and exact published event-parent fixtures. General graphs, other imports, rich attributes, and ordinary default policy selection remain. |
 | `weaver diagnostic` | Partial | Built-in lowercase JSON, GitHub workflow commands, and ANSI for object-valued policy context do not use templates. Non-object ANSI policy context, custom templates, and other formats remain. |
 | `weaver diagnostic init` | Rust host, optional legacy assets | Stock and default extract identical legacy assets. The Jinja-free profile omits them and refuses extraction without writing; built-in diagnostics stay available. |
 | `weaver completion` | Rust host | Regenerate and verify against the final command surface. |
@@ -39,6 +39,14 @@ still reject non-unique member IDs before writing; the check-only result
 allows comparison with stock's two late findings without weakening that
 type invariant. External Rego policies and wider default selection are
 separate migration work.
+
+In a build without Rego, ordinary `registry check -r DIR` can check a
+flat local directory containing one V2 YAML definition, an optional
+dependency-free V2 manifest, and an optional `registry-policy.cue`.
+The policy must export only a `packagePolicy` object; it cannot supply
+registry data. The default legacy build retains its old route. This
+does not replace arbitrary authored Rego, archives, dependency graphs,
+baseline comparisons, or the other commands' default loaders.
 
 [The resolved CUE contract](MODEL.md) is shared by existing native workflows.
 Extend it for rich attributes, groups, broader dependency graphs, and
@@ -56,7 +64,11 @@ leaf. It records the leaf in the closure without exposing its use-site-only
 attributes as root bindings. An explicitly requested direct leaf is admitted only
 when its full exported definitions agree with the observed use-site facts from
 both branches; direct manifest order remains distinct from the wire closure. General
-dependency discovery and graph shapes remain open. The mixed YAML importer
+dependency discovery and graph shapes remain open. The
+[staged payload binder](STAGED-DEPENDENCY-PAYLOAD.md) now reads exact metric
+and span payloads from independently witnessed original and selected owners.
+It does not load dependencies or re-export a production CLI package.
+The mixed YAML importer
 normalizes supported local V1/V2 attributes, metrics, base spans, named events,
 and V1 base entities with local attribute references through the same CUE
 type and resolution path as V2. Authentic CICD and OpenShift slices preserve
@@ -87,12 +99,20 @@ The private group itself is never published; its catalog variants retain
 their semantic values even when not referenced by a published signal.
 Unmodified CLI/process/error files qualify real span inheritance. This
 does not implement same-kind span inheritance or public-to-private extends.
+For scoped V1 metric, span, and event bindings, an authored brief override
+changes the consumer, not the shared attribute definition. The nearest
+override wins and unchanged sibling consumers retain their briefs. Untouched
+DNS and session fixtures qualify the wire behavior by checking complete
+decoded data after resolving physical catalog indices.
 Omitted V1 metric, span, and event binding requirements stay absent in
 the authored input. The shared binder applies inheritance before materializing
 the effective `recommended` default. This is tested against stock on the
-scoped mixed-signal case; the original SignalR model is not qualified for
-native use because the authoring evaluator has not completed within its test
-budget.
+scoped mixed-signal case and the untouched SignalR attribute and metric
+files that previously exceeded the test budget. The importer now validates
+closed source shapes by their authored tags, stages concrete normalized
+data, and only then runs canonical resolution. This avoids interleaving
+source-type choices with the semantic graph. Whole-tree native compatibility
+remains open.
 Unsupported legacy constructs fail rather than being dropped. The V2 importer
 recognizes the obsolete entity identity `requirement_level` field, but follows
 stock's effective semantics: an identity is always required, and the public

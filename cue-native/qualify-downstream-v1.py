@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -107,8 +108,10 @@ def native_ingress(cue, model, evidence):
         require(proc.stdout.startswith(b"package registry\n"), "missing native ingress result")
         status = "accepted-ingress-only"
     else:
-        require(proc.returncode == 1 and not proc.stdout and b"_mixedInputs." in proc.stderr,
-                "native ingress did not produce a clean typed source-stage rejection")
+        require(proc.returncode == 1 and not proc.stdout
+                and proc.stderr.startswith(b"V1/V2 typed source normalization refused.\n")
+                and re.search(rb"/source-[0-9]{6}\.cue:[0-9,]+:[0-9,]+", proc.stderr),
+                "native ingress did not produce a clean typed source-stage rejection tied to input")
         status = "refused-at-typed-ingress"
     return {"status": status, "exit": proc.returncode, "definitions": paths,
             "cueSha256": before, "scriptSha256": file_sha(script),

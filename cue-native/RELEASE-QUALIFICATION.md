@@ -154,3 +154,7 @@ It tests publishing with CUE, pre-artifact refusal without CUE, and
 pre-artifact refusal with a deliberately incompatible sentinel. It does
 not claim installer, container image, other architecture, or historical
 CUE-version compatibility.
+Pass `--linux-target amd64|arm64 --cue-archive ARCHIVE` to additionally bind
+both exact ELF machine identifiers and the extracted CUE binary to its
+published, target-specific archive digest. Matching a platform label or
+the archive checksum alone is not architecture or executable evidence.

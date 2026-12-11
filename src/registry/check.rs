@@ -136,6 +136,45 @@ pub(crate) fn command(
     if cmd_config.config.cue_policy_file.is_some() {
         return Err(cue_error("--cue-policy-file requires CUE registry files"));
     }
+    #[cfg(not(feature = "legacy-rego"))]
+    if !cmd_config.policy.skip_policies
+        && args.baseline_registry.is_none()
+        && cmd_config.policy.policies.is_empty()
+    {
+        use std::path::Path;
+        use VirtualDirectoryPath::LocalFolder;
+
+        if !weaver_checker::REGO_AVAILABLE {
+            if let LocalFolder { path } = &cmd_config.registry.registry {
+                if cmd_config.registry.follow_symlinks
+                    || cmd_config.registry.include_unreferenced
+                    || cmd_config.policy.display_policy_coverage
+                    || args.policy.policy_timeout.is_some()
+                    || !cmd_config.policy.finding_filters.is_empty()
+                    || !cmd_config.resolve.schema_url_overrides.is_empty()
+                    || cfg.is_some_and(|cfg| {
+                        cfg.policy.paths.is_some()
+                            || cfg.policy.timeout.is_some()
+                            || cfg.policy.finding_filters.is_some()
+                    })
+                    || args
+                        .registry
+                        .v2
+                        .or_else(|| cfg.and_then(|cfg| cfg.registry.v2))
+                        == Some(false)
+                {
+                    return Err(cue_error(
+                        "local V2 directory check does not accept these registry, resolution, or policy options",
+                    ));
+                }
+                let warnings = crate::registry::cue_directory_check::check(Path::new(path))?;
+                return Ok(ExitDirectives {
+                    exit_code: 0,
+                    warnings,
+                });
+            }
+        }
+    }
     let mut diag_msgs = DiagnosticMessages::empty();
     info!("Weaver Registry Check");
     info!("Checking registry `{}`", cmd_config.registry.registry);

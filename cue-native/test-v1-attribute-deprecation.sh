@@ -140,9 +140,9 @@ refused() {
     test ! -s "$tmp/out"
     grep -F "$pattern" "$tmp/err" >/dev/null || { cat "$tmp/err" >&2; return 1; }
 }
-refused shorthand _mixedInputs 's/{reason: obsoleted}/"Old explanation."/'
-refused unknown _mixedInputs 's/reason: renamed/reason: unknowable/'
-refused wrong-field _mixedInputs 's/renamed_to: lab.current/renamed_to: lab.current\n          silently_discard: yes/'
+refused shorthand 'deprecated: conflicting values' 's/{reason: obsoleted}/"Old explanation."/'
+refused unknown 'deprecated.reason: conflicting values' 's/reason: renamed/reason: unknowable/'
+refused wrong-field 'silently_discard: field not allowed' 's/renamed_to: lab.current/renamed_to: lab.current\n          silently_discard: yes/'
 refused missing-target 'but no attribute lab.missing is defined' 's/renamed_to: lab.current/renamed_to: lab.missing/'
 refused self-target 'Attribute lab.old is renamed to itself' 's/renamed_to: lab.current/renamed_to: lab.old/'
 

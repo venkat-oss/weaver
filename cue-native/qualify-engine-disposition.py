@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parent.parent
 PROFILES = ("stock", "default", "no-jq", "no-jinja-no-jq", "engine-free")
+COMPAT = "legacy-compat"
 BLOCKERS = {
     "minijinja": "Arbitrary authored Jinja templates and custom diagnostic formats; built-ins do not substitute.",
     "jaq": "Arbitrary template filters, conditions, modules, server queries and live/MCP preprocessing.",
@@ -68,7 +69,14 @@ def finding(result: subprocess.CompletedProcess, finding_id: str) -> None:
 
 def matrix(binaries: dict[str, Path], work: Path) -> dict:
     hashes = {p: file_digest(path) for p, path in binaries.items()}
-    require(len(set(hashes.values())) == len(hashes), "profile executables must have distinct bytes")
+    profiles = [p for p in hashes if p != COMPAT]
+    require(len({hashes[p] for p in profiles}) == len(profiles),
+            "stock and existing profile executables must have distinct bytes")
+    if COMPAT in hashes:
+        require(all(hashes[COMPAT] != hashes[p] for p in profiles if p != "default"),
+                "compatibility binary may match default, but not a restricted or stock binary")
+        require(not binaries[COMPAT].samefile(binaries["default"]),
+                "provide the separately built compatibility artifact, not the default file")
     # Stock treats generate's command-level --config as template config.
     # Isolate the project through discovery instead, for both oracle and fork.
     config = work / ".weaver.toml"
@@ -141,7 +149,7 @@ metrics:
             dest = work / f"{profile}-{target}"
             result = invoke(profile, "generate", "--v2", "--skip-policies", "-r", source,
                             "-t", "templates", target, dest.name)
-            supported = profile in ("stock", "default") or (profile == "no-jq" and target == "identity")
+            supported = profile in ("stock", "default", COMPAT) or (profile == "no-jq" and target == "identity")
             if supported:
                 require(result.returncode == 0 and not result.stdout, result)
                 require(dest.is_dir(), (result, list(work.iterdir())))
@@ -210,6 +218,8 @@ def main() -> int:
     parser.add_argument("--stock", type=binary, required=True)
     for profile in PROFILES[1:]:
         parser.add_argument("--" + profile, type=binary)
+    parser.add_argument("--legacy-compat", type=binary,
+                        help="separately built crypto-ring,legacy-compat artifact (optional)")
     parser.add_argument("--stock-only", action="store_true", help="run only fixture positive controls")
     parser.add_argument("--require-retirement", action="store_true",
                         help="exit 3 after recording the known non-parity boundaries")
@@ -217,10 +227,13 @@ def main() -> int:
     args = parser.parse_args()
     profiles = {p: getattr(args, p.replace("-", "_")) for p in PROFILES}
     if args.stock_only:
-        require(not any(profiles[p] for p in PROFILES[1:]), "--stock-only excludes profile binaries")
+        require(not args.legacy_compat and not any(profiles[p] for p in PROFILES[1:]),
+                "--stock-only excludes profile binaries")
         require(not args.require_retirement, "--require-retirement requires actual profiles")
     else:
         require(all(profiles.values()), "provide each profile or choose --stock-only")
+    if args.legacy_compat:
+        profiles[COMPAT] = args.legacy_compat
     require(not args.receipt.exists(), f"receipt exists: {args.receipt}")
     stock_version = subprocess.check_output([args.stock, "--version"], timeout=15).strip()
     require(stock_version == b"weaver 0.29.0", stock_version)

@@ -1,5 +1,34 @@
 # Runtime engine disposition matrix
 
+## Select compatibility explicitly
+
+Cargo defaults remain unchanged. The `legacy-compat` feature names the
+MiniJinja, jaq, and Rego compatibility set without depending on the default
+feature list. It does not select a crypto backend. For a host build with
+Ring, use:
+
+```sh
+cargo build --locked --offline --bin weaver \
+  --no-default-features --features crypto-ring,legacy-compat
+```
+
+An engine-free host build instead uses only `crypto-ring` with default
+features disabled. Neither build command qualifies an installer or a Docker
+image. Engine selection and the availability of the CUE executable on
+`PATH` are separate concerns.
+
+`qualify-engine-reachability.py` asserts that the currently enabled default
+and explicit compatibility builds reach the same locked normal/build CLI
+package tree; it records the full tree digest for each profile. That is
+graph evidence, not evidence that a given binary was built with those flags.
+To qualify actual compatibility behavior, save the artifact from the
+explicit build separately and add `--legacy-compat PATH` to the runtime
+matrix below. It may be byte-identical to the default build. The runner
+checks a separate file and rejects bytes matching a restricted profile,
+but does not attest how the binary was built.
+
+## Runtime observations
+
 Run the actual stock and compiled profile executables against the same
 authored workflows; do not infer runtime behavior from Cargo edges:
 

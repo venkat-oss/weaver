@@ -160,6 +160,7 @@ groups:
       - ref: lab.shared
         requirement_level: required
         examples: [nearer]
+        brief: Metric-local brief.
   - id: span.lab.derived
     type: span
     span_kind: internal
@@ -170,12 +171,29 @@ groups:
       - ref: lab.shared
         requirement_level: opt_in
         sampling_relevant: true
+        brief: Span-local brief.
   - id: event.lab.derived
     type: event
     name: lab.derived
     brief: Inherits a private helper.
     stability: development
     extends: attributes.lab.child
+  - id: span.lab.direct
+    type: span
+    span_kind: internal
+    brief: Direct attribute override.
+    stability: development
+    attributes:
+      - ref: lab.shared
+        brief: Direct span brief.
+  - id: event.lab.direct
+    type: event
+    name: lab.direct
+    brief: Direct attribute override.
+    stability: development
+    attributes:
+      - ref: lab.shared
+        brief: Direct event brief.
 YAML
 package_stock "$tmp/overlays" "$tmp/overlay-stock"
 package_native "$tmp/overlay-native" "$tmp/overlays/model.yaml"
@@ -194,18 +212,74 @@ assert catalog[binding_index]["brief"] == "Definition brief."
 assert "note" not in catalog[binding_index]
 referenced = {binding_index}
 for kind, requirement in (("metrics", "required"), ("spans", "opt_in"), ("events", "required")):
-    (signal,) = registry[kind]
+    signals = {signal["type"] if kind == "spans" else signal["name"]: signal for signal in registry[kind]}
+    signal = signals.pop("lab.derived")
     (binding,) = signal["attributes"]
     referenced.add(binding["base"])
     row = catalog[binding["base"]]
-    assert row["brief"] == "Child brief." and row["note"] == "Inherited note."
+    expected_brief = {"metrics": "Metric-local brief.", "spans": "Span-local brief.", "events": "Child brief."}
+    assert row["brief"] == expected_brief[kind] and row["note"] == "Inherited note."
     assert row["examples"] == (["nearer"] if kind == "metrics" else ["original"])
     assert binding["requirement_level"] == requirement
     assert (binding.get("sampling_relevant") is True) == (kind == "spans")
+    if kind != "metrics":
+        (direct,) = signals.pop("lab.direct")["attributes"]
+        referenced.add(direct["base"])
+        direct_row = catalog[direct["base"]]
+        assert direct_row["brief"] == ("Direct span brief." if kind == "spans" else "Direct event brief.")
+        assert "note" not in direct_row and direct_row["examples"] == ["original"]
+        assert direct["requirement_level"] == "recommended"
+    assert not signals
 # Stock keeps the intermediate metadata row, but no binding points to it.
 (intermediate,) = [row for i, row in enumerate(catalog) if i not in referenced]
 assert intermediate["brief"] == "Definition brief." and intermediate["note"] == "Inherited note."
 PYCONTROL
+
+# Pristine DNS and session definitions exercise direct overrides. Both
+# session events bind the same definition, with different briefs.
+mkdir "$tmp/briefs"
+git -C "$fixture" archive "$pin" model/dns/metrics.yaml model/dns/registry.yaml \
+    model/error/registry.yaml model/session/events.yaml model/session/registry.yaml >"$tmp/briefs.tar"
+tar -xf "$tmp/briefs.tar" -C "$tmp/briefs"
+(
+    cd "$tmp/briefs"
+    sha256sum -c <<'SHA'
+b1bc7bebd2813f53a629dd5f3d7d50ea97af17cbde6652af6d5a358b8d5230b6  model/dns/metrics.yaml
+ab3538c5edddedbf18e11c738f1953332074fa906432fba88ce796f71760c9e4  model/dns/registry.yaml
+2821f855ea3bc28bb6851dd4e11e51956878d991e1c7c9c781cd0fb5a2eeaa68  model/error/registry.yaml
+30f265715b7c7061169295e303b7454335baaeff3d93276d07f9fe049e71ff43  model/session/events.yaml
+5abf0cdd3b8230eac91f229ebdf2da56afa5f9bea55e024be738dc24d5f114ed  model/session/registry.yaml
+SHA
+)
+briefs="$tmp/briefs/model"
+cp "$tmp/model/manifest.yaml" "$briefs/manifest.yaml"
+package_stock "$briefs" "$tmp/briefs-stock"
+package_native "$tmp/briefs-native" "$briefs/dns/metrics.yaml" "$briefs/dns/registry.yaml" \
+    "$briefs/error/registry.yaml" "$briefs/session/events.yaml" "$briefs/session/registry.yaml"
+compare_packages "$tmp/briefs-stock" "$tmp/briefs-native" catalog-order
+python3 - "$tmp/briefs-native.json" <<'PYBRIEFS'
+import json
+from pathlib import Path
+import sys
+
+document = json.loads(Path(sys.argv[1]).read_text())
+catalog, registry = document["attribute_catalog"], document["registry"]
+definitions = {catalog[i]["key"]: catalog[i] for i in registry["attributes"]}
+assert definitions["session.id"]["brief"] == "A unique id to identify a session."
+assert definitions["error.type"]["brief"].startswith("Describes a class of error")
+for event in registry["events"]:
+    by_key = {catalog[row["base"]]["key"]: catalog[row["base"]] for row in event["attributes"]}
+    assert by_key["session.id"]["brief"] == {
+        "session.start": "The ID of the new session being started.",
+        "session.end": "The ID of the session being ended.",
+    }[event["name"]]
+(metric,) = registry["metrics"]
+uses = {catalog[row["base"]]["key"]: (row, catalog[row["base"]]) for row in metric["attributes"]}
+error_use, error = uses["error.type"]
+assert error["brief"] == "Describes the error the DNS lookup failed with."
+assert error_use["requirement_level"] == {"conditionally_required": "if and only if an error has occurred."}
+assert error["examples"] == ["host_not_found", "no_recovery", "java.net.UnknownHostException"]
+PYBRIEFS
 
 reject() {
     expected=$1
@@ -222,4 +296,6 @@ sed 's/extends: attributes.lab.child/extends: unknown.helper/' "$tmp/overlays/mo
 reject 'unresolved V1 private attribute helper unknown.helper' --with-sources "$tmp/missing.yaml"
 sed 's/extends: attributes.lab.base/extends: attributes.lab.child/' "$tmp/overlays/model.yaml" >"$tmp/cycle.yaml"
 reject 'attribute group cycle or more than seven inclusion edges' --with-sources "$tmp/cycle.yaml"
-printf '%s\n' 'Pristine CLI spans and cross-kind private helper inheritance match pinned stock; unsupported edges emit no CUE.'
+sed 's/brief: Direct event brief\./brief: 6/' "$tmp/overlays/model.yaml" >"$tmp/bad-brief.yaml"
+reject 'brief' --with-sources "$tmp/bad-brief.yaml"
+printf '%s\n' 'Pristine CLI, DNS and session and cross-kind V1 inheritance and briefs match pinned stock.'

@@ -115,5 +115,5 @@ refuse() {
 sed 's/lab.absent, sampling/lab.unknown, sampling/' "$tmp/control/model.yaml" >"$tmp/unknown.yaml"
 refuse "$tmp/unknown.yaml" lab.unknown
 sed 's/requirement_level: required/requirement_level: impossible/' "$tmp/control/model.yaml" >"$tmp/invalid.yaml"
-refuse "$tmp/invalid.yaml" 'validated.groups.3'
+refuse "$tmp/invalid.yaml" 'requirement_level'
 printf '%s\n' 'V1 omitted metric, span and event bindings preserve absence and match exact stock wire.'

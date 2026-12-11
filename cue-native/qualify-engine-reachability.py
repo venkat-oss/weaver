@@ -18,6 +18,7 @@ FAMILIES = {
 ALL = frozenset(FAMILIES)
 PROFILES = {
     "default": (None, ALL),
+    "legacy-compat": ("crypto-ring,legacy-compat", ALL),
     "no-jq": ("crypto-ring,legacy-jinja,legacy-rego", ALL - {"jaq"}),
     "no-jinja-no-jq": ("crypto-ring,legacy-rego", {"regorus"}),
     "no-rego": ("crypto-ring,legacy-jinja,legacy-jq", ALL - {"regorus"}),
@@ -54,11 +55,16 @@ def main():
         "--format", "{p}",
     )
     rows = {}
+    default_tree = None
     for profile, (features, expected) in PROFILES.items():
         opts = () if features is None else ("--no-default-features", "--features", features)
         tree = run(*tree_args, *opts)
         if not tree.startswith("weaver v"):
             raise SystemExit(f"{profile}: graph does not start with the CLI package")
+        if profile == "default":
+            default_tree = tree
+        if profile == "legacy-compat" and tree != default_tree:
+            raise SystemExit("legacy-compat: locked CLI package tree differs from default")
         engines = names(tree)
         actual = {family for family, packages in engines.items() if packages}
         if actual != expected:
@@ -66,6 +72,7 @@ def main():
         rows[profile] = {
             "features": features,
             "enginePackages": engines,
+            "packageTreeSha256": hashlib.sha256(tree.encode()).hexdigest(),
         }
     print(json.dumps({
         "claim": "locked normal/build dependency reachability, not executable or workflow parity",

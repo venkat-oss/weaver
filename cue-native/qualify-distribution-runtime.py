@@ -7,10 +7,16 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import struct
 import subprocess
+import tarfile
 from tempfile import TemporaryDirectory
 
 CUE_VERSION = "cue version v0.17.1"
+LINUX_CUE = {
+    "amd64": (62, "a39b0c97695069d95d276d99be0f5dbabb081d801bfdc9ba49b76efaf94e2369"),
+    "arm64": (183, "0d729be30d52c952ca38fc9dcb692caa09d8463fa0b64df5781312779183fbcd"),
+}
 SOURCE = b'''package registry
 publication: {
     schema_url: "https://example.test/artifact/1.0.0"
@@ -71,6 +77,35 @@ def stage(path, digest, destination):
     return path
 
 
+def elf_machine(path):
+    with path.open("rb") as stream:
+        data = stream.read(64)
+    require(len(data) == 64 and data[:7] == b"\x7fELF\x02\x01\x01",
+            f"expected a 64-bit little-endian ELF executable: {path.name}")
+    kind, machine = struct.unpack_from("<HH", data, 16)
+    require(kind in (2, 3), f"expected an ELF executable or PIE: {path.name}")
+    return machine
+
+
+def check_linux_target(target, archive, candidate, cue, expected_cue):
+    machine, archive_sha = LINUX_CUE[target]
+    require(file_sha(archive) == archive_sha, f"wrong publisher CUE archive for Linux {target}")
+    with tarfile.open(archive, "r:gz") as source:
+        members = [m for m in source if m.name in ("cue", "./cue")]
+        require(len(members) == 1 and members[0].isfile(),
+                "publisher CUE executable is not one regular archive member")
+        with source.extractfile(members[0]) as stream:
+            archive_cue = hashlib.file_digest(stream, "sha256").hexdigest()
+    require(file_sha(archive) == archive_sha, "publisher CUE archive changed during qualification")
+    require(archive_cue == expected_cue, "staged CUE bytes do not match the publisher archive")
+    candidate_machine, cue_machine = elf_machine(candidate), elf_machine(cue)
+    require(candidate_machine == cue_machine == machine,
+            f"wrong ELF machines for Linux {target}: Weaver={candidate_machine}, CUE={cue_machine}")
+    return {"platform": "linux/" + target, "weaverElfMachine": candidate_machine,
+            "cueElfMachine": cue_machine, "cuePublisherArchiveSha256": archive_sha,
+            "cueArchiveMemberSha256": archive_cue}
+
+
 def qualify(args, root):
     work = root / "work"
     work.mkdir()
@@ -88,6 +123,8 @@ def qualify(args, root):
     cue = runtime_path["pinned"] / "cue"
     candidate_source = stage(args.candidate, args.candidate_sha256, weaver)
     cue_source = stage(args.cue, args.cue_sha256, cue)
+    target = (check_linux_target(args.linux_target, args.cue_archive, weaver, cue,
+                                 args.cue_sha256) if args.linux_target else None)
     incompatible = runtime_path["incompatible"] / "cue"
     incompatible.write_bytes(BAD_CUE)
     incompatible.chmod(0o700)
@@ -179,6 +216,7 @@ def qualify(args, root):
             "cueSha256": args.cue_sha256, "authoredSourceSha256": data_sha(SOURCE),
             "incompatibleFixtureSha256": data_sha(BAD_CUE), "cases": records,
             "package": {p.name: file_sha(p) for p in published.iterdir()},
+            "linuxTargetEvidence": target,
             "scope": "host artifact execution; not release, installer, Docker, or minimum CUE version proof"}
 
 
@@ -188,8 +226,13 @@ def main():
     parser.add_argument("--candidate-sha256", required=True)
     parser.add_argument("--cue", type=Path, required=True)
     parser.add_argument("--cue-sha256", required=True, help="platform-specific pinned CUE bytes")
+    parser.add_argument("--linux-target", choices=sorted(LINUX_CUE),
+                        help="verify both ELF machines and bind CUE to the Linux publisher archive")
+    parser.add_argument("--cue-archive", type=Path, help="publisher archive for the named Linux target")
     parser.add_argument("evidence", type=Path, help="new directory for raw streams and receipt")
     args = parser.parse_args()
+    if bool(args.linux_target) != bool(args.cue_archive):
+        parser.error("--linux-target and --cue-archive must be provided together")
     args.evidence = args.evidence.resolve()
     args.evidence.mkdir()
     with TemporaryDirectory(prefix="weaver-distribution-runtime-") as scratch:
@@ -201,5 +244,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, tarfile.TarError, subprocess.SubprocessError) as error:
         raise SystemExit(f"Distribution runtime qualification failed: {error}") from error
