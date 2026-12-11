@@ -118,3 +118,30 @@ writable, CUE emits an exact integer larger than 2^53, and a missing runtime
 refuses instead of falling back. This is not an OCI build, Alpine/BusyBox
 test, or CUE-backed Weaver package qualification. The latter still needs a
 real CUE-capable static candidate and the matching locally imported base.
+
+### Run the actual installed GNU candidate in a restricted namespace
+
+Append `--namespace-smoke` to the **installed** runtime qualifier
+(`qualify-installed-linux-runtime.py`) to also run the exact candidate and
+its paired CUE in an unprivileged GNU amd64 Linux fixture. This tests more
+than the stock static staging smoke: it invokes the installed Weaver
+launcher to package a CUE registry, then verifies the resolved registry
+URI, metric, required attribute binding, and exact integer above 2^53.
+Removing the staged CUE makes the same launcher fail before creating
+output. The regular installed checks still run, including denial of
+clobbering a previous artifact.
+
+Prerequisites are x86-64 GNU/Linux with the Debian-style loader paths
+used by the fixture, a local `/bin/sh`, `readlink`, `unshare` and
+`bwrap`, and enabled unprivileged user and network namespaces. This
+option does not install anything or require a daemon. It verifies a
+distinct network namespace, uses a numeric non-root user, read-only
+root and install mounts, and a writable scratch tmpfs. It binds a
+single `/dev/null` device, required for Weaver's child-process stdio;
+it does not inherit host programs as a fallback.
+
+This is a fixture for a **GNU amd64** binary and its matching host
+libraries. It does not qualify OCI images, Alpine, a musl build,
+cross-architecture execution, or the linked-engine feature set.
+To check a no-Jinja/jaq/Rego build, supply that separately qualified
+candidate and its exact digest instead of a default build.

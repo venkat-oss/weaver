@@ -112,6 +112,7 @@ The process exits with a code of 0 if the registry validation is successful.
 * `--cue-authoring-enum-file <CUE_AUTHORING_ENUM_FILE>` — Check enum member collisions in one authored V2 enum-only YAML definition
 * `--cue-authoring-policy-file <CUE_AUTHORING_POLICY_FILE>` — CUE policy to enforce on raw definitions in a flat local V2 registry
 * `--cue-v1-directory` — Check flat local V1 authored YAML through the V2 CUE model. Requires effective policy skipping; does not change default input routing
+* `--cue-v1-recursive` — Include bounded nested directories in explicit local V1 input
 * `--cue-v1-event-body-preview <CUE_V1_EVENT_BODY_PREVIEW>` — Preview one authored V1 event body and why V2 cannot publish it
 * `--cue-baseline-file <CUE_BASELINE_FILE>` — Separate baseline CUE registry source for span removal checks
 * `--cue-policy-file <CUE_POLICY_FILE>` — CUE policy to enforce after materializing the registry
@@ -695,6 +696,7 @@ Packages a semantic convention registry into a self-contained artifact.
 * `-o`, `--output <OUTPUT>` — Path to the directory where the package will be written. [default: output]
 * `--resolved-registry-uri <RESOLVED_REGISTRY_URI>` — URI where the resolved registry artifact will eventually be published. This value is embedded in the publication manifest as `resolved_registry_uri`
 * `--cue-v1-directory` — Publish a flat local V1-authored directory through the V2 CUE model. Requires effective policy skipping and CUE on PATH
+* `--cue-v1-recursive` — Include bounded nested directories in explicit local V1 input
 * `--cue-file <CUE_FILE>` — CUE registry source file (repeat for multiple files). Requires CUE on PATH and either a CUE policy file or effective policy skipping
 * `--staged-metric-request <STAGED_METRIC_REQUEST>` — Publish one exact transitive metric from a local authored JSON request. Requires V2, CUE on PATH, and an explicit policy skip
 * `--staged-span-request <STAGED_SPAN_REQUEST>` — Publish one exact span from a local authored staged dependency diamond. Requires V2, CUE on PATH, and an explicit policy skip

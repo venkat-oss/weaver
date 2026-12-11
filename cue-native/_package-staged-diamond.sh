@@ -11,10 +11,12 @@ case "$mode" in
     shared) projection=staged-shared-span-package; stem=stagedShared; rootLabel=_stagedSharedRoot ;;
     *) exit 2;;
 esac
-if [ "$#" -ne 7 ]; then
-    printf 'Usage: %s OUTPUT_DIR ROOT_MANIFEST.yaml ROOT_IMPORTS.yaml PACKAGE_A PACKAGE_B PACKAGE_OLD PACKAGE_NEW\n' "$0" >&2
-    exit 2
-fi
+case "$mode:$#" in
+    paired:7|paired:8|span:7|shared:7) ;;
+    *)
+        printf 'Usage: %s OUTPUT_DIR ROOT_MANIFEST.yaml ROOT_IMPORTS.yaml PACKAGE_A PACKAGE_B PACKAGE_OLD PACKAGE_NEW [PAIRED_RELAY]\n' "$0" >&2
+        exit 2;;
+esac
 output=$1
 authoring=$2
 definition=$3

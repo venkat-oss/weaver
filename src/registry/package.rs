@@ -49,6 +49,10 @@ pub struct RegistryPackageArgs {
     #[arg(long, conflicts_with_all = ["cue_file", "cue_policy_file", "staged_metric_request", "staged_span_request"])]
     cue_v1_directory: bool,
 
+    /// Include bounded nested directories in explicit local V1 input.
+    #[arg(long, requires = "cue_v1_directory")]
+    cue_v1_recursive: bool,
+
     /// CUE registry source file (repeat for multiple files). Requires CUE on PATH
     /// and either a CUE policy file or effective policy skipping.
     #[arg(long, conflicts_with = "registry")]
@@ -269,6 +273,7 @@ pub(crate) fn command(
         let (cue, warnings) = super::cue_directory_check::snapshot_local_v1(
             Path::new(path),
             true,
+            args.cue_v1_recursive,
             &[
                 PACKAGE_PROJECTION,
                 ("publication_uri.cue", &uri),
@@ -451,6 +456,7 @@ mod tests {
             output: Some(output),
             resolved_registry_uri: Some(resolved_registry_uri.to_owned()),
             cue_v1_directory: false,
+            cue_v1_recursive: false,
             cue_file: None,
             cue_policy_file: None,
             staged_metric_request: None,

@@ -65,7 +65,9 @@ _diffANSISections: [
 				if kind == "renamed" {
 					let previous = (#DiffANSIName & {value: row.old_name}).text
 					let next = (#DiffANSIName & {value: row.new_name}).text
-					let note = strings.Join([if row.note != "" {" (Note: \(row.note))"}], "")
+					let note = strings.Join([
+						for field, value in row if field == "note" && value != "" {" (Note: \(value))"},
+					], "")
 					"  - Rename \(previous) to \(next)\(note)\n"
 				}
 				if kind != "renamed" {

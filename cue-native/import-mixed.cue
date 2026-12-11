@@ -32,17 +32,57 @@ import (
 	}
 }
 
+// Some historical V1 attribute declarations pair the uncategorized reason
+// with a prose renamed_to value, which is not a rename target. Stock omits
+// that value from V2 wire. Preserve it only as explicit authored source data;
+// the canonical deprecation remains the typed uncategorized alternative.
+#LegacyAttributeDeprecation: *#LegacyStructuredDeprecation | {
+	reason:     "uncategorized"
+	renamed_to: string & !=""
+}
+
+// The V1 source can omit a structured enum-member deprecation note.
+// Resolve that default only in the projected canonical type.
+#LegacyAttributeType: #NamedAttributeType | {
+	members: [...{
+		annotations?: {code_generation?: #CodeGenerationExclusion}
+		id:          string & !=""
+		value?:      #EnumValue
+		stability:   #V2SignalStability
+		brief?:      string
+		note?:       string
+		deprecated?: #LegacyStructuredDeprecation
+	}]
+}
+#NormalizeLegacyAttributeType: {
+	input: #LegacyAttributeType
+	value: #AttributeType
+	if (input & #NamedAttributeType) != _|_ {
+		value: input & #NamedAttributeType
+	}
+	if (input & {members: [...]}) != _|_ {
+		value: members: [
+			for member in input.members {
+				for k, v in member if k != "deprecated" {(k): v}
+				for k, v in member if k == "deprecated" {
+					deprecated: (#NormalizeLegacyStructuredDeprecation & {input: v}).value
+				}
+			}
+		]
+	}
+}
+
 // Scoped local definitions, base signals, and one public group extension.
 // A V1 group identifier is not a published V2 group identifier.
 #LegacyAttribute: {
 	id:          string & !=""
-	type:        #NamedAttributeType | #EnumType
+	type:        #LegacyAttributeType
 	stability:   #V2SignalStability
 	brief:       string & !=""
 	note?:       string
-	deprecated?:  #LegacyStructuredDeprecation
+	deprecated?: #LegacyAttributeDeprecation
 	role?:       #LegacyAttributeRole
-	examples?: (#TypedAttributeExamples & {kind: type}).value
+	examples?: (#TypedAttributeExamples & {kind: (#NormalizeLegacyAttributeType & {input: type}).value}).value
 
 	annotations?: #AttributeUseAnnotations
 }
@@ -80,7 +120,7 @@ import (
 // Keep their exact raw IDs in the internal group graph. Source-only metadata is
 // retained in the authored sidecar, not turned into a public group declaration.
 #LegacyPrivateHelper: {
-	id:         string & !=""
+	ID=id:      string & !=""
 	type:       "attribute_group"
 	brief:      string & !=""
 	note?:      string
@@ -88,9 +128,16 @@ import (
 	extends?:   string & !=""
 	attributes: *[] | [...{
 		#MixedGroupAttributeRef
-		annotations?: #AttributeUseAnnotations
-		brief?: string & !=""
+		annotations?:       #AttributeUseAnnotations
+		Ref=ref:            string
+		brief?:             string & !=""
 		sampling_relevant?: bool
+		// Only the original V1 URL private helper carries this source-only tag.
+		if ID == "url" {
+			if Ref == "url.full" || Ref == "url.query" {
+				tag?: "sensitive-information"
+			}
+		}
 	}]
 }
 #LegacyPublicGroupHeader: {
@@ -161,9 +208,9 @@ import (
 	attributes: *[] | [...#LegacySpanAttributeReference]
 }
 #LegacyEventGroup: {
-	id:                  string & !=""
-	brief:               string & !=""
-	stability:           "stable" | "development" | "release_candidate"
+	id:                 string & !=""
+	brief:              string & !=""
+	stability:          "stable" | "development" | "release_candidate"
 	extends?:           string & !=""
 	type:               "event"
 	name:               string & !=""
@@ -335,6 +382,8 @@ _mixedInputs: [
 	},
 ]
 _mixedRetainsAuthoredSources: *false | true
+// This output boundary does not return its temporary authored sidecar.
+_mixedDirectoryWireOnlyPublication: *false | true
 _mixedLosses: {}
 _mixedLegacyDisplayNames: [
 	for input in _mixedInputs
@@ -343,6 +392,21 @@ _mixedLegacyDisplayNames: [
 ]
 if len(_mixedLegacyDisplayNames) > 0 && !_mixedRetainsAuthoredSources {
 	_mixedLosses: display_name: error("V1 attribute group display_name is source-only; rerun with --with-sources")
+}
+_mixedLegacyProseDeprecations: [
+	for input in _mixedInputs
+	for k, groups in input.definition if k == "groups"
+	for group in groups if group.type == "attribute_group"
+	for field, attrs in group if field == "attributes"
+	for attr in attrs for dep, detail in attr if dep == "deprecated"
+	for key, value in detail if key == "reason" && value == "uncategorized"
+	for authoredField, _ in detail if authoredField == "renamed_to" {attr.id},
+]
+if len(_mixedLegacyProseDeprecations) > 0 && !_mixedRetainsAuthoredSources {
+	_mixedLosses: attribute_deprecation: error("V1 uncategorized attribute deprecation renamed_to is source-only; rerun with --with-sources")
+}
+if len(_mixedLegacyProseDeprecations) > 0 && _mixedDirectoryWireOnlyPublication {
+	_mixedLosses: attribute_deprecation_publication: error("V1 directory package cannot publish source-only uncategorized attribute deprecation prose; use import-mixed.sh --with-sources to retain it")
 }
 _mixedPaths: [for input in _mixedInputs {input.path}] & list.UniqueItems()
 _legacyIDs: [
@@ -416,6 +480,35 @@ _legacyPrivateHelpers: {
 if len(_legacyPrivateHelpers) > 0 && !_mixedRetainsAuthoredSources {
 	_mixedLosses: private_helper: error("V1 private helper metadata is source-only; rerun with --with-sources")
 }
+_legacyTaggedURLHelper: [
+	for input in _mixedInputs
+	for field, groups in input.definition if field == "groups"
+	for helper in groups if helper.id == "url" && helper.type == "attribute_group"
+	for field, attrs in helper if field == "attributes"
+	for attr in attrs for key, _ in attr if key == "tag" {attr.ref},
+]
+if len(_legacyTaggedURLHelper) > 0 {
+	if _mixedDirectoryWireOnlyPublication {
+		_mixedLosses: private_url_tag_publication: error("V1 directory package cannot publish source-only private URL sensitivity tags; use import-mixed.sh --with-sources to retain them")
+	}
+	if !_mixedRetainsAuthoredSources {
+		_mixedLosses: private_url_tag: error("V1 private URL sensitivity tags require --with-sources")
+	}
+
+	// The pinned wire oracle only proves source-only behavior for an unused,
+	// standalone V1 helper. Refuse applying these security markers to any
+	// consumer until that behavior can be represented and verified.
+	_legacyTaggedURLConsumers: [
+		for input in _mixedInputs
+		for field, groups in input.definition if field == "groups"
+		for group in groups for key, parent in group
+		if key == "extends" && (parent == "url" || group.id == "url") {group.id},
+	]
+	_legacyTaggedURLV2Inputs: [for input in _mixedInputs if list.Contains(input.versions, "definition/2") {input.path}]
+	if len(_legacyTaggedURLConsumers)+len(_legacyTaggedURLV2Inputs) > 0 {
+		_mixedLosses: private_url_tag_consumer: error("V1 private URL sensitivity tags are supported only on an unused standalone helper in V1-only input")
+	}
+}
 #LegacyPrivateGroupInclusion: {
 	rawParent: string
 	if list.Contains([for id, _ in _legacyPrivateHelpers {id}], rawParent) {
@@ -425,11 +518,12 @@ if len(_legacyPrivateHelpers) > 0 && !_mixedRetainsAuthoredSources {
 		value: error("unresolved V1 private attribute helper \(rawParent)")
 	}
 }
+
 // Select the ordered path for consumer-local brief overlays as well as
 // inheritance. The V2 input grammar remains unchanged.
 #LegacyNeedsOrderedSignalEntries: {
 	signal: {...}
-	value: len([for k, _ in signal if k == "extends" {true}]) +
+	value: len([for k, _ in signal if k == "extends" {true}])+
 		len([for k, attrs in signal if k == "attributes"
 			for attr in attrs for key, _ in attr if key == "brief" {true},
 		]) > 0
@@ -531,12 +625,17 @@ _normalizedSources: [
 				for group in file.groups if group.type == "attribute_group"
 				for attribute in group.attributes for field, id in attribute if field == "id" {
 					key: id
-					for k, v in attribute if k != "id" && k != "requirement_level" && k != "role" && k != "deprecated" && k != "annotations" {(k): v}
+					type: (#NormalizeLegacyAttributeType & {input: attribute.type}).value
+					for k, v in attribute if k != "id" && k != "type" && k != "requirement_level" && k != "role" && k != "deprecated" && k != "annotations" {(k): v}
 					for k, map in attribute if k == "annotations" {
 						if len(map) > 0 {annotations: map}
 					}
 					for k, v in attribute if k == "deprecated" {
-						deprecated: (#NormalizeLegacyStructuredDeprecation & {input: v}).value
+						deprecated: (#NormalizeLegacyStructuredDeprecation & {
+							input: {
+								for field, value in v if field != "renamed_to" || v.reason == "renamed" {(field): value}
+							}
+						}).value
 					}
 				},
 			]
@@ -566,7 +665,7 @@ _normalizedSources: [
 					retain_legacy_catalog: true
 					attributes: [
 						for item in (#LegacyPrivateSignalEntries & {signal: helper}).value {
-							for field, val in item if field != "sampling_relevant" && field != "annotations" {(field): val}
+							for field, val in item if field != "sampling_relevant" && field != "annotations" && field != "tag" {(field): val}
 						},
 					]
 				},
@@ -767,7 +866,7 @@ mixedStage: {
 		group_ids:            _legacyIDs
 		public_parent_checks: _legacyParentInclusions
 		span_parent_checks:   _legacySpanRefinements
-		annotation_checks: _legacyAnnotationChecks
+		annotation_checks:    _legacyAnnotationChecks
 		document_counts: [for input in _mixedInputs {input.document_count}]
 		documents: [for input in _mixedInputs {input.validated}]
 		losses: _mixedLosses

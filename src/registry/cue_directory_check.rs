@@ -11,6 +11,8 @@ use crate::registry::cue::{cue_error, import_yaml_documents, strict_yaml_preflig
 use weaver_common::diagnostic::DiagnosticMessages;
 use weaver_semconv::v2::manifest::DEFINITION_MANIFEST_FILE_FORMAT;
 
+mod tree;
+
 const SOURCE_POLICY: &str = "registry-policy.cue";
 const MAX_DEFINITIONS: usize = 32;
 const DIRECTORY_MANIFEST: (&str, &str) = (
@@ -117,8 +119,11 @@ fn snapshot_local_with_policy(
 }
 
 /// Normalize local V1 source and check the resulting canonical model.
-pub(super) fn check_v1(path: &Path) -> Result<Option<DiagnosticMessages>, DiagnosticMessages> {
-    let (snapshot, _) = snapshot_local_v1(path, false, &[])?;
+pub(super) fn check_v1(
+    path: &Path,
+    recursive: bool,
+) -> Result<Option<DiagnosticMessages>, DiagnosticMessages> {
+    let (snapshot, _) = snapshot_local_v1(path, false, recursive, &[])?;
     snapshot.validate()
 }
 
@@ -126,13 +131,18 @@ pub(super) fn check_v1(path: &Path) -> Result<Option<DiagnosticMessages>, Diagno
 pub(super) fn snapshot_local_v1(
     path: &Path,
     require_manifest: bool,
+    recursive: bool,
     projections: &[(&str, &str)],
 ) -> Result<(CueRegistry, DiagnosticMessages), DiagnosticMessages> {
     let LocalDirectory {
         models,
         manifest,
         policy,
-    } = scan(path, false)?;
+    } = if recursive {
+        tree::scan(path)?
+    } else {
+        scan(path, false)?
+    };
     require_models(&models, "V1")?;
     if policy.is_some() || (!require_manifest && manifest.is_some()) {
         return Err(cue_error(if require_manifest {
@@ -150,7 +160,7 @@ pub(super) fn snapshot_local_v1(
     let stage = tempfile::tempdir().map_err(cue_error)?;
     let temp = stage.path();
     let inputs = decode_models(temp, &models, "_legacyDirectoryDocuments")?;
-    let staged = normalize_v1(temp, &models, &inputs)?;
+    let staged = normalize_v1(temp, &models, &inputs, require_manifest)?;
     let mut snapshots = vec![staged];
     if let Some(manifest) = manifest.as_deref() {
         snapshots.push(decode_manifest(temp, manifest)?);
@@ -295,6 +305,7 @@ fn normalize_v1(
     temp: &Path,
     models: &[(String, PathBuf)],
     inputs: &[PathBuf],
+    wire_only_publication: bool,
 ) -> Result<PathBuf, DiagnosticMessages> {
     let mut contract = vec![];
     for (name, content) in [
@@ -323,7 +334,9 @@ fn normalize_v1(
     let map = temp.join("source_paths.cue");
     fs::write(
         &map,
-        format!("package registry\n_legacyDirectoryPaths: {paths}\n"),
+        format!(
+            "package registry\n_legacyDirectoryPaths: {paths}\n_mixedDirectoryWireOnlyPublication: {wire_only_publication}\n"
+        ),
     )
     .map_err(cue_error)?;
     contract.push(map);

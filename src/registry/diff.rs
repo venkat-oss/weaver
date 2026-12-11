@@ -153,14 +153,19 @@ impl CueDiffFormat {
 }
 
 #[cfg(not(feature = "legacy-jinja"))]
-fn render_legacy_v2_ansi_stats(
+fn render_legacy_v2_ansi(
     changes: &crate::weaver::DiffV2Context<'_>,
+    format: CueDiffFormat,
     output: Option<&Path>,
 ) -> Result<(), DiagnosticMessages> {
-    let format = CueDiffFormat::AnsiStats;
+    let terminal = match format {
+        CueDiffFormat::Ansi => "ANSI",
+        CueDiffFormat::AnsiStats => "ANSI stats",
+        _ => return Err(cue_error("expected a builtin ANSI diff format")),
+    };
     let (name, source, expression) = format
         .text_projection()
-        .expect("ANSI stats has a text projection");
+        .expect("builtin ANSI formats have a text projection");
     let stage = tempfile::tempdir().map_err(cue_error)?;
     let model = stage.path().join("legacy_diff.cue");
     let renderer = stage.path().join(name);
@@ -175,10 +180,10 @@ fn render_legacy_v2_ansi_stats(
         .arg(renderer)
         .arg(model)
         .output()
-        .map_err(|error| cue_error(format!("could not run CUE ANSI stats renderer: {error}")))?;
+        .map_err(|error| cue_error(format!("could not run CUE {terminal} renderer: {error}")))?;
     if !rendered.status.success() {
         return Err(cue_error(format!(
-            "CUE ANSI stats renderer failed: {}",
+            "CUE {terminal} renderer failed: {}",
             String::from_utf8_lossy(&rendered.stderr).trim()
         )));
     }
@@ -192,7 +197,7 @@ fn render_legacy_v2_ansi_stats(
     let bytes = rendered
         .stdout
         .strip_suffix(b"\n")
-        .ok_or_else(|| cue_error("CUE ANSI stats renderer returned incomplete text"))?;
+        .ok_or_else(|| cue_error(format!("CUE {terminal} renderer returned incomplete text")))?;
     fs::create_dir_all(directory).map_err(|error| Error::OutputWrite {
         path: directory.to_path_buf(),
         error: error.to_string(),
@@ -665,15 +670,16 @@ pub(crate) fn command(
             Params::default(),
         )
     };
-    // If the template engine is compiled out, unsupported formats must fail
-    // before either registry is opened. Only the builtin V2 ANSI summary
-    // has a replacement here; never discard an explicit or ambient override.
-    let native_legacy_ansi_stats = cfg!(not(feature = "legacy-jinja"))
+    // Never discard an explicit or ambient template when Jinja is absent.
+    let builtin_v2_terminal = cfg!(not(feature = "legacy-jinja"))
         && cmd_config.registry.v2
-        && config.format == "ansi-stats"
         && config.templates == Path::new("diff_templates")
-        && !config.templates.join("ansi-stats").exists();
-    let preflight_output = if cfg!(not(feature = "legacy-jinja")) && !native_legacy_ansi_stats {
+        && !config.templates.join(&config.format).exists();
+    let native_legacy_ansi = builtin_v2_terminal
+        .then(|| CueDiffFormat::parse(&config.format))
+        .flatten()
+        .filter(|format| matches!(format, CueDiffFormat::Ansi | CueDiffFormat::AnsiStats));
+    let preflight_output = if cfg!(not(feature = "legacy-jinja")) && native_legacy_ansi.is_none() {
         Some(build_legacy_output()?)
     } else {
         None
@@ -710,11 +716,15 @@ pub(crate) fn command(
     }
 
     #[cfg(not(feature = "legacy-jinja"))]
-    if native_legacy_ansi_stats {
+    if let Some(format) = native_legacy_ansi {
         let crate::weaver::DiffResult::V2(diff) = &diff else {
-            return Err(cue_error("builtin ANSI stats require a V2 registry diff"));
+            return Err(cue_error("builtin ANSI formats require a V2 registry diff"));
         };
-        render_legacy_v2_ansi_stats(&diff.as_template_context(), config.output.as_deref())?;
+        render_legacy_v2_ansi(
+            &diff.as_template_context(),
+            format,
+            config.output.as_deref(),
+        )?;
         return Ok(ExitDirectives {
             exit_code: 0,
             warnings: None,

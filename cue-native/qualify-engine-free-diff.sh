@@ -96,7 +96,7 @@ with tempfile.TemporaryDirectory(prefix="weaver-engine-free-diff-") as path:
         ("mute", None),
     ):
         binaries = (stock, default)
-        if fmt in ("ansi-stats", "json", "yaml", "jsonl", "mute"):
+        if fmt in ("ansi", "ansi-stats", "json", "yaml", "jsonl", "mute"):
             binaries += (engine_free,)
         reference = None
         for lane, binary in enumerate(binaries):
@@ -149,7 +149,7 @@ with tempfile.TemporaryDirectory(prefix="weaver-engine-free-diff-") as path:
     configured = tmp / "configured.toml"
     configured.write_text(f"[diff]\nformat = \"json\"\ntemplates = {json.dumps(str(override.parent))}\n")
     for source in (legacy, missing_head, missing_base):
-        for fmt, cfg in (((), config), (custom, config), ((), configured)):
+        for fmt, cfg in ((("--format", "markdown"), config), (custom, config), ((), configured)):
             for dest in (existing, absent):
                 refused = diff(engine_free, *source, *fmt, "--output", dest, cfg=cfg)
                 assert refused.returncode == 1 and not refused.stdout, refused
@@ -205,6 +205,43 @@ with tempfile.TemporaryDirectory(prefix="weaver-engine-free-diff-") as path:
             assert rejected.returncode == 1 and not rejected.stdout and message in rejected.stderr, rejected
             assert old_summary.read_bytes() == sentinel.read_bytes() == old and not absent.exists()
 
+
+    # Ordinary detailed V2 terminal output now shares the same native renderer
+    # as an explicit CUE diff, but still consumes the candidate's exact stock
+    # compatibility comparison. That may omit the newer canonical rename note.
+    for name, source in (("mixed", legacy), ("empty", empty_legacy)):
+        expected = diff(default, *source, "--format", "ansi")
+        actual = diff(engine_free, *source)
+        restarted = diff(engine_free, *source, "--format", "ansi")
+        assert expected.returncode == actual.returncode == restarted.returncode == 0
+        assert expected.stdout and expected.stdout == actual.stdout == restarted.stdout
+        assert expected.stderr == actual.stderr == restarted.stderr
+        dest = tmp / f"{name}-detail-restricted"
+        dest.mkdir()
+        report = dest / "diff.txt"
+        report.write_bytes(old)
+        written = diff(engine_free, *source, "--output", dest)
+        assert written.returncode == 0 and not written.stdout and written.stderr == expected.stderr
+        assert list(dest.iterdir()) == [report] and report.read_bytes() + b"\n" == expected.stdout
+
+    # Matching ambient overrides, explicit alternate template roots, and
+    # missing CUE or input must not create or clobber reports.
+    ambient_detail = tmp / "diff_templates" / "ansi"
+    ambient_detail.mkdir()
+    (ambient_detail / "diff.txt.j2").write_text("custom detailed format")
+    for source, args, kwargs, message in (
+        (missing_head, (), {}, b"missing-head"),
+        (missing_base, (), {}, b"missing-base"),
+        (legacy, ("--templates", override.parent), {}, b"Jinja templates are unavailable"),
+        (legacy, (), {"cwd": tmp}, b"Jinja templates are unavailable"),
+        (legacy, (), {"v2": False}, b"Jinja templates are unavailable"),
+        (legacy, (), {"env": {**os.environ, "PATH": str(no_cue)}}, b"could not run CUE ANSI renderer"),
+    ):
+        for dest in (existing, absent):
+            rejected = diff(engine_free, *source, *args, "--output", dest, **kwargs)
+            assert rejected.returncode == 1 and not rejected.stdout and message in rejected.stderr, rejected
+            assert old_summary.read_bytes() == sentinel.read_bytes() == old and not absent.exists()
+
     old_summary.unlink()
 
     structured = diff(engine_free, *legacy, "--format", "json")
@@ -250,5 +287,5 @@ with tempfile.TemporaryDirectory(prefix="weaver-engine-free-diff-") as path:
     assert no_clobber.returncode == 1 and not no_clobber.stdout, no_clobber
     assert sentinel.read_bytes() == old
 
-print("All-off diff: stock V2 ANSI summary and structured output match; custom renderers still refuse before effects.")
+print("All-off diff: stock V2 detailed ANSI, summary, and structured output match; custom renderers still refuse before effects.")
 PY

@@ -33,3 +33,28 @@ overwrite an existing package. Omitted stability publishes as
 `development`. The legacy package route is unchanged without the explicit
 CUE switch. This route does not accept policy sidecars or staged dependency
 requests.
+
+Two supported historical shapes carry information that the stock wire
+cannot represent: sensitivity tags on the unused private URL helper, and
+`renamed_to` prose on an uncategorized V1 attribute deprecation. Check can
+validate these definitions, and `import-mixed.sh --with-sources` returns
+the original authored values. The directory package returns only stock
+artifacts, so it refuses either shape before writing instead of discarding
+the source-only detail. A genuine rename still requires a valid canonical
+target. The stock legacy route is unchanged.
+
+## Explicit recursive V1 directories
+
+Add `--cue-v1-recursive` beside `--cue-v1-directory` to check or publish a
+nested directory. The existing flat mode and stock mode are unchanged.
+Relative paths keep differently scoped files with the same basename
+distinct, and one frozen, path-sorted inventory feeds the same V1 and
+canonical CUE validation.
+
+The recursive lane accepts at most 32 YAML definitions, 16 subdirectories,
+three nested levels, and 64 entries in total. Package requires one regular
+root definition manifest; check rejects a manifest. Policy files, nested
+manifests, unknown files, symlinks, parent traversal, and special files are
+refused. Point at a stable local directory, not a tree being changed during
+validation. As with the flat mode, policy skipping remains explicit and there
+is no fallback after a native error.

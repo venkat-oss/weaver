@@ -77,6 +77,20 @@ let selected = metricBinding.selected_owner
 }
 let metricSnapshot = (#StagedPairedMetricSnapshot & {key: metricKey, wire: _stagedPayloadPackages[selected]}).result
 
+#StagedPairRoute: {
+	graph: #SelectedDependencyGraph
+	via:   #DependencyGraphURL
+	direct_hop: (graph.observed[via] & [#DependencyGraphURL])[0]
+	let edges = graph.observed[direct_hop]
+	if len(edges) > 1 {
+		error("paired publication expects linear authored routes")
+	}
+	is_relay: len(edges) == 1
+	leaf:     #DependencyGraphURL
+	if !is_relay {leaf: direct_hop}
+	if is_relay {leaf: edges[0]}
+}
+
 stagedPairPublicationChecks: {
 	authoring:  _stagedPairRootManifest
 	definition: _stagedPairRootDefinition
@@ -100,20 +114,50 @@ stagedPairPublicationChecks: {
 		}
 	}
 
-	// Exactly two exposing branches with independent same-family leaf
-	// versions. The current winner is selected by the existing kernel.
+	// Two explicit compatible routes remain required. The winning route may
+	// have one additional independently observed relay, not a wire-only hop.
 	let branches = receipt.graph.observed[root.schema_url]
-	let left = (receipt.graph.observed[branches[0]] & [#DependencyGraphURL])[0]
-	let right = (receipt.graph.observed[branches[1]] & [#DependencyGraphURL])[0]
+	let routes = [for branch in branches {#StagedPairRoute & {graph: receipt.graph, via: branch}}]
+	let bridges = [for route in routes if route.is_relay {route}]
+	let left = routes[0].leaf
+	let right = routes[1].leaf
 	let first = #ReleaseURL & {url: left}
 	let second = #ReleaseURL & {url: right}
 	if left == right || first.family != second.family ||
 		len(receipt.graph.observed[left]) != 0 || len(receipt.graph.observed[right]) != 0 ||
-		len(receipt.graph.original_closure) != 4 || len(receipt.graph.closure) != 3 {
+		len(bridges) > 1 || len(receipt.graph.original_closure) != 4+len(bridges) ||
+		len(receipt.graph.closure) != 3+len(bridges) {
 		error("expected two authored diamond branches with distinct compatible leaf versions")
 	}
 	if receipt.binding.selected_owner != left && receipt.binding.selected_owner != right {
 		error("selected span owner must be an independently provided diamond leaf")
+	}
+	if len(bridges) == 1 {
+		let route = bridges[0]
+		if route.leaf != selected {error("paired relay must lead to the independently selected owner")}
+		let metricThroughRelay = list.Contains([for encounter in metricBinding.encounters {encounter.via}], route.via)
+		let spanThroughRelay = list.Contains([for encounter in receipt.binding.encounters {encounter.via}], route.via)
+		if !metricThroughRelay && !spanThroughRelay {
+			error("paired relay must re-export a requested symbol")
+		}
+		let intermediate = _stagedPayloadPackages[route.direct_hop]
+		if metricThroughRelay {
+			let lookedUp = (#StagedWireLookup & {key: metricKey, document: intermediate}).rows
+			if len(lookedUp) != 1 {error("paired relay has no unique witnessed metric: \(metricKey.id)")}
+			if len(lookedUp) == 1 {
+				let relayed = (#StagedPairedMetricSnapshot & {key: metricKey, wire: intermediate}).result
+				if relayed != metricSnapshot {error("paired relay metric does not match selected owner: \(metricKey.id)")}
+			}
+		}
+		if spanThroughRelay {
+			let spanSymbol = receipt.binding.symbol
+			let lookedUp = (#StagedWireLookup & {key: spanSymbol, document: intermediate}).rows
+			if len(lookedUp) != 1 {error("paired relay has no unique witnessed span: \(spanSymbol.id)")}
+			if len(lookedUp) == 1 {
+				let relayed = (#StagedSpanSnapshot & {key: spanSymbol, document: intermediate}).result
+				if relayed != receipt.selected_span {error("paired relay span does not match selected owner: \(spanSymbol.id)")}
+			}
+		}
 	}
 	if len(receipt.binding.encounters) != 1 {
 		error("exactly one direct branch may offer the staged span")

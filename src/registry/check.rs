@@ -46,6 +46,10 @@ pub struct RegistryCheckArgs {
     #[arg(long, conflicts_with_all = ["baseline_registry", "cue_file", "cue_authoring_enum_file", "cue_authoring_policy_file", "cue_policy_file", "cue_baseline_file"])]
     cue_v1_directory: bool,
 
+    /// Include bounded nested directories in explicit local V1 input.
+    #[arg(long, requires = "cue_v1_directory")]
+    cue_v1_recursive: bool,
+
     /// Preview one authored V1 event body and why V2 cannot publish it.
     #[arg(long, conflicts_with_all = ["registry", "baseline_registry", "cue_file", "cue_authoring_enum_file", "cue_authoring_policy_file", "cue_v1_directory", "cue_policy_file", "cue_baseline_file"])]
     cue_v1_event_body_preview: Option<PathBuf>,
@@ -132,7 +136,8 @@ pub(crate) fn command(
                 "CUE V1 directory check requires policy skipping and no other registry, resolution, or policy options",
             ));
         }
-        let warnings = super::cue_directory_check::check_v1(Path::new(path))?;
+        let warnings =
+            super::cue_directory_check::check_v1(Path::new(path), args.cue_v1_recursive)?;
         return Ok(ExitDirectives {
             exit_code: 0,
             warnings,
@@ -437,6 +442,7 @@ mod tests {
                     cue_authoring_enum_file: None,
                     cue_authoring_policy_file: None,
                     cue_v1_directory: false,
+                    cue_v1_recursive: false,
                     cue_v1_event_body_preview: None,
                     cue_policy_file: None,
                     cue_baseline_file: None,
@@ -475,6 +481,7 @@ mod tests {
                     cue_authoring_enum_file: None,
                     cue_authoring_policy_file: None,
                     cue_v1_directory: false,
+                    cue_v1_recursive: false,
                     cue_v1_event_body_preview: None,
                     cue_policy_file: None,
                     cue_baseline_file: None,
@@ -507,6 +514,7 @@ mod tests {
                 cue_authoring_enum_file: None,
                 cue_authoring_policy_file: None,
                 cue_v1_directory: false,
+                cue_v1_recursive: false,
                 cue_v1_event_body_preview: None,
                 cue_policy_file: None,
                 cue_baseline_file: None,
@@ -551,6 +559,7 @@ mod tests {
                 cue_authoring_enum_file: None,
                 cue_authoring_policy_file: None,
                 cue_v1_directory: false,
+                cue_v1_recursive: false,
                 cue_v1_event_body_preview: None,
                 cue_policy_file: None,
                 cue_baseline_file: None,
@@ -599,6 +608,7 @@ mod tests {
                 cue_authoring_enum_file: None,
                 cue_authoring_policy_file: None,
                 cue_v1_directory: false,
+                cue_v1_recursive: false,
                 cue_v1_event_body_preview: None,
                 cue_policy_file: None,
                 cue_baseline_file: None,
@@ -646,6 +656,7 @@ mod tests {
                 cue_authoring_enum_file: None,
                 cue_authoring_policy_file: None,
                 cue_v1_directory: false,
+                cue_v1_recursive: false,
                 cue_v1_event_body_preview: None,
                 cue_policy_file: None,
                 cue_baseline_file: None,
@@ -691,6 +702,7 @@ mod tests {
                 cue_authoring_enum_file: None,
                 cue_authoring_policy_file: None,
                 cue_v1_directory: false,
+                cue_v1_recursive: false,
                 cue_v1_event_body_preview: None,
                 cue_policy_file: None,
                 cue_baseline_file: None,
@@ -734,6 +746,7 @@ mod tests {
                     cue_authoring_enum_file: None,
                     cue_authoring_policy_file: None,
                     cue_v1_directory: false,
+                    cue_v1_recursive: false,
                     cue_v1_event_body_preview: None,
                 cue_policy_file: None,
                     cue_baseline_file: None,
