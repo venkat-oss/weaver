@@ -51,20 +51,6 @@ let metricKey = metricBinding.symbol
 let selected = metricBinding.selected_owner
 let metricSnapshot = (#StagedBaseSnapshot & {key: metricKey, document: _stagedPayloadPackages[selected]}).result
 
-#StagedPairRoute: {
-	graph: #SelectedDependencyGraph
-	via:   #DependencyGraphURL
-	direct_hop: (graph.observed[via] & [#DependencyGraphURL])[0]
-	let edges = graph.observed[direct_hop]
-	if len(edges) > 1 {
-		error("paired publication expects linear authored routes")
-	}
-	is_relay: len(edges) == 1
-	leaf:     #DependencyGraphURL
-	if !is_relay {leaf: direct_hop}
-	if is_relay {leaf: edges[0]}
-}
-
 stagedPairPublicationChecks: {
 	authoring:  _stagedPairRootManifest
 	definition: _stagedPairRootDefinition
@@ -91,7 +77,7 @@ stagedPairPublicationChecks: {
 	// Two explicit compatible routes remain required. The winning route may
 	// have one additional independently observed relay, not a wire-only hop.
 	let branches = receipt.graph.observed[root.schema_url]
-	let routes = [for branch in branches {#StagedPairRoute & {graph: receipt.graph, via: branch}}]
+	let routes = [for branch in branches {#StagedLinearPublicationRoute & {graph: receipt.graph, via: branch}}]
 	let bridges = [for route in routes if route.is_relay {route}]
 	let left = routes[0].leaf
 	let right = routes[1].leaf

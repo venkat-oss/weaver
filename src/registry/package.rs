@@ -77,8 +77,8 @@ pub struct RegistryPackageArgs {
     #[config]
     staged_paired_request: Option<PathBuf>,
 
-    /// Publish bounded metric and span selectors from two exact local leaf packages.
-    /// Requires V2, CUE on PATH, and an explicit policy skip.
+    /// Publish bounded metric and span selectors from exact local staged packages.
+    /// Accepts two direct leaves or a five-provider relay. Requires V2, CUE on PATH, and an explicit policy skip.
     #[arg(long, conflicts_with_all = ["registry", "cue_file", "cue_policy_file", "staged_metric_request", "staged_span_request", "staged_paired_request", "cue_v1_directory"])]
     #[config]
     staged_base_selectors_request: Option<PathBuf>,

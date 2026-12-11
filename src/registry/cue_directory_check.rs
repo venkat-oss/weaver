@@ -40,14 +40,20 @@ pub(super) fn snapshot_local(
     authoring_policy: Option<&Path>,
     projections: &[(&str, &str)],
 ) -> Result<(CueRegistry, DiagnosticMessages), DiagnosticMessages> {
-    snapshot_local_with_policy(path, require_manifest, authoring_policy, projections, true)
+    snapshot_local_with_policy(path, require_manifest, authoring_policy, projections, None)
 }
 
 /// Snapshot a directory only if no directory policy is present.
 pub(super) fn snapshot_local_without_policy(
     path: &Path,
 ) -> Result<(CueRegistry, DiagnosticMessages), DiagnosticMessages> {
-    snapshot_local_with_policy(path, false, None, &[], false)
+    snapshot_local_with_policy(path, false, None, &[], Some("local CUE Markdown"))
+}
+
+pub(super) fn snapshot_local_for_emit(
+    path: &Path,
+) -> Result<(CueRegistry, DiagnosticMessages), DiagnosticMessages> {
+    snapshot_local_with_policy(path, true, None, &[], Some("local CUE emit"))
 }
 
 fn snapshot_local_with_policy(
@@ -55,17 +61,17 @@ fn snapshot_local_with_policy(
     require_manifest: bool,
     authoring_policy: Option<&Path>,
     projections: &[(&str, &str)],
-    allow_directory_policy: bool,
+    no_directory_policy_for: Option<&str>,
 ) -> Result<(CueRegistry, DiagnosticMessages), DiagnosticMessages> {
     let LocalDirectory {
         models,
         manifest,
         policy,
     } = scan(path, require_manifest)?;
-    if !allow_directory_policy && policy.is_some() {
-        return Err(cue_error(
-            "local CUE Markdown does not accept a registry-policy.cue sidecar",
-        ));
+    if let Some(consumer) = no_directory_policy_for.filter(|_| policy.is_some()) {
+        return Err(cue_error(format!(
+            "{consumer} does not accept a registry-policy.cue sidecar",
+        )));
     }
     require_models(&models, "V2")?;
     if require_manifest && manifest.is_none() {

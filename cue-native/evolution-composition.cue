@@ -14,7 +14,8 @@ import "list"
 	...
 }
 #RenamePlan: #CompositionBasePlan & ({
-	mode: "reversible"
+	mode:       "reversible"
+	operation?: _|_ // Span operation is not a metric rename.
 	forward: {[string]: string & !=""}
 	reverse: {[string]: string & !=""}
 })
@@ -37,8 +38,22 @@ _next: (#RenamePlan | #CoarseningPlan) & {
 	to:   !=_first.from
 }
 
-compositionMode: "conditionally_reversible" | "rollout_only"
-_supported:      true & ((_first.mode == "conditionally_reversible" && _next.mode == "reversible") || (_first.mode == "reversible" && _next.mode == "rollout_only"))
+compositionMode: "conditionally_reversible" | "rollout_only" | "reversible"
+_supported:      true & (
+			(_first.mode == "conditionally_reversible" && _next.mode == "reversible") ||
+	(_first.mode == "reversible" && (_next.mode == "rollout_only" || _next.mode == "reversible")))
+if _first.mode == "reversible" && _next.mode == "reversible" {
+	let first = [for key, value in _first.forward {{source: key, target: value}}]
+	let firstInverse = [for key, value in _first.reverse {{source: value, target: key}}]
+	let next = [for key, value in _next.forward {{source: key, target: value}}]
+	let nextInverse = [for key, value in _next.reverse {{source: value, target: key}}]
+	compositionMode: "reversible"
+	_joined: true & (
+		len(first) == 1 && len(next) == 1 &&
+		first == firstInverse && next == nextInverse &&
+		first[0].target == next[0].source &&
+		list.UniqueItems([first[0].source, first[0].target, next[0].target]))
+}
 if _first.mode == "conditionally_reversible" && _next.mode == "reversible" {
 	let gaugeName = _first.integer_gauge_widening.metric
 	let forwardEndpoints = [for key, value in _next.forward {{source: key, target: value}}]

@@ -195,6 +195,20 @@ _stagedPayloadPackages: {
 	}
 }
 
+#StagedLinearPublicationRoute: {
+	graph: #SelectedDependencyGraph
+	via:   #DependencyGraphURL
+	direct_hop: (graph.observed[via] & [#DependencyGraphURL])[0]
+	let edges = graph.observed[direct_hop]
+	if len(edges) > 1 {
+		error("staged publication expects linear authored routes")
+	}
+	is_relay: len(edges) == 1
+	leaf:     #DependencyGraphURL
+	if !is_relay {leaf: direct_hop}
+	if is_relay {leaf: edges[0]}
+}
+
 #StagedBindSignal: {
 	key: #StagedBaseKey
 	let symbol = key

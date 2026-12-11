@@ -65,7 +65,7 @@ pub struct RegistryDiffArgs {
     #[config]
     cue_evolution_next_map: Option<PathBuf>,
 
-    /// Explicit direction for a composed batch. Required for rollout-only paths.
+    /// Explicit direction for a composed batch. Required for rollout-only and two-rename paths.
     #[arg(long, value_parser = ["forward", "reverse"])]
     #[config]
     cue_evolution_direction: Option<String>,
@@ -449,6 +449,7 @@ struct EvolutionBatchRoute {
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum CompositionMode {
+    Reversible,
     ConditionallyReversible,
     RolloutOnly,
 }
@@ -523,6 +524,14 @@ fn cue_composed_evolution(
     let mode = check_composition(first_plan, next_plan)
         .map_err(|error| label_evolution_error("edge join preflight failed", error))?;
     let labels = match mode {
+        CompositionMode::Reversible => {
+            if direction.is_none() {
+                return Err(cue_error(
+                    "composed two-rename evolution requires explicit --cue-evolution-direction forward or reverse",
+                ));
+            }
+            ("rename", "rename")
+        }
         CompositionMode::ConditionallyReversible => ("gauge-width", "rename"),
         CompositionMode::RolloutOnly => {
             if direction != Some(EvolutionDirection::Forward) {

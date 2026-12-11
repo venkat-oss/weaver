@@ -6,7 +6,7 @@ use clap::Args;
 
 use log::info;
 use serde::Deserialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use weaver_common::diagnostic::{DiagnosticMessages, ResultExt};
 use weaver_common::log_success;
 use weaver_emit::{emit, ExporterConfig, RegistryVersion};
@@ -15,7 +15,7 @@ use crate::registry::cue::{cue_error, guard_cue_registry, CueRegistry};
 use crate::registry::{load_config, PolicyArgs, RegistryArgs};
 use crate::weaver::WeaverEngine;
 use crate::{DiagnosticArgs, ExitDirectives};
-use weaver_common::vdir::VirtualDirectoryLoader;
+use weaver_common::vdir::{VirtualDirectoryLoader, VirtualDirectoryPath};
 use weaver_config::{WeaverCommand, WeaverConfig};
 use weaver_forge::v2::{
     attribute::Attribute,
@@ -28,7 +28,7 @@ use weaver_macros::weaver_command;
 use weaver_semconv::{
     schema_url::SchemaUrl,
     v2::{
-        attribute::{AttributeType, Examples, RequirementLevel},
+        attribute::{AttributeType, Examples, PrimitiveOrArrayTypeSpec, RequirementLevel},
         metric::InstrumentSpec,
         signal_id::SignalId,
         span::SpanKindSpec,
@@ -49,6 +49,11 @@ pub struct RegistryEmitArgs {
     #[arg(long, conflicts_with = "registry")]
     #[config]
     cue_file: Option<Vec<PathBuf>>,
+
+    /// Preview local flat V2 YAML events and histograms through CUE on stdout.
+    /// Requires explicit -r, --v2, --stdout and --skip-policies; never sends OTLP.
+    #[arg(long, conflicts_with_all = ["cue_file", "cue_policy_file", "endpoint"])]
+    cue_local_directory: bool,
 
     /// CUE policy to enforce before emitting telemetry.
     #[arg(long)]
@@ -234,6 +239,57 @@ impl CueEmitSignals {
     }
 }
 
+fn emit_local_directory(path: &Path) -> Result<ExitDirectives, DiagnosticMessages> {
+    let (cue, mut warnings) = super::cue_directory_check::snapshot_local_for_emit(path)?;
+    if let Some(extra) = cue.validate()? {
+        warnings.extend(extra);
+    }
+    let schema_url: SchemaUrl = cue.export("resolvedRegistry.publication.schema_url")?;
+    let signals: CueEmitSignals = cue.export("materialized")?;
+    if !signals.spans.is_empty()
+        || signals
+            .metrics
+            .iter()
+            .any(|metric| metric.signal.instrument != InstrumentSpec::Histogram)
+        || signals
+            .metrics
+            .iter()
+            .flat_map(|signal| &signal.attributes)
+            .chain(signals.events.iter().flat_map(|signal| &signal.attributes))
+            .any(|attribute| {
+                !matches!(
+                    attribute.r#type,
+                    AttributeType::PrimitiveOrArray(
+                        PrimitiveOrArrayTypeSpec::Boolean
+                            | PrimitiveOrArrayTypeSpec::Int
+                            | PrimitiveOrArrayTypeSpec::Double
+                            | PrimitiveOrArrayTypeSpec::String
+                    )
+                )
+            })
+    {
+        return Err(cue_error(
+            "local CUE emit supports only base events and histograms with scalar primitive attributes",
+        ));
+    }
+
+    let registry = signals.into_forge(schema_url);
+    emit(
+        RegistryVersion::V2(&registry),
+        registry.schema_url.as_str(),
+        &ExporterConfig::Stdout,
+    )
+    .combine_diag_msgs_with(&warnings)?;
+    log_success(format!(
+        "Emitted CUE registry `{}`",
+        registry.schema_url.as_str()
+    ));
+    Ok(ExitDirectives {
+        exit_code: 0,
+        warnings: Some(warnings),
+    })
+}
+
 /// Emit telemetry examples from the resolved registry.
 pub(crate) fn command(
     args: &RegistryEmitArgs,
@@ -241,6 +297,50 @@ pub(crate) fn command(
     vdir_loader: &VirtualDirectoryLoader,
 ) -> Result<ExitDirectives, DiagnosticMessages> {
     let cmd_config = load_config(args, cfg)?;
+    if args.cue_local_directory {
+        let Some(VirtualDirectoryPath::LocalFolder { path }) = &args.registry.registry else {
+            return Err(cue_error(
+                "local CUE emit requires explicit -r with a flat local directory",
+            ));
+        };
+        if args.stdout != Some(true)
+            || cmd_config.config.endpoint.is_some()
+            || args.diagnostic.to_effective(cfg).diagnostic_stdout
+        {
+            return Err(cue_error(
+                "local CUE emit requires explicit --stdout, diagnostics on stderr, and no OTLP endpoint",
+            ));
+        }
+        if args.registry.v2 != Some(true)
+            || cmd_config.registry.follow_symlinks
+            || cmd_config.registry.include_unreferenced
+            || !cmd_config.resolve.schema_url_overrides.is_empty()
+            || cmd_config.config.cue_file.is_some()
+            || cmd_config.config.cue_policy_file.is_some()
+            || cfg.is_some_and(|config| config.registry.path.is_some())
+            || weaver_common::diagnostic::is_future_mode_enabled()
+        {
+            return Err(cue_error(
+                "local CUE emit requires explicit --v2 and does not accept source or resolution overrides",
+            ));
+        }
+        if args.policy.skip_policies != Some(true)
+            || args.policy.policies.is_some()
+            || args.policy.policy_timeout.is_some()
+            || args.policy.display_policy_coverage.is_some()
+            || cfg.is_some_and(|config| {
+                config.policy.paths.is_some()
+                    || config.policy.timeout.is_some()
+                    || config.policy.display_policy_coverage.is_some()
+                    || config.policy.finding_filters.is_some()
+            })
+        {
+            return Err(cue_error(
+                "local CUE emit requires explicit --skip-policies and does not accept other policy settings",
+            ));
+        }
+        return emit_local_directory(Path::new(path));
+    }
     let stdout = cmd_config.config.stdout;
     let endpoint = cmd_config.config.endpoint;
     let exporter_config = if stdout {
@@ -368,6 +468,7 @@ mod tests {
                         ..Default::default()
                     },
                     cue_file: None,
+                    cue_local_directory: false,
                     cue_policy_file: None,
                     policy: PolicyArgs {
                         skip_policies: Some(true),

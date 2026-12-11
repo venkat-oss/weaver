@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
 set -eu
-if [ "$#" -ne 5 ]; then
-    printf 'Usage: %s OUTPUT ROOT_MANIFEST.yaml ROOT_IMPORTS.yaml PACKAGE_ONE PACKAGE_TWO\n' "$0" >&2
+if [ "$#" -ne 5 ] && [ "$#" -ne 8 ]; then
+    printf 'Usage: %s OUTPUT ROOT_MANIFEST.yaml ROOT_IMPORTS.yaml PACKAGE_ONE PACKAGE_TWO [PACKAGE_THREE PACKAGE_FOUR PACKAGE_RELAY]\n' "$0" >&2
     exit 2
 fi
 output=$1

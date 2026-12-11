@@ -22,3 +22,13 @@ numbering may differ. It intentionally drops unrelated bindings and the
 pristine span's `trace.db.common.minimal` parent, which requires a wider
 authored private-helper dependency chain. This is not a pristine whole-file or
 whole-corpus qualification.
+
+A separate bounded stock oracle preserves the complete original chain
+`span.db.elasticsearch.client → trace.db.common.minimal → attributes.db.client.minimal`.
+It uses verbatim group and provider rows, with SHA-256 checks of both original
+files and derived subsets, and compares all 13 ordered bindings and the full
+dereferenced V2 package and manifest. Stock V1 effective stability and retained
+authored fields are checked separately. Elasticsearch, Error and Server source
+files are included byte-for-byte; unrelated records in DB, HTTP and URL inputs
+are omitted. This qualifies the bounded private-helper chain, not the full
+database registry or ordinary V1 wire-only packaging.

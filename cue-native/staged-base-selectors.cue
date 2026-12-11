@@ -56,14 +56,18 @@ publication: {
 	}
 }
 
-// Filter the import visibility first, like stock V2. A hidden exact name
+// Names are offered by direct dependency packages, never by an arbitrary
+// staged transitive package. Filter visibility before matching, like stock V2.
+let directWires = [for url in stagedDependencyGraph.direct {_stagedPayloadPackages[url]}]
+
+// A hidden exact name
 // leaves its authored selector occurrence unmatched; it is not exported.
 let metricCandidates = list.SortStrings([for n, _ in {
-	for _, wire in stagedDependencyWire for row in wire.registry.metrics
+	for wire in directWires for row in wire.registry.metrics
 	if !(#IsExcluded & {input: row}).value {(row.name): true}
 } {n}])
 let spanCandidates = list.SortStrings([for n, _ in {
-	for _, wire in stagedDependencyWire for row in wire.registry.spans
+	for wire in directWires for row in wire.registry.spans
 	if !(#IsExcluded & {input: row}).value {(row.type): true}
 } {n}])
 let metricMatches = [for p in authoredImports.metrics {(#ScopedStagedSelector & {names: metricCandidates, pattern: p}).matched}]
@@ -77,6 +81,29 @@ let selectorKeys = list.Concat([
 stagedDependencySymbols: selectorKeys
 
 let staged = stagedDependencyPayload
+let usesRelay = len(_cliOwnerURLs) == 5
+let relayProof = {
+	if usesRelay {
+		let verifiedGraph = {for k, v in staged.graph if k != "original_closure" {(k): v}}
+		let routes = [for branch in staged.graph.direct {#StagedLinearPublicationRoute & {graph: verifiedGraph, via: branch}}]
+		let older = ([for route in routes if !route.is_relay {route}] & [{...}])[0]
+		let newer = ([for route in routes if route.is_relay {route}] & [{...}])[0]
+		let oldLeaf = older.leaf
+		let newLeaf = newer.leaf
+		let oldVersion = #ReleaseURL & {url: oldLeaf}
+		let newVersion = #ReleaseURL & {url: newLeaf}
+		if oldLeaf == newLeaf || oldVersion.family != newVersion.family ||
+			len(staged.graph.observed[oldLeaf]) != 0 || len(staged.graph.observed[newLeaf]) != 0 ||
+			len(staged.graph.original_closure) != 5 || len(staged.graph.closure) != 4 {
+			error("staged selectors require one relay on the independently selected compatible leaf route")
+		}
+		old_owner: oldLeaf
+		new_owner: newLeaf
+		old_via:   older.via
+		new_via:   newer.via
+		relay:     newer.direct_hop
+	}
+}
 let chosenRows = [for item in staged.symbols {
 	let bind = item.binding
 	let owner = bind.selected_owner
@@ -87,9 +114,32 @@ let chosenRows = [for item in staged.symbols {
 	if (#IsExcluded & {input: checked.payload}).value {
 		error("selected staged symbol or alias is excluded: \(bind.symbol.id)")
 	}
-	if checked.owner != owner || checked.payload != item.payload ||
-		bind.encounters != [{via: owner, original_owner: owner}] {
+	if checked.owner != owner || checked.payload != item.payload {
+		error("selector output differs from the independently selected exact owner: \(bind.symbol.id)")
+	}
+	if !usesRelay && bind.encounters != [{via: owner, original_owner: owner}] {
 		error("selector output requires an independently selected direct exact leaf: \(bind.symbol.id)")
+	}
+	if usesRelay {
+		if owner != relayProof.new_owner || len(bind.encounters) != 1 {
+			error("relay selector requires one offer and the independently selected current owner: \(bind.symbol.id)")
+		}
+		for encounter in bind.encounters {
+			let fromOld = encounter.via == relayProof.old_via && encounter.original_owner == relayProof.old_owner
+			let fromRelay = encounter.via == relayProof.new_via && encounter.original_owner == relayProof.new_owner
+			if !fromOld && !fromRelay {
+				error("selector offer owner does not match its independently observed route: \(bind.symbol.id)")
+			}
+			let defining = (#StagedBaseSnapshot & {key: bind.symbol, document: _stagedPayloadPackages[encounter.original_owner]}).result
+			let offer = (#StagedBaseSnapshot & {key: bind.symbol, document: _stagedPayloadPackages[encounter.via]}).result
+			if offer != defining {
+				error("selector offer alias differs from independently observed owner: \(bind.symbol.id)")
+			}
+			if fromRelay {
+				let relayed = (#StagedBaseSnapshot & {key: bind.symbol, document: _stagedPayloadPackages[relayProof.relay]}).result
+				if relayed != checked {error("selector relay does not match independently selected owner: \(bind.symbol.id)")}
+			}
+		}
 	}
 	if bind.symbol.kind == "metric" && list.SortStrings(checked.binding_order) != checked.binding_order {
 		error("staged metric publisher cannot preserve this binding order")
@@ -106,15 +156,27 @@ stagedPublicationSeed: {
 	proof: {
 		root_manifest:   _stagedSelectorsManifest
 		root_definition: _stagedSelectorsDefinition
-		if list.SortStrings(_cliOwnerURLs) != list.SortStrings([for pin in authored.dependencies {pin.schema_url}]) {
-			error("staged base selectors require the exact authored provider set")
+		if !usesRelay {
+			if list.SortStrings(_cliOwnerURLs) != list.SortStrings([for pin in authored.dependencies {pin.schema_url}]) {
+				error("staged base selectors require the exact authored provider set")
+			}
+			if staged.graph.closure != list.SortStrings(staged.graph.direct) || len(staged.graph.original_closure) != 2 {
+				error("staged base selectors require two exact independent direct leaves")
+			}
+			for owner in staged.graph.direct if len(staged.graph.observed[owner]) != 0 {
+				error("staged base selectors require dependency-free providers")
+			}
 		}
-
-		if staged.graph.closure != list.SortStrings(staged.graph.direct) || len(staged.graph.original_closure) != 2 {
-			error("staged base selectors require two exact independent direct leaves")
-		}
-		for owner in staged.graph.direct if len(staged.graph.observed[owner]) != 0 {
-			error("staged base selectors require dependency-free providers")
+		if usesRelay {
+			if list.SortStrings(_cliOwnerURLs) != list.SortStrings(staged.graph.original_closure) {
+				error("staged relay selectors require the exact authored provider closure")
+			}
+			route: relayProof
+			let fromOlder = [for row in chosenRows for offer in row.binding.encounters if offer.via == relayProof.old_via {row.kind}]
+			let fromNewer = [for row in chosenRows for offer in row.binding.encounters if offer.via == relayProof.new_via {row.kind}]
+			if len(fromOlder) == 0 || !list.Contains(fromNewer, "metric") || !list.Contains(fromNewer, "span") {
+				error("staged relay selectors require one upgraded old offer and both signal kinds through the relay")
+			}
 		}
 		if len(chosenRows) == 0 {error("empty staged selector projection is outside this publisher scope")}
 	}

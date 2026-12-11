@@ -112,7 +112,7 @@ pub(super) enum StagedPublicationKind {
     Span,
     /// One named metric and span on a shared authored diamond.
     Paired,
-    /// Exact or bounded trailing-wildcard imports from two direct leaves.
+    /// Exact or bounded trailing-wildcard imports from direct or relayed leaves.
     BaseSelectors,
 }
 
@@ -165,7 +165,13 @@ pub(super) fn staged_publication_snapshot(
             include_str!("../../cue-native/staged-base-selectors.cue"),
         ),
     };
-    if authored.providers.len() != count {
+    let relay_selectors = matches!(kind, StagedPublicationKind::BaseSelectors);
+    if relay_selectors && !matches!(authored.providers.len(), 2 | 5) {
+        return Err(cue_error(
+            "expected providers to be an array of length 2 or 5",
+        ));
+    }
+    if !relay_selectors && authored.providers.len() != count {
         return Err(cue_error(format!(
             "expected providers to be an array of length {count}"
         )));
