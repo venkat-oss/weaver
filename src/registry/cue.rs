@@ -19,6 +19,9 @@ use weaver_semconv::schema_url::SchemaUrl;
 
 use crate::registry::{Error, PolicyArgs, RegistryArgs};
 
+mod executable;
+pub(super) use executable::CueExecutable;
+
 pub(crate) fn cue_error(error: impl std::fmt::Display) -> DiagnosticMessages {
     Error::Config {
         error: format!("CUE registry: {error}"),
@@ -39,8 +42,17 @@ pub(super) fn strict_yaml_preflight(
 
 /// Read the unchanged YAML snapshot as CUE data, preserving document boundaries.
 pub(super) fn import_yaml_documents(source: &Path, output: &Path, labels: &[&str]) -> Command {
-    let mut command = Command::new("cue");
-    let _ = command.args(["import", "-p", "registry", "--list"]);
+    import_yaml_documents_with(&CueExecutable::Ambient, source, output, labels)
+}
+
+pub(super) fn import_yaml_documents_with(
+    executable: &CueExecutable,
+    source: &Path,
+    output: &Path,
+    labels: &[&str],
+) -> Command {
+    let mut command = executable.command("import");
+    let _ = command.args(["-p", "registry", "--list"]);
     for label in labels {
         let _ = command.args(["-l", &format!("{label}:")]);
     }
@@ -116,6 +128,7 @@ pub(crate) struct CueRegistry {
     policy_baseline_attached: bool,
     offline: bool,
     selectors: SelectorHandling,
+    executable: CueExecutable,
 }
 
 impl CueRegistry {
@@ -131,6 +144,7 @@ impl CueRegistry {
             false,
             SelectorHandling::MatchFromSnapshot,
             PublicGroupProof::NotAdmitted,
+            CueExecutable::Ambient,
         )
     }
 
@@ -147,6 +161,7 @@ impl CueRegistry {
             true,
             SelectorHandling::MatchFromSnapshot,
             PublicGroupProof::NotAdmitted,
+            CueExecutable::Ambient,
         )
     }
 
@@ -164,6 +179,7 @@ impl CueRegistry {
             false,
             SelectorHandling::DisallowedByClosedDirectory,
             PublicGroupProof::NotAdmitted,
+            CueExecutable::Ambient,
         )
     }
 
@@ -186,6 +202,23 @@ impl CueRegistry {
             true,
             SelectorHandling::NoPatternsInSnapshot,
             PublicGroupProof::Verified(seed),
+            CueExecutable::Ambient,
+        )
+    }
+
+    pub(super) fn snapshot_local_stats(
+        files: &[PathBuf],
+        projections: &[(&str, &str)],
+        executable: &CueExecutable,
+    ) -> Result<Self, DiagnosticMessages> {
+        Self::snapshot_with_registry(
+            files,
+            None,
+            projections,
+            executable.is_bound(),
+            SelectorHandling::MatchFromSnapshot,
+            PublicGroupProof::NotAdmitted,
+            executable.clone(),
         )
     }
 
@@ -196,6 +229,7 @@ impl CueRegistry {
         offline: bool,
         selectors: SelectorHandling,
         public_group_proof: PublicGroupProof<'_>,
+        executable: CueExecutable,
     ) -> Result<Self, DiagnosticMessages> {
         let staging = tempfile::tempdir().map_err(cue_error)?;
         let host_seed = match public_group_proof {
@@ -276,6 +310,7 @@ impl CueRegistry {
             policy_baseline_attached: false,
             offline,
             selectors,
+            executable,
         };
         if matches!(selectors, SelectorHandling::MatchFromSnapshot) {
             registry.match_dependency_selectors()?;
@@ -386,17 +421,21 @@ impl CueRegistry {
     }
 
     fn run(&self, args: &[&str]) -> Result<Vec<u8>, DiagnosticMessages> {
-        let mut command = Command::new("cue");
-        let _ = command.args(args).args(&self.paths);
+        let mut command = self.executable.command(args[0]);
+        let _ = command.args(&args[1..]).args(&self.paths);
         if self.offline {
             let _ = command
                 .current_dir(self.staging.path())
                 .env("CUE_REGISTRY", "none")
                 .env("CUE_CACHE_DIR", self.staging.path().join("cue-cache"));
         }
-        let result = command
-            .output()
-            .map_err(|e| cue_error(format!("could not run cue on PATH: {e}")))?;
+        let result = command.output().map_err(|error| {
+            if self.executable.is_bound() {
+                cue_error(format!("could not run pinned paired CUE: {error}"))
+            } else {
+                cue_error(format!("could not run cue on PATH: {error}"))
+            }
+        })?;
         if !result.status.success() {
             return Err(cue_error(format!(
                 "cue {} failed ({}): {}",

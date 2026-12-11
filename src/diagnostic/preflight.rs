@@ -17,7 +17,9 @@ pub(crate) fn validate(cli: &Cli, cfg: Option<&WeaverConfig>) -> Result<(), Stri
     };
     let diagnostic = args.to_effective(cfg);
     let format = &diagnostic.diagnostic_format;
-    if !matches!(format.as_str(), "ansi" | "json" | "gh_workflow_command") {
+    if !matches!(format.as_str(), "ansi" | "gh_workflow_command")
+        && !format.eq_ignore_ascii_case("json")
+    {
         return Err(format!(
             "Diagnostic format {format:?} is unavailable without legacy-jinja support; use ansi, json, or gh_workflow_command."
         ));

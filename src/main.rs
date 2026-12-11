@@ -16,7 +16,6 @@ use weaver_common::diagnostic::{enable_future_mode, DiagnosticMessages};
 use weaver_common::log_error;
 #[cfg(feature = "legacy-jinja")]
 use weaver_forge::config::Params;
-#[cfg(feature = "legacy-jinja")]
 use weaver_forge::{OutputProcessor, OutputTarget};
 
 use crate::cli::{Cli, Commands};
@@ -509,6 +508,20 @@ fn print_diagnostics(
     }
     #[cfg(not(feature = "legacy-jinja"))]
     {
+        if diagnostics.diagnostic_format != "json"
+            && diagnostics.diagnostic_format.eq_ignore_ascii_case("json")
+        {
+            // Exact lowercase json is a bundled template in stock. Other
+            // spellings use the generic formatter after exact-target preflight.
+            let target = if diagnostics.diagnostic_stdout {
+                OutputTarget::Stdout
+            } else {
+                OutputTarget::Stderr
+            };
+            let mut output =
+                OutputProcessor::new_builtin(&diagnostics.diagnostic_format, "errors", target)?;
+            return output.generate(diagnostic_messages);
+        }
         // ANSI's scoped renderer declines non-object policy contexts. Keep
         // all structured evidence using the bundled JSON serializer instead.
         print_bundled_json_diagnostics(diagnostics.diagnostic_stdout, diagnostic_messages)

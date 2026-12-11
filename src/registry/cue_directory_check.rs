@@ -7,7 +7,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::registry::cue::{cue_error, import_yaml_documents, strict_yaml_preflight, CueRegistry};
+use crate::registry::cue::{
+    cue_error, import_yaml_documents_with, strict_yaml_preflight, CueExecutable, CueRegistry,
+};
 use weaver_common::diagnostic::DiagnosticMessages;
 use weaver_semconv::v2::manifest::DEFINITION_MANIFEST_FILE_FORMAT;
 
@@ -60,12 +62,26 @@ pub(super) fn snapshot_local_for_stats(
     path: &Path,
     projections: &[(&str, &str)],
 ) -> Result<(CueRegistry, DiagnosticMessages), DiagnosticMessages> {
+    snapshot_local_for_stats_with(path, projections, &CueExecutable::Ambient)
+}
+
+pub(super) fn snapshot_local_for_stats_with(
+    path: &Path,
+    projections: &[(&str, &str)],
+    executable: &CueExecutable,
+) -> Result<(CueRegistry, DiagnosticMessages), DiagnosticMessages> {
     let mut contract = projections.to_vec();
     contract.push((
         "stats_manifest_source.cue",
         include_str!("../../cue-native/stats-manifest-source.cue"),
     ));
-    snapshot_local_with_policy(path, true, None, &contract, Some("local CUE stats"))
+    snapshot_local_impl(
+        path,
+        true,
+        None,
+        &contract,
+        LocalV2Purpose::Stats(executable),
+    )
 }
 
 pub(super) fn snapshot_local_with_policy(
@@ -88,6 +104,7 @@ pub(super) fn snapshot_local_with_policy(
 enum LocalV2Purpose<'a> {
     Existing(Option<&'a str>),
     Markdown,
+    Stats(&'a CueExecutable),
 }
 
 impl<'a> LocalV2Purpose<'a> {
@@ -95,6 +112,7 @@ impl<'a> LocalV2Purpose<'a> {
         match self {
             Self::Existing(denial) => denial,
             Self::Markdown => Some("local CUE Markdown"),
+            Self::Stats(_) => Some("local CUE stats"),
         }
     }
 }
@@ -125,9 +143,13 @@ fn snapshot_local_impl(
     }
     let stage = tempfile::tempdir().map_err(cue_error)?;
     let temp = stage.path();
-    let mut inputs = decode_models(temp, &models, "_directoryDefinitions")?;
+    let executable = match purpose {
+        LocalV2Purpose::Stats(executable) => executable,
+        _ => &CueExecutable::Ambient,
+    };
+    let mut inputs = decode_models(temp, &models, "_directoryDefinitions", executable)?;
     if let Some(manifest) = manifest.as_deref() {
-        inputs.push(decode_manifest(temp, manifest)?);
+        inputs.push(decode_manifest(temp, manifest, executable)?);
     }
     if let Some(authoring_policy) = authoring_policy {
         super::cue_authoring_policy::check(temp, &inputs, path, authoring_policy)?;
@@ -148,12 +170,18 @@ fn snapshot_local_impl(
         DIRECTORY_MANIFEST,
     ];
     contract.extend_from_slice(projections);
-    let mut registry = if matches!(purpose, LocalV2Purpose::Markdown) {
-        // Neither the closed #V2Source nor the closed directory manifest
-        // can declare selectors. Whole-input vet still checks both schemas.
-        CueRegistry::snapshot_closed_markdown_directory(&inputs, &contract)?
-    } else {
-        CueRegistry::snapshot(&inputs, data_policy.as_deref(), &contract)?
+    let mut registry = match purpose {
+        LocalV2Purpose::Markdown => {
+            // The closed source and manifest cannot declare selectors.
+            // Whole-input vet still checks both schemas.
+            CueRegistry::snapshot_closed_markdown_directory(&inputs, &contract)?
+        }
+        LocalV2Purpose::Stats(executable) => {
+            CueRegistry::snapshot_local_stats(&inputs, &contract, executable)?
+        }
+        LocalV2Purpose::Existing(_) => {
+            CueRegistry::snapshot(&inputs, data_policy.as_deref(), &contract)?
+        }
     };
     if let Some(policy) = policy {
         registry.set_policy_provenance(policy);
@@ -241,11 +269,16 @@ pub(super) fn snapshot_local_v1(
     }
     let stage = tempfile::tempdir().map_err(cue_error)?;
     let temp = stage.path();
-    let inputs = decode_models(temp, &models, "_legacyDirectoryDocuments")?;
+    let inputs = decode_models(
+        temp,
+        &models,
+        "_legacyDirectoryDocuments",
+        &CueExecutable::Ambient,
+    )?;
     let staged = normalize_v1(temp, &models, &inputs, intent)?;
     let mut snapshots = vec![staged];
     if let Some(manifest) = manifest.as_deref() {
-        snapshots.push(decode_manifest(temp, manifest)?);
+        snapshots.push(decode_manifest(temp, manifest, &CueExecutable::Ambient)?);
     }
     let mut contract = vec![
         (
@@ -291,8 +324,18 @@ fn manifest_warnings(
     Ok(DiagnosticMessages::empty())
 }
 
-fn decode_manifest(temp: &Path, manifest: &Path) -> Result<PathBuf, DiagnosticMessages> {
-    decode_yaml(temp, manifest, "manifest", &["_directoryManifests"])
+fn decode_manifest(
+    temp: &Path,
+    manifest: &Path,
+    executable: &CueExecutable,
+) -> Result<PathBuf, DiagnosticMessages> {
+    decode_yaml_with(
+        temp,
+        manifest,
+        "manifest",
+        &["_directoryManifests"],
+        executable,
+    )
 }
 
 struct LocalDirectory {
@@ -374,17 +417,19 @@ fn decode_models(
     temp: &Path,
     models: &[(String, PathBuf)],
     label: &str,
+    executable: &CueExecutable,
 ) -> Result<Vec<PathBuf>, DiagnosticMessages> {
     models
         .iter()
         .enumerate()
         .map(|(index, (name, model))| {
             let basename = serde_json::to_string(name).map_err(cue_error)?;
-            decode_yaml(
+            decode_yaml_with(
                 temp,
                 model,
                 &format!("definition_{index}"),
                 &[label, &basename],
+                executable,
             )
         })
         .collect()
@@ -497,6 +542,16 @@ pub(super) fn decode_yaml(
     stem: &str,
     labels: &[&str],
 ) -> Result<PathBuf, DiagnosticMessages> {
+    decode_yaml_with(temp, path, stem, labels, &CueExecutable::Ambient)
+}
+
+fn decode_yaml_with(
+    temp: &Path,
+    path: &Path,
+    stem: &str,
+    labels: &[&str],
+    executable: &CueExecutable,
+) -> Result<PathBuf, DiagnosticMessages> {
     let bytes = fs::read(path).map_err(|err| cue_error(format!("{}: {err}", path.display())))?;
     // Only a key/tag preflight; CUE receives the original file bytes, not
     // a serde round trip that could change numeric or authored values.
@@ -507,7 +562,7 @@ pub(super) fn decode_yaml(
     fs::write(&source, bytes).map_err(cue_error)?;
     let _ = run(
         temp,
-        &mut import_yaml_documents(&source, &output, labels),
+        &mut import_yaml_documents_with(executable, &source, &output, labels),
         &format!("could not decode directory YAML {}", path.display()),
     )?;
     Ok(output)
