@@ -72,7 +72,7 @@ _verifiedStagedSpanImport: {
 // The output is internal to the staging boundary. Both the full proof and the
 // canonical handoff are evaluated against the same exact staged documents.
 let authoredPublication = publication
-stagedSpanPublicationSeed: {
+stagedPublicationSeed: {
 	proof:       stagedSpanPublicationChecks
 	verified:    _verifiedStagedSpanImport
 	publication: authoredPublication

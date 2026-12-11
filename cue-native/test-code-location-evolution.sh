@@ -67,7 +67,7 @@ with TemporaryDirectory(prefix="weaver-code-location-evolution-") as scratch:
     def catalog(version, aliases):
         keys = {**{aliases.get(old, old): current_defs[new] for old, new in declared.items()},
                 "code.stacktrace": "string"}
-        file = temp / "authored.cue"
+        file = temp / ("head.cue" if aliases else "baseline.cue")
         registry = {"publication": {"schema_url": version}, "registry": {
             "attributes": {name: {"type": kind, "stability": "stable", "brief": "Scoped code location."}
                            for name, kind in keys.items()},
@@ -87,13 +87,16 @@ with TemporaryDirectory(prefix="weaver-code-location-evolution-") as scratch:
         source = temp / "input.cue"
         inputs = {"evolutionBaseline": baseline, "evolutionHead": target, "evolutionMapping": change}
         if direction is not None:
-            inputs["evolutionSpanRecord"] = {"direction": direction, "value": data}
+            inputs["evolutionRecordInput"] = {"kind": "span_attribute_rename", "direction": direction, "value": data}
         inputs.update(extra or {})
         source.write_text('package registry\nimport "encoding/json"\n' + "\n".join(
             f"{key}: json.Unmarshal({json.dumps(json.dumps(value))})" for key, value in inputs.items()))
         args = [root / "registry.cue", root / "evolution.cue", seed, source]
         if model:
             args.append(root / model)
+        validated = run(cue, "vet", "-c", *args)
+        if validated.returncode != 0:
+            return validated
         return run(cue, "export", *args, "-e", expression)
 
     plan = migrate(None, None, expression="evolutionPlan")
@@ -169,9 +172,56 @@ with TemporaryDirectory(prefix="weaver-code-location-evolution-") as scratch:
             b"unqualified attribute gen_ai.openai.request.seed")
     refused("forward", {**point, "attributes": [attr("code.stacktrace", "int64", 2)]},
             b"code.stacktrace must remain a string")
-    refused("forward", {**point, "attributes": [attr("code.column", "int64", 9223372036854775808)]}, b"evolvedSpan")
+    refused("forward", {**point, "attributes": [attr("code.column", "int64", 9223372036854775808)]}, b"9223372036854775807")
     reduced = {**mapping, "span_attribute_rename": {k: v for k, v in declared.items() if k != "code.lineno"}}
     refused("forward", point, b"code.lineno", reduced)
+
+    direct = {"kind": "span_attribute_rename", "direction": "reverse", "value": post}
+    route = migrate(None, None, expression="evolutionRecordRoute", extra={"evolutionRecordInput": direct})
+    assert route.returncode == 0 and json.loads(route.stdout) == "span_attribute_rename", route
+    for route_input in ({**direct, "kind": "metric"}, {**direct, "kind": None},
+                        {**direct, "wire_codec": "otlp"}, {"direction": "reverse", "value": post}):
+        bad = migrate(None, None, extra={"evolutionRecordInput": route_input})
+        assert bad.returncode == 1 and not bad.stdout, bad
+
+    # Opt in to the compiled CLI path with the candidate binary. The pinned
+    # direct CUE gate above does not rely on an existing build.
+    if os.environ.get("WEAVER_CODE_LOCATION_EVOLUTION_CLI", "0") == "1":
+        cli = os.environ.get("WEAVER_CLI", "target/debug/weaver")
+        config = temp / "config.toml"
+        config.write_text("\n")
+        mapping_file = temp / "mapping.json"
+        mapping_file.write_text(json.dumps(mapping))
+        record = temp / "record.json"
+
+        def invoke(value, *extra_args):
+            record.write_text(json.dumps(value))
+            return run(cli, "--quiet", "--config", config, "registry", "diff", "--v2",
+                       "--format", "json", "--cue-baseline-file", temp / "baseline.cue",
+                       "--cue-file", temp / "head.cue", "--cue-evolution-map", mapping_file,
+                       "--cue-evolution-record", record, *extra_args)
+
+        reverse = invoke(direct)
+        assert reverse.returncode == 0 and json.loads(reverse.stdout) == before, reverse
+        forward = invoke({"kind": "span_attribute_rename", "direction": "forward", "value": point})
+        assert forward.returncode == 0 and json.loads(forward.stdout) == expected, forward
+        missing = temp / "missing"
+        bad = {"direction": "reverse", "value": post}
+        refusal = invoke(bad, "-o", missing)
+        assert refusal.returncode != 0 and not refusal.stdout and not missing.exists(), refusal
+        unknown = {**direct, "value": {**post, "attributes": [attr("rpc.request.metadata", "string", "x")]}}
+        refusal = invoke(unknown, "-o", missing)
+        assert refusal.returncode != 0 and not refusal.stdout and not missing.exists(), refusal
+        output = temp / "published"
+        published = invoke(direct, "-o", output)
+        assert published.returncode == 0 and not published.stdout, published
+        artifact = output / "evolved-span.json"
+        assert json.loads(artifact.read_bytes()) == before
+        artifact.write_text("existing sentinel")
+        refusal = invoke(direct, "-o", output)
+        assert refusal.returncode != 0 and not refusal.stdout, refusal
+        assert list(output.iterdir()) == [artifact] and artifact.read_text() == "existing sentinel"
+        print("Verified explicitly typed span CLI forward, reverse, and atomic refusal.")
 
     # Authentic adjacent source block: do not invert two old transport
     # attributes into an arbitrary one when there is one common new key.

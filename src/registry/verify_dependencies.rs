@@ -128,10 +128,22 @@ pub(super) fn staged_publication_snapshot(
     }
     let authored: StagedPublicationRequest =
         serde_json::from_slice(&fs::read(request).map_err(cue_error)?).map_err(cue_error)?;
-    let (count, manifest_name, model_name) = match kind {
-        StagedPublicationKind::Metric => (2, "stagedRootManifest", "stagedRootDefinition"),
-        StagedPublicationKind::Span => (4, "stagedSpanRootManifest", "stagedSpanRootDefinition"),
-        StagedPublicationKind::Paired => (4, "stagedPairRootManifest", "stagedPairRootDefinition"),
+    let (count, root_label, projection) = match kind {
+        StagedPublicationKind::Metric => (
+            2,
+            "stagedRoot",
+            include_str!("../../cue-native/staged-metric-package.cue"),
+        ),
+        StagedPublicationKind::Span => (
+            4,
+            "stagedSpanRoot",
+            include_str!("../../cue-native/staged-span-package.cue"),
+        ),
+        StagedPublicationKind::Paired => (
+            4,
+            "stagedPairRoot",
+            include_str!("../../cue-native/staged-paired-package.cue"),
+        ),
     };
     if authored.providers.len() != count {
         return Err(cue_error(format!(
@@ -141,64 +153,47 @@ pub(super) fn staged_publication_snapshot(
     let base = request.parent().unwrap_or_else(|| Path::new("."));
     let stage = tempfile::tempdir().map_err(cue_error)?;
     let mut artifacts = Artifacts::new(base, stage.path());
-    artifacts.load(&authored.root_manifest, manifest_name)?;
-    artifacts.load(&authored.root_definition, model_name)?;
+    artifacts.load(&authored.root_manifest, &format!("{root_label}Manifest"))?;
+    artifacts.load(
+        &authored.root_definition,
+        &format!("{root_label}Definition"),
+    )?;
     artifacts.load_providers(&authored.providers, "")?;
-
-    match kind {
-        StagedPublicationKind::Metric => {
-            let mut projections = STAGED_CONTRACTS.to_vec();
-            projections.extend_from_slice(package_projections);
-            projections.push((
-                "staged_metric_package.cue",
-                include_str!("../../cue-native/staged-metric-package.cue"),
-            ));
-            let snapshot = CueRegistry::snapshot(&artifacts.inputs, None, &projections)?;
-            // Force authored validation and graph safeguards that ordinary
-            // package projection cannot observe.
-            let _: serde_json::Value = snapshot.export("stagedMetricPublicationChecks")?;
-            Ok(snapshot)
-        }
-        kind @ (StagedPublicationKind::Span | StagedPublicationKind::Paired) => {
-            let (projection, expression) = match kind {
-                StagedPublicationKind::Span => (
-                    include_str!("../../cue-native/staged-span-package.cue"),
-                    "stagedSpanPublicationSeed",
-                ),
-                StagedPublicationKind::Paired => (
-                    include_str!("../../cue-native/staged-paired-package.cue"),
-                    "stagedPairPublicationSeed",
-                ),
-                StagedPublicationKind::Metric => unreachable!("metric has a separate proof"),
-            };
-            artifacts.attach_contracts(
-                std::iter::once(REGISTRY_CONTRACT)
-                    .chain(STAGED_CONTRACTS)
-                    .chain([
-                        (
-                            "staged_span_owner.cue",
-                            include_str!("../../cue-native/staged-span-owner.cue"),
-                        ),
-                        ("staged_diamond_package.cue", projection),
-                    ]),
-            )?;
-            // Prove complete authoring and acquire the typed handoff in one
-            // export. Preserve exact JSON numbers across the host boundary.
-            let seed = artifacts.run(
-                Command::new("cue")
-                    .args(["export", "-e", expression, "--out", "json"])
-                    .args(&artifacts.inputs),
-                "could not verify staged diamond publication",
-            )?;
-            let seed = String::from_utf8(seed).map_err(cue_error)?;
-            let canonical = format!(
-                "package registry\n_stagedSpanChecked: {seed}\npublication: _stagedSpanChecked.publication\n_verifiedStagedSpanImport: _stagedSpanChecked.verified\n"
-            );
-            let mut projections = package_projections.to_vec();
-            projections.push(("verified_diamond_seed.cue", &canonical));
-            CueRegistry::snapshot(&[], None, &projections)
-        }
-    }
+    let is_metric = matches!(kind, StagedPublicationKind::Metric);
+    artifacts.attach_contracts(
+        std::iter::once(REGISTRY_CONTRACT)
+            .chain(STAGED_CONTRACTS)
+            .chain((!is_metric).then_some((
+                "staged_span_owner.cue",
+                include_str!("../../cue-native/staged-span-owner.cue"),
+            )))
+            .chain([("staged_publication.cue", projection)]),
+    )?;
+    // Validate the authored scope and acquire its typed handoff together.
+    // Keep the exact JSON rather than round-tripping numeric values in Rust.
+    let seed = artifacts.run(
+        Command::new("cue")
+            .args(["export", "-e", "stagedPublicationSeed", "--out", "json"])
+            .args(&artifacts.inputs),
+        if is_metric {
+            "could not verify staged metric publication"
+        } else {
+            "could not verify staged diamond publication"
+        },
+    )?;
+    let seed = String::from_utf8(seed).map_err(cue_error)?;
+    let canonical_fields = if is_metric {
+        "registry: metric_import: _stagedPublication.verified.metric_import\n\
+         dependencyInputs: metricProvider: _stagedPublication.verified.metric_provider"
+    } else {
+        "_verifiedStagedSpanImport: _stagedPublication.verified"
+    };
+    let canonical = format!(
+        "package registry\n_stagedPublication: {seed}\npublication: _stagedPublication.publication\n{canonical_fields}\n"
+    );
+    let mut projections = package_projections.to_vec();
+    projections.push(("verified_staged_seed.cue", &canonical));
+    CueRegistry::snapshot(&[], None, &projections)
 }
 
 struct Artifacts<'a> {

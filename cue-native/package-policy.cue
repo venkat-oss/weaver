@@ -32,9 +32,13 @@ import (
 	kind:       "schema_publication"
 	schema_url: #SchemaURL
 }
+#PolicyExternalEntityStabilitySelector: {
+	kind:  "stable_metric_external_entity"
+	owner: #SchemaURL
+}
 #PolicyRuleID: string & =~"^[a-z][a-z0-9_.-]*$"
 #DeclarativePostResolutionRule: {
-	select: #PolicyMetricBindingSelector | #SchemaPublicationSelector
+	select: #PolicyMetricBindingSelector | #SchemaPublicationSelector | #PolicyExternalEntityStabilitySelector
 	diagnostic: {
 		level:   "violation"
 		message: string & !=""
@@ -1031,11 +1035,56 @@ _deprecationRenameFindings: [
 	},
 ]
 
+_declarativePolicyProviderChecks: [
+	for _, rule in packagePolicy.rules if rule.select.kind == "stable_metric_external_entity" {
+		let owner = rule.select.owner
+		if !list.Contains(resolvedRegistry.dependencies.direct, owner) || resolvedRegistry.external_entities[owner] == _|_ {
+			error("entity stability policy requires an exact direct provider owner: \(owner)")
+		}
+	},
+]
 _declarativePolicyFindings: [
 	for ruleID in list.SortStrings([for id, _ in packagePolicy.rules {id}])
 	let rule = packagePolicy.rules[ruleID]
 	for row in (#EvaluateDeclarativePostResolutionRule & {id: ruleID, policy: rule}).findings {row},
 ]
+// Match selected external leaves by the witnessed owner and canonical
+// entity type. The map deduplicates repeated appearances in an association
+// tree without coalescing different owners or falling back to a local name.
+#PolicyAssociationLeaves: {
+	input: #ResolvedAssociation
+	leaves: list.Concat([
+		[for key, _ in input if key == "type" {input}],
+		for key, children in input if key == "all_of" || key == "one_of" {
+			list.Concat([for child in children {(#PolicyAssociationLeaves & {input: child}).leaves}])
+		},
+	])
+}
+#PolicySelectedExternalEntityStability: {
+	owner: #SchemaURL
+	metric: #ResolvedMetric
+	let facts = resolvedRegistry.external_entities[owner]
+	let targets = {
+		for field, tree in metric if field == "entity_associations"
+		for entry in tree
+		for leaf in (#PolicyAssociationLeaves & {input: entry}).leaves
+		for k, origin in leaf if k == "provenance"
+		if origin.source == owner {
+			(leaf.type): true
+		}
+	}
+	observed: [
+		for id in list.SortStrings([for key, _ in targets {key}]) {
+			type: id
+			let evidence = facts[id].stability_evidence
+			if evidence == _|_ {error("missing observed stability for \(owner)#\(id)")}
+			if evidence != _|_ {
+				value: evidence.value
+				_ownerMatch: true & (evidence.provenance.source == owner)
+			}
+		},
+	]
+}
 #EvaluateDeclarativePostResolutionRule: {
 	id:     #PolicyRuleID
 	policy: #DeclarativePostResolutionRule
@@ -1048,6 +1097,18 @@ _declarativePolicyFindings: [
 			id:      ruleID
 			level:   disposition.level
 			message: disposition.message
+		},
+		if selector.kind == "stable_metric_external_entity"
+		for name in list.SortStrings([for id, _ in resolvedRegistry.metrics {id}])
+		let sourceMetric = resolvedRegistry.metrics[name]
+		if sourceMetric.stability == "stable" && sourceMetric.provenance == _|_
+		for target in (#PolicySelectedExternalEntityStability & {owner: selector.owner, metric: sourceMetric}).observed
+		if target.value != "stable" {
+			id:          ruleID
+			level:       disposition.level
+			signal_name: name
+			message:     "\(disposition.message) '\(name)' is associated with entity '\(target.type)', which is '\(target.value)'"
+			context: {entity_type: target.type, entity_stability: target.value}
 		},
 		if selector.kind == "metric_binding"
 		for name in list.SortStrings([for id, _ in resolvedRegistry.metrics {id}])

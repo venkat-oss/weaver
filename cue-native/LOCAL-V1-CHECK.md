@@ -58,3 +58,17 @@ manifests, unknown files, symlinks, parent traversal, and special files are
 refused. Point at a stable local directory, not a tree being changed during
 validation. As with the flat mode, policy skipping remains explicit and there
 is no fallback after a native error.
+
+### Optional read-only authored source archive
+
+Add `--cue-v1-source-archive json` to an explicit V1 directory check to emit a
+single JSON envelope to standard output after the same strict snapshot and
+canonical validation pass. This is not a registry package: it emits no files
+or stock artifacts and does not alter ordinary check output. The only authorized
+format is `json`; diagnostics must remain on standard error. It includes sorted
+root-relative logical paths, original UTF-8 YAML bytes (as JSON strings), byte
+lengths, and SHA-256 digests, with no physical source paths. It intentionally
+includes source-only material; review before sharing. An archive's digests
+establish integrity against an independently trusted snapshot, not identity
+or authorization on their own. The archive projection is limited to 256 KiB
+of frozen authored input bytes, in addition to existing directory limits.

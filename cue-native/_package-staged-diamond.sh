@@ -6,9 +6,9 @@ set -eu
 mode=$1
 shift
 case "$mode" in
-    span) projection=staged-span-package; stem=stagedSpan; rootLabel=_stagedSpanRoot ;;
-    paired) projection=staged-paired-package; stem=stagedPair; rootLabel=_stagedPairRoot ;;
-    shared) projection=staged-shared-span-package; stem=stagedShared; rootLabel=_stagedSharedRoot ;;
+    span) projection=staged-span-package; seed=stagedPublicationSeed; rootLabel=_stagedSpanRoot ;;
+    paired) projection=staged-paired-package; seed=stagedPublicationSeed; rootLabel=_stagedPairRoot ;;
+    shared) projection=staged-shared-span-package; seed=stagedSharedPublicationSeed; rootLabel=_stagedSharedRoot ;;
     *) exit 2;;
 esac
 case "$mode:$#" in
@@ -50,7 +50,11 @@ printf ']\n' >>"$tmp/providers.cue"
 
 set -- "$module/staged-dependency-graph.cue" "$module/staged-dependency-payload.cue" \
     "$module/verify-dependencies.cue" "$module/staged-span-owner.cue" "$module/$projection.cue" "$tmp/"*.cue
-"$cue" export "$module/registry.cue" "$@" -e "${stem}PublicationSeed" >"$tmp/seed.json"
-"$cue" import -p registry -l _stagedSpanChecked: json: "$tmp/seed.json" -o "$tmp/seed.cue"
-printf 'package registry\npublication: _stagedSpanChecked.publication\n_verifiedStagedSpanImport: _stagedSpanChecked.verified\n' >"$tmp/canonical.cue"
-CUE="$cue" "$module/package.sh" "$output" "$tmp/seed.cue" "$tmp/canonical.cue"
+"$cue" export "$module/registry.cue" "$@" -e "$seed" >"$tmp/seed.json"
+# Match the raw seed handoff without a machine-number conversion.
+{
+    printf 'package registry\n_stagedPublication: '
+    cat "$tmp/seed.json"
+    printf '\npublication: _stagedPublication.publication\n_verifiedStagedSpanImport: _stagedPublication.verified\n'
+} >"$tmp/canonical.cue"
+CUE="$cue" "$module/package.sh" "$output" "$tmp/canonical.cue"

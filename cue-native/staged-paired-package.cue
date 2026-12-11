@@ -155,7 +155,7 @@ _verifiedStagedPairImport: {
 // The output is internal to the staging boundary. Both the full proof and the
 // canonical handoff are evaluated against the same exact staged documents.
 let authoredPublication = publication
-stagedPairPublicationSeed: {
+stagedPublicationSeed: {
 	proof:       stagedPairPublicationChecks
 	verified:    _verifiedStagedPairImport
 	publication: authoredPublication

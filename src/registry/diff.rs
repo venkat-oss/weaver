@@ -70,7 +70,8 @@ pub struct RegistryDiffArgs {
     #[config]
     cue_evolution_direction: Option<String>,
 
-    /// Optional JSON record with direction and value; otherwise show the evolution plan.
+    /// JSON record with direction and value; spans also require kind "span_attribute_rename".
+    /// When omitted, show the evolution plan.
     #[arg(long, conflicts_with_all = ["registry", "baseline_registry"])]
     #[config]
     cue_evolution_record: Option<PathBuf>,
@@ -275,6 +276,32 @@ fn write_native_view(
     Ok(())
 }
 
+fn write_atomic_native_view(
+    output: Option<&Path>,
+    name: &str,
+    data: &[u8],
+) -> Result<(), DiagnosticMessages> {
+    if let Some(dir) = output {
+        let write_error = |path: &Path, error: io::Error| Error::OutputWrite {
+            path: path.to_path_buf(),
+            error: error.to_string(),
+        };
+        fs::create_dir_all(dir).map_err(|error| write_error(dir, error))?;
+        let path = dir.join(name);
+        let mut pending =
+            tempfile::NamedTempFile::new_in(dir).map_err(|error| write_error(dir, error))?;
+        pending
+            .write_all(data)
+            .map_err(|error| write_error(&path, error))?;
+        let _ = pending
+            .persist_noclobber(&path)
+            .map_err(|error| write_error(&path, error.error))?;
+    } else {
+        write_native_view(None, name, data)?;
+    }
+    Ok(())
+}
+
 fn read_evolution_json(path: &Path) -> Result<String, DiagnosticMessages> {
     let meta = fs::metadata(path).map_err(|e| cue_error(format!("{}: {e}", path.display())))?;
     if !meta.is_file() {
@@ -332,7 +359,7 @@ fn evaluate_evolution(
         use std::fmt::Write as _;
         writeln!(
             input,
-            "evolutionRecord: json.Unmarshal({})",
+            "evolutionRecordInput: json.Unmarshal({})",
             json_literal(file)?,
         )
         .map_err(cue_error)?;
@@ -365,6 +392,13 @@ fn evaluate_evolution(
     }
     let evaluator = CueRegistry::snapshot(&[], None, &overlays)?;
     let _ = evaluator.validate()?;
+    let (expression, filename) = if record.is_some()
+        && evaluator.export::<String>("evolutionRecordRoute")? == "span_attribute_rename"
+    {
+        ("evolvedSpan", "evolved-span.json")
+    } else {
+        (expression, filename)
+    };
     Ok((evaluator.export_raw(expression, "json")?, filename))
 }
 
@@ -389,7 +423,11 @@ fn cue_evolution(
         cohort.map(read_evolution_json).transpose()?.as_deref(),
         batch.map(read_evolution_json).transpose()?.as_deref(),
     )?;
-    write_native_view(output, filename, &data)?;
+    if filename == "evolved-span.json" {
+        write_atomic_native_view(output, filename, &data)?;
+    } else {
+        write_native_view(output, filename, &data)?;
+    }
     Ok(ExitDirectives {
         exit_code: 0,
         warnings,
@@ -518,24 +556,7 @@ fn cue_composed_evolution(
     let (data, name) = apply(second, &intermediate)?;
     // Evaluate both edges before opening an output. For a file destination,
     // also stage its bytes before publishing the single no-clobber artifact.
-    if let Some(dir) = output {
-        let write_error = |path: &Path, error: io::Error| Error::OutputWrite {
-            path: path.to_path_buf(),
-            error: error.to_string(),
-        };
-        fs::create_dir_all(dir).map_err(|error| write_error(dir, error))?;
-        let path = dir.join(name);
-        let mut pending =
-            tempfile::NamedTempFile::new_in(dir).map_err(|error| write_error(dir, error))?;
-        pending
-            .write_all(&data)
-            .map_err(|error| write_error(&path, error))?;
-        let _ = pending
-            .persist_noclobber(&path)
-            .map_err(|error| write_error(&path, error.error))?;
-    } else {
-        write_native_view(None, name, &data)?;
-    }
+    write_atomic_native_view(output, name, &data)?;
     Ok(ExitDirectives {
         exit_code: 0,
         warnings,

@@ -36,5 +36,11 @@ printf 'package registry\n_cliProviders: [{manifest: _directManifest, wire: _dir
 
 set -- "$module/staged-dependency-graph.cue" "$module/staged-dependency-payload.cue" \
     "$module/verify-dependencies.cue" "$module/staged-metric-package.cue" "$tmp/"*.cue
-"$cue" export "$module/registry.cue" "$@" -e stagedMetricPublicationChecks > /dev/null
-CUE="$cue" "$module/package.sh" "$output" "$@"
+"$cue" export "$module/registry.cue" "$@" -e stagedPublicationSeed >"$tmp/seed.json"
+# Same raw seed/handoff as the strict Rust host, with no numeric transcoding.
+{
+    printf 'package registry\n_stagedPublication: '
+    cat "$tmp/seed.json"
+    printf '\npublication: _stagedPublication.publication\nregistry: metric_import: _stagedPublication.verified.metric_import\ndependencyInputs: metricProvider: _stagedPublication.verified.metric_provider\n'
+} >"$tmp/canonical.cue"
+CUE="$cue" "$module/package.sh" "$output" "$tmp/canonical.cue"

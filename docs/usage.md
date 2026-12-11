@@ -113,6 +113,10 @@ The process exits with a code of 0 if the registry validation is successful.
 * `--cue-authoring-policy-file <CUE_AUTHORING_POLICY_FILE>` — CUE policy to enforce on raw definitions in a flat local V2 registry
 * `--cue-v1-directory` — Check flat local V1 authored YAML through the V2 CUE model. Requires effective policy skipping; does not change default input routing
 * `--cue-v1-recursive` — Include bounded nested directories in explicit local V1 input
+* `--cue-v1-source-archive <CUE_V1_SOURCE_ARCHIVE>` — Emit the already-checked V1 input bytes and digests to stdout as JSON
+
+  Possible values: `json`
+
 * `--cue-v1-event-body-preview <CUE_V1_EVENT_BODY_PREVIEW>` — Preview one authored V1 event body and why V2 cannot publish it
 * `--cue-baseline-file <CUE_BASELINE_FILE>` — Separate baseline CUE registry source for span removal checks
 * `--cue-policy-file <CUE_POLICY_FILE>` — CUE policy to enforce after materializing the registry
@@ -445,7 +449,7 @@ This diff can then be rendered in multiple formats:
 
   Possible values: `forward`, `reverse`
 
-* `--cue-evolution-record <CUE_EVOLUTION_RECORD>` — Optional JSON record with direction and value; otherwise show the evolution plan
+* `--cue-evolution-record <CUE_EVOLUTION_RECORD>` — JSON record with direction and value; spans also require kind "span_attribute_rename". When omitted, show the evolution plan
 * `--cue-evolution-cohort <CUE_EVOLUTION_COHORT>` — JSON inventory and scans to assess a declared rollback cohort locally
 * `--cue-evolution-batch <CUE_EVOLUTION_BATCH>` — JSON batch of identified metric records; see the mapping for allowed directions
 * `--format <FORMAT>` — Format used to render the schema changes. Predefined formats are: ansi, json, and markdown. [default: ansi]

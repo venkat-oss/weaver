@@ -72,8 +72,8 @@ stagedMetricPublicationChecks: {
 }
 // Adapt proved values to the existing canonical import type. In particular,
 // do not copy the resolved default as an explicit authored requirement.
-registry: metric_import: {name: metricName, schema_url: directOwner, leaf_schema_url: picked}
-dependencyInputs: metricProvider: {
+let metricImport = {name: metricName, schema_url: directOwner, leaf_schema_url: picked}
+let metricProvider = {
 	name:              metricName
 	schema_url:        directOwner
 	leaf_schema_url:   picked
@@ -82,5 +82,17 @@ dependencyInputs: metricProvider: {
 	metric: {
 		for k, v in chosenMetric.payload if k != "name" && k != "provenance" && k != "requirement_level" {(k): v}
 		readback.wire_requirement
+	}
+}
+
+// As with staged span and paired publication, carry the full authored proof
+// and the concrete canonical input together. This is not a second registry.
+let authoredPublication = publication
+stagedPublicationSeed: {
+	proof:       stagedMetricPublicationChecks
+	publication: authoredPublication
+	verified: {
+		metric_import:   metricImport
+		metric_provider: metricProvider
 	}
 }

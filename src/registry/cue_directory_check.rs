@@ -127,10 +127,22 @@ pub(super) fn check_v1(
     snapshot.validate()
 }
 
+/// Check and emit an archive from the exact source snapshot, not the live root.
+pub(super) fn archive_v1(
+    path: &Path,
+    recursive: bool,
+) -> Result<(Vec<u8>, Option<DiagnosticMessages>), DiagnosticMessages> {
+    let (snapshot, _) = snapshot_local_v1(path, V1DirectoryIntent::ArchiveSource, recursive, &[])?;
+    let warnings = snapshot.validate()?;
+    let bytes = snapshot.export_raw("v1SourceArchive", "json")?;
+    Ok((bytes, warnings))
+}
+
 /// The authority boundary for a local V1 handoff.
 #[derive(Clone, Copy)]
 pub(super) enum V1DirectoryIntent {
     ValidateOnly,
+    ArchiveSource,
     PublishWireOnly,
 }
 
@@ -152,7 +164,9 @@ pub(super) fn snapshot_local_v1(
     };
     require_models(&models, "V1")?;
     match intent {
-        V1DirectoryIntent::ValidateOnly if policy.is_some() || manifest.is_some() => {
+        V1DirectoryIntent::ValidateOnly | V1DirectoryIntent::ArchiveSource
+            if policy.is_some() || manifest.is_some() =>
+        {
             return Err(cue_error(
                 "CUE V1 directory check does not accept a manifest or policy sidecar",
             ));
@@ -190,6 +204,13 @@ pub(super) fn snapshot_local_v1(
         DIRECTORY_MANIFEST,
     ];
     contract.extend_from_slice(projections);
+    if matches!(intent, V1DirectoryIntent::ArchiveSource) {
+        snapshots.push(freeze_v1_archive_inputs(temp, &models)?);
+        contract.push((
+            "directory_source_archive.cue",
+            include_str!("../../cue-native/v1-directory-source-archive.cue"),
+        ));
+    }
     let snapshot = CueRegistry::snapshot(&snapshots, None, &contract)?;
     let warnings = manifest_warnings(&snapshot, manifest)?;
     Ok((snapshot, warnings))
@@ -312,6 +333,40 @@ fn decode_models(
             )
         })
         .collect()
+}
+
+fn freeze_v1_archive_inputs(
+    temp: &Path,
+    models: &[(String, PathBuf)],
+) -> Result<PathBuf, DiagnosticMessages> {
+    // decode_models already ran strict preflight and captured these exact bytes.
+    // Never read from caller-controlled source paths after validation begins.
+    let mut remaining = 256 * 1024;
+    let mut rows = BTreeMap::new();
+    for (index, (key, path)) in models.iter().enumerate() {
+        let frozen = temp.join(format!("definition_{index}.yaml"));
+        let len = fs::metadata(&frozen).map_err(cue_error)?.len();
+        if len > remaining {
+            return Err(cue_error(
+                "CUE V1 source archive exceeds 256 KiB of source bytes",
+            ));
+        }
+        remaining -= len;
+        let raw = fs::read_to_string(frozen).map_err(cue_error)?;
+        if rows.insert(key, (path.to_string_lossy(), raw)).is_some() {
+            return Err(cue_error(format!(
+                "duplicate V1 source archive path: {key}"
+            )));
+        }
+    }
+    let archive_inputs = temp.join("archive_inputs.cue");
+    let encoded = serde_json::to_string(&rows).map_err(cue_error)?;
+    fs::write(
+        &archive_inputs,
+        format!("package registry\n_v1ArchiveInputs: {encoded}\n"),
+    )
+    .map_err(cue_error)?;
+    Ok(archive_inputs)
 }
 
 fn normalize_v1(

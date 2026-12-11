@@ -1213,9 +1213,21 @@ registry: close({
 	}
 })
 
+#ExternalEntity: {
+	type: string & !=""
+	identity: [#ResolvedIdentityComponent, ...#ResolvedIdentityComponent]
+	stability_evidence?: {
+		value: #V2SignalStability
+		provenance: source: #SchemaURL
+	}
+}
 #AssociationProvider: {
 	schema_url: #SchemaURL
-	entities: struct.MinFields(1) & {[ID=string & !=""]: {type: ID, identity: [#ResolvedIdentityComponent, ...#ResolvedIdentityComponent]}}
+	let owner = schema_url
+	entities: struct.MinFields(1) & {[ID=string & !=""]: #ExternalEntity & {
+		type: ID
+		stability_evidence?: provenance: source: owner
+	}}
 }
 
 // Provider facts are supplied by the local readers; this path does not
@@ -3397,9 +3409,9 @@ _usesStagedBaseSelectors: _verifiedStagedBaseSelectors != _|_
 	spans: [ID=string]: {#ResolvedSpan, type: ID}
 	events: [ID=string]: {#ResolvedEvent, name: ID}
 	entities: [ID=string]: {#ResolvedEntity, type: ID}
-	external_entities: [#SchemaURL]: [ID=string]: {
+	external_entities: [OWNER=#SchemaURL]: [ID=string]: #ExternalEntity & {
 		type: ID
-		identity: [#ResolvedIdentityComponent, ...#ResolvedIdentityComponent]
+		stability_evidence?: provenance: source: OWNER
 	}
 	// Only authored definitions have reliable member value-presence data.
 	explicit_enum_values?: [string]: [string]: #EnumValue

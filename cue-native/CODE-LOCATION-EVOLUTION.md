@@ -1,7 +1,7 @@
 # Bounded compound code-location evolution
 
-This CUE-only draft extends the existing `#RegistryEvolution` operation
-discriminator. It is not a new Weaver command, parsed OTLP span,
+This scoped operation extends the existing `#RegistryEvolution`
+discriminator. It is not a parsed OTLP span,
 full OpenTelemetry schema converter, or evidence that a deployment can roll
 back. It is an exact key migration over the admitted typed fixture envelope.
 
@@ -49,3 +49,12 @@ map to `rpc.request.metadata`. Their original identity is not determined
 by the new key. The reusable rename guard refuses that fan-in (also refuses
 cycles and overlapping namespaces). There is no arbitrary choice of reverse
 source and no generic RPC forward migration in this slice.
+
+The optional CLI route uses the existing `registry diff --v2 --format json`
+and its `--cue-evolution-record` JSON file. Add a top-level
+`"kind": "span_attribute_rename"` alongside `direction` and `value`.
+CUE validates the entire tagged envelope and the selected mapping before
+the host writes output. An untagged record keeps the existing metric route;
+an unknown tag, a span-shaped untagged payload, or unexpected envelope field
+is refused. File output is a single atomically published, no-clobber
+`evolved-span.json`. This is not OTLP codec support or deployment rollback.

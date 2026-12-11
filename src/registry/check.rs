@@ -6,14 +6,20 @@ use crate::registry::cue::{check_authored_enum, cue_error, guard_cue_registry, C
 use crate::registry::{load_config, PolicyArgs, RegistryArgs};
 use crate::weaver::WeaverEngine;
 use crate::{DiagnosticArgs, ExitDirectives};
-use clap::Args;
+use clap::{Args, ValueEnum};
 use log::info;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use weaver_common::diagnostic::DiagnosticMessages;
 use weaver_common::vdir::{VirtualDirectoryLoader, VirtualDirectoryPath};
 use weaver_config::{WeaverCommand, WeaverConfig};
 use weaver_macros::weaver_command;
 use weaver_semconv::registry_repo::RegistryRepo;
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum SourceArchiveFormat {
+    Json,
+}
 
 /// Validate a semantic convention registry against policies and schema rules.
 #[weaver_command(section = "check")]
@@ -49,6 +55,10 @@ pub struct RegistryCheckArgs {
     /// Include bounded nested directories in explicit local V1 input.
     #[arg(long, requires = "cue_v1_directory")]
     cue_v1_recursive: bool,
+
+    /// Emit the already-checked V1 input bytes and digests to stdout as JSON.
+    #[arg(long, value_enum, requires = "cue_v1_directory")]
+    cue_v1_source_archive: Option<SourceArchiveFormat>,
 
     /// Preview one authored V1 event body and why V2 cannot publish it.
     #[arg(long, conflicts_with_all = ["registry", "baseline_registry", "cue_file", "cue_authoring_enum_file", "cue_authoring_policy_file", "cue_v1_directory", "cue_policy_file", "cue_baseline_file"])]
@@ -136,8 +146,19 @@ pub(crate) fn command(
                 "CUE V1 directory check requires policy skipping and no other registry, resolution, or policy options",
             ));
         }
-        let warnings =
-            super::cue_directory_check::check_v1(Path::new(path), args.cue_v1_recursive)?;
+        let warnings = if matches!(args.cue_v1_source_archive, Some(SourceArchiveFormat::Json)) {
+            if args.diagnostic.to_effective(cfg).diagnostic_stdout {
+                return Err(cue_error(
+                    "CUE V1 source archive requires diagnostics on stderr",
+                ));
+            }
+            let (archive, warnings) =
+                super::cue_directory_check::archive_v1(Path::new(path), args.cue_v1_recursive)?;
+            io::stdout().lock().write_all(&archive).map_err(cue_error)?;
+            warnings
+        } else {
+            super::cue_directory_check::check_v1(Path::new(path), args.cue_v1_recursive)?
+        };
         return Ok(ExitDirectives {
             exit_code: 0,
             warnings,
@@ -443,6 +464,7 @@ mod tests {
                     cue_authoring_policy_file: None,
                     cue_v1_directory: false,
                     cue_v1_recursive: false,
+                    cue_v1_source_archive: None,
                     cue_v1_event_body_preview: None,
                     cue_policy_file: None,
                     cue_baseline_file: None,
@@ -482,6 +504,7 @@ mod tests {
                     cue_authoring_policy_file: None,
                     cue_v1_directory: false,
                     cue_v1_recursive: false,
+                    cue_v1_source_archive: None,
                     cue_v1_event_body_preview: None,
                     cue_policy_file: None,
                     cue_baseline_file: None,
@@ -515,6 +538,7 @@ mod tests {
                 cue_authoring_policy_file: None,
                 cue_v1_directory: false,
                 cue_v1_recursive: false,
+                cue_v1_source_archive: None,
                 cue_v1_event_body_preview: None,
                 cue_policy_file: None,
                 cue_baseline_file: None,
@@ -560,6 +584,7 @@ mod tests {
                 cue_authoring_policy_file: None,
                 cue_v1_directory: false,
                 cue_v1_recursive: false,
+                cue_v1_source_archive: None,
                 cue_v1_event_body_preview: None,
                 cue_policy_file: None,
                 cue_baseline_file: None,
@@ -609,6 +634,7 @@ mod tests {
                 cue_authoring_policy_file: None,
                 cue_v1_directory: false,
                 cue_v1_recursive: false,
+                cue_v1_source_archive: None,
                 cue_v1_event_body_preview: None,
                 cue_policy_file: None,
                 cue_baseline_file: None,
@@ -657,6 +683,7 @@ mod tests {
                 cue_authoring_policy_file: None,
                 cue_v1_directory: false,
                 cue_v1_recursive: false,
+                cue_v1_source_archive: None,
                 cue_v1_event_body_preview: None,
                 cue_policy_file: None,
                 cue_baseline_file: None,
@@ -703,6 +730,7 @@ mod tests {
                 cue_authoring_policy_file: None,
                 cue_v1_directory: false,
                 cue_v1_recursive: false,
+                cue_v1_source_archive: None,
                 cue_v1_event_body_preview: None,
                 cue_policy_file: None,
                 cue_baseline_file: None,
@@ -747,6 +775,7 @@ mod tests {
                     cue_authoring_policy_file: None,
                     cue_v1_directory: false,
                     cue_v1_recursive: false,
+                    cue_v1_source_archive: None,
                     cue_v1_event_body_preview: None,
                 cue_policy_file: None,
                     cue_baseline_file: None,

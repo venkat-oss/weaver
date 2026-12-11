@@ -92,6 +92,16 @@ assert json.loads(sys.argv[1]) == json.load(open(sys.argv[2]))
 PY
 done
 
+# Host routing must preserve the exact existing untagged metric envelope.
+legacy_payload='{"schema_url":"https://example.test/schemas/1.0.0","metric":"demo.old","payload":{"reading":9007199254740993}}'
+record forward "$legacy_payload" "$tmp/legacy-record.cue"
+sed 's/^evolutionRecord:/evolutionRecordInput:/' "$tmp/legacy-record.cue" >"$tmp/cli-record.cue"
+project "$tmp/legacy-record.cue" >"$tmp/legacy-result.json"
+project "$tmp/cli-record.cue" >"$tmp/cli-result.json"
+cmp "$tmp/legacy-result.json" "$tmp/cli-result.json"
+run export head reversible "$tmp/cli-record.cue" -e evolutionRecordRoute --out text >"$tmp/route"
+test "$(cat "$tmp/route")" = metric
+
 reject() {
     head=$1; mode=$2; expression=$3
     shift 3

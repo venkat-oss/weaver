@@ -2,7 +2,10 @@
 
 package registry
 
-import "list"
+import (
+	"encoding/json"
+	"list"
+)
 
 #MetricRename: {
 	from: string & !=""
@@ -252,6 +255,30 @@ evolutionPlan: {
 	schema_url: #SchemaURL
 	metric:     string & !=""
 	payload:    #EvolutionJSON
+}
+
+// The CLI supplies exactly one untouched JSON record. Explicit span records
+// use a closed tagged envelope; untagged records keep their prior metric shape.
+_hostSpanRecordReady:  *true | bool
+evolutionRecordInput?: _
+evolutionRecordRoute?: "metric" | "span_attribute_rename"
+if evolutionRecordInput != _|_ {
+	let tags = [for key, value in evolutionRecordInput if key == "kind" {value}]
+	if len(tags) == 0 {
+		evolutionRecordRoute: "metric"
+		evolutionRecord:      evolutionRecordInput
+	}
+	if len(tags) == 1 {
+		evolutionRecordRoute: "span_attribute_rename" & tags[0]
+		let tagged = evolutionRecordInput & close({
+			kind!:      "span_attribute_rename"
+			direction!: "forward" | "reverse"
+			value!:     #CodeLocationSpan
+		})
+		_hostSpanRecordReady: true & (len(json.Marshal(tagged)) > 0) &
+			(list.SortStrings([for key, _ in evolutionRecordInput {key}]) == ["direction", "kind", "value"])
+		evolutionSpanRecord: {direction: tagged.direction, value: tagged.value}
+	}
 }
 evolutionRecord?: {
 	direction: "forward" | "reverse"
@@ -506,7 +533,7 @@ if _evolutionOperation.kind == "span_attribute_rename" {
 	}
 }
 
-if _evolutionOperation.kind == "span_attribute_rename" && evolutionSpanRecord != _|_ && _evolutionReady {
+if _evolutionOperation.kind == "span_attribute_rename" && evolutionSpanRecord != _|_ && _evolutionReady && _hostSpanRecordReady {
 	_codeLocationRoute: {
 		from: #SchemaURL
 		to:   #SchemaURL
