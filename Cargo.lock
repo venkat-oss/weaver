@@ -6356,6 +6356,7 @@ dependencies = [
  "ratatui",
  "ratatui-textarea",
  "rayon",
+ "rustix 1.1.4",
  "rustls",
  "rustls-openssl",
  "rustls-symcrypt",

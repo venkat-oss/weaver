@@ -16,18 +16,29 @@ import "list"
 } & ({
 	mode: "reversible" | "rollout_only"
 	metric_renames: [#MetricRename, ...#MetricRename]
+	span_attribute_rename?:  _|_
 	histogram_coarsening?:   _|_
 	integer_gauge_widening?: _|_
 } | {
 	mode:                    "rollout_only"
 	metric_renames?:         _|_
 	histogram_coarsening:    #HistogramCoarsening
+	span_attribute_rename?:  _|_
 	integer_gauge_widening?: _|_
 } | {
 	mode:                   "conditionally_reversible"
 	metric_renames?:        _|_
 	histogram_coarsening?:  _|_
 	integer_gauge_widening: #IntegerGaugeWidening
+	span_attribute_rename?: _|_
+} | {
+	mode:                    "reversible"
+	baseline:                "https://opentelemetry.io/schemas/1.29.0"
+	head:                    "https://opentelemetry.io/schemas/1.30.0"
+	span_attribute_rename:   #CodeLocationNames
+	metric_renames?:         _|_
+	histogram_coarsening?:   _|_
+	integer_gauge_widening?: _|_
 }) & ({
 	mode: "reversible"
 } | {
@@ -40,7 +51,7 @@ import "list"
 
 // Normalize legacy mapping presence once. Keep the v1 authored map and
 // projected report unchanged; mode describes inverse availability, not the
-// identity of the transformation. Span dispatch is reserved, not accepted.
+// identity of the transformation.
 #MetricEvolutionOperationKind: "metric_rename" | "histogram_coarsen" | "integer_gauge_widen"
 #EvolutionOperationKind:       #MetricEvolutionOperationKind | "span_attribute_rename"
 #MetricEvolutionOperation: {
@@ -55,7 +66,11 @@ import "list"
 	kind: "integer_gauge_widen"
 	mode: "conditionally_reversible"
 })
-_evolutionOperation: #MetricEvolutionOperation & {
+#SpanEvolutionOperation: {
+	kind: "span_attribute_rename" & #EvolutionOperationKind
+	mode: "reversible"
+}
+_evolutionOperation: (#MetricEvolutionOperation | #SpanEvolutionOperation) & {
 	mode: evolutionMapping.mode
 	if evolutionMapping.metric_renames != _|_ {
 		kind: "metric_rename"
@@ -66,10 +81,13 @@ _evolutionOperation: #MetricEvolutionOperation & {
 	if evolutionMapping.integer_gauge_widening != _|_ {
 		kind: "integer_gauge_widen"
 	}
+	if evolutionMapping.span_attribute_rename != _|_ {
+		kind: "span_attribute_rename"
+	}
 }
 
 // Both snapshots must pass resolution separately. This admission model only
-// covers local metric renames, explicit bucket coarsening and one gauge widening.
+// covers local metric changes and one scoped span-attribute rename.
 evolutionBaseline: #ResolvedRegistry
 evolutionHead:     #ResolvedRegistry
 evolutionMapping:  #RegistryEvolution
@@ -136,9 +154,10 @@ _unmappedEvolutionRequirements: {
 // Compare all other fields, including optional authored data, rather than
 // maintaining a list of supported signal kinds that could become stale.
 #UnmappedEvolutionFields: {
-	snapshot: #ResolvedRegistry
+	snapshot:        #ResolvedRegistry
+	omit_attributes: bool
 	fields: {
-		for k, v in snapshot if k != "metrics" && k != "explicit_requirements" && k != "publication" && k != "dependencies" {
+		for k, v in snapshot if k != "attributes" || !omit_attributes if k != "metrics" && k != "explicit_requirements" && k != "publication" && k != "dependencies" {
 			(k): v
 		}
 		publication: {for k, v in snapshot.publication if k != "schema_url" {(k): v}}
@@ -152,8 +171,8 @@ _unmappedEvolutionRequirements: {
 		}
 	}
 }
-_evolutionBaselineFields: (#UnmappedEvolutionFields & {snapshot: evolutionBaseline}).fields
-_evolutionHeadFields: (#UnmappedEvolutionFields & {snapshot: evolutionHead}).fields
+_evolutionBaselineFields: (#UnmappedEvolutionFields & {snapshot: evolutionBaseline, omit_attributes: _evolutionOperation.kind == "span_attribute_rename"}).fields
+_evolutionHeadFields: (#UnmappedEvolutionFields & {snapshot: evolutionHead, omit_attributes: _evolutionOperation.kind == "span_attribute_rename"}).fields
 
 _rolloutReady: bool
 if evolutionMapping.mode == "reversible" {
@@ -206,8 +225,18 @@ evolutionPlan: {
 			inverse_domain: {minimum: int32Minimum, maximum: int32Maximum}
 			deployment_rollback_proven: false
 		}
-		if evolutionMapping.mode == "reversible" {
+		if _evolutionOperation.kind == "metric_rename" && evolutionMapping.mode == "reversible" {
 			reverse: {for change in _metricRenames {(change.to): change.from}}
+		}
+		if _evolutionOperation.kind == "span_attribute_rename" {
+			operation: close({
+				kind:    "span_attribute_rename"
+				scope:   "bounded_code_location_span_envelope"
+				forward: evolutionMapping.span_attribute_rename
+				reverse: {for edge in _codeLocationPlan.edges {(edge.to): edge.from}}
+				inverse_scope:              "total_on_declared_record_domain"
+				deployment_rollback_proven: false
+			})
 		}
 		if evolutionMapping.mode != "reversible" {
 			rollout: evolutionMapping.rollout
@@ -229,7 +258,8 @@ evolutionRecord?: {
 	value:     #MetricEnvelope
 }
 if evolutionRecord != _|_ && _evolutionReady {
-	_evolvingMetric: #MetricEnvelope & evolutionRecord.value
+	_metricEvolutionRecord: #MetricEvolutionOperation & _evolutionOperation
+	_evolvingMetric:        #MetricEnvelope & evolutionRecord.value
 	if evolutionRecord.direction == "forward" {
 		_evolvingMetric: schema_url: evolutionPlan.from
 		if _evolutionOperation.kind == "metric_rename" {
@@ -281,6 +311,10 @@ if evolutionRecord != _|_ && _evolutionReady {
 			}
 		}
 	}
+}
+
+if _evolutionOperation.kind == "span_attribute_rename" {
+	evolutionRecord?: _|_
 }
 
 if evolutionRecord != _|_ {
@@ -373,4 +407,165 @@ if _evolutionOperation.kind == "integer_gauge_widen" {
 		(before.instrument == "gauge") & (before == after) &
 		(evolutionBaseline.explicit_requirements.metrics[change.metric] ==
 		evolutionHead.explicit_requirements.metrics[change.metric])
+}
+
+#DisjointAttributeRenames: {
+	edges!: [#AttributeRenameEdge, ...#AttributeRenameEdge] & list.MaxItems(16)
+	_origins: [for edge in edges {edge.from}]
+	_targets: [for edge in edges {edge.to}]
+	if !list.UniqueItems(_origins) || !list.UniqueItems(_targets) {
+		error("attribute rename endpoints must each be unique (fan-in is not reversible)")
+	}
+	if len([for origin in _origins if list.Contains(_targets, origin) {origin}]) > 0 {
+		error("attribute rename source and target namespaces must be disjoint")
+	}
+}
+#AttributeRenameEdge: {
+	from!: string & !=""
+	to!:   string & !=""
+}
+#CodeLocationNames: {
+	"code.function"!: "code.function.name"
+	"code.filepath"!: "code.file.path"
+	"code.lineno"!:   "code.line.number"
+	"code.column"!:   "code.column.number"
+}
+#CodeLocationTypes: {
+	"code.function": "string"
+	"code.filepath": "string"
+	"code.lineno":   "int64"
+	"code.column":   "int64"
+}
+#CodeLocationCatalogTypes: {
+	for name, kind in #CodeLocationTypes {
+		if kind == "string" {(name): "string"}
+		if kind == "int64" {(name): "int"}
+	}
+}
+#ExactSpanAttributeValue: {
+	kind!:  "string"
+	value!: string
+} | {
+	kind!:  "int64"
+	value!: #Int64
+}
+#CodeLocationSpan: {
+	schema_url!: #SchemaURL
+	// This is a typed fixture envelope, not raw OTLP. Identity and unsigned
+	// integer timestamps are carried as values with no interpolation.
+	trace_id!:       string & =~"^[a-f0-9]{32}$"
+	span_id!:        string & =~"^[a-f0-9]{16}$"
+	time_unix_nano!: int & >=0 & <=18446744073709551615
+	attributes!: [...{key!: string & !="", value!: #ExactSpanAttributeValue}] & list.MaxItems(64)
+}
+
+// Anchor this record transform in the same snapshot + mapping authority as
+// metric evolution. Inputs are a deliberately scoped registry pair; unrelated
+// 1.30 changes cannot pass the ordinary unchanged-fields barrier.
+evolutionSpanRecord?: {
+	direction!: "forward" | "reverse"
+	value!:     #CodeLocationSpan
+}
+if _evolutionOperation.kind != "span_attribute_rename" {
+	evolutionSpanRecord?: _|_
+}
+if _evolutionOperation.kind == "span_attribute_rename" {
+	_payloadMappingReady: true & _codeLocationCatalogReady
+	_codeLocationCatalogReady: true & (
+		len(evolutionBaseline.spans) == 0 &&
+		len(evolutionHead.spans) == 0 &&
+		len([for row in evolutionBaseline.metrics if len(row.attributes) != 0 {row}]) == 0 &&
+		len([for row in evolutionHead.metrics if len(row.attributes) != 0 {row}]) == 0 &&
+		len(evolutionBaseline.events) == 0 && len(evolutionHead.events) == 0 &&
+		len(evolutionBaseline.entities) == 0 && len(evolutionHead.entities) == 0 &&
+		_codeLocationExpectedCatalog == evolutionHead.attributes &&
+		list.Contains([for name, _ in evolutionBaseline.attributes.local {name}], "code.stacktrace") &&
+		evolutionBaseline.attributes.local["code.stacktrace"].type == "string")
+	_codeLocationExpectedCatalog: {
+		for section, attributes in evolutionBaseline.attributes {
+			(section): {
+				for key, def in attributes {
+					let mapped = [for edge in _codeLocationPlan.edges if edge.from == key {edge.to}]
+					if len(mapped) == 0 {(key): def}
+					if len(mapped) == 1 {(mapped[0]): def}
+				}
+			}
+		}
+	}
+	_codeLocationEndpointGuard: true & (
+		[for edge in _codeLocationPlan.edges {
+			evolutionBaseline.attributes.local[edge.from].type == (#CodeLocationCatalogTypes[edge.from]) &&
+			!list.Contains([for name, _ in evolutionBaseline.attributes.local {name}], edge.to)
+		}] == [for _ in _codeLocationPlan.edges {true}])
+	_payloadMappingReady: _codeLocationEndpointGuard
+}
+_codeLocationPlan: _
+if _evolutionOperation.kind == "span_attribute_rename" {
+	_codeLocationPlan: #DisjointAttributeRenames & {
+		edges: [for old, next in evolutionMapping.span_attribute_rename {{from: old, to: next}}]
+	}
+}
+
+if _evolutionOperation.kind == "span_attribute_rename" && evolutionSpanRecord != _|_ && _evolutionReady {
+	_codeLocationRoute: {
+		from: #SchemaURL
+		to:   #SchemaURL
+		names: [string]: string
+		types: [string]: "string" | "int64"
+		forbidden: [...string]
+		if evolutionSpanRecord.direction == "forward" {
+			from:  evolutionPlan.from
+			to:    evolutionPlan.to
+			names: evolutionMapping.span_attribute_rename
+			types: #CodeLocationTypes
+			forbidden: [for edge in _codeLocationPlan.edges {edge.to}]
+		}
+		if evolutionSpanRecord.direction == "reverse" {
+			from: evolutionPlan.to
+			to:   evolutionPlan.from
+			names: {for edge in _codeLocationPlan.edges {(edge.to): edge.from}}
+			types: {for edge in _codeLocationPlan.edges {(edge.to): #CodeLocationTypes[edge.from]}}
+			forbidden: [for edge in _codeLocationPlan.edges {edge.from}]
+		}
+	}
+	_codeLocationInput: #CodeLocationSpan & evolutionSpanRecord.value & {schema_url: _codeLocationRoute.from}
+	_codeLocationKeys: [for attribute in _codeLocationInput.attributes {attribute.key}]
+	evolvedSpan: #CodeLocationSpan & {
+		if !list.UniqueItems(_codeLocationKeys) {
+			error("duplicate span attribute key")
+		}
+		for key in _codeLocationKeys if list.Contains(_codeLocationRoute.forbidden, key) {
+			error("attribute \(key) belongs to the opposite schema in the requested direction")
+		}
+
+		// This projection is NOT the full 1.29 → 1.30 schema transform.
+		// Do not relabel records with unrelated or unsupported edits.
+		let inputKeys = [for key, _ in _codeLocationRoute.types {key}]
+		for attribute in _codeLocationInput.attributes
+		if !list.Contains(inputKeys, attribute.key) && !list.Contains(_codeLocationRoute.forbidden, attribute.key) {
+			if attribute.key != "code.stacktrace" {
+				error("unqualified attribute \(attribute.key) in scoped code-location record")
+			}
+			if attribute.key == "code.stacktrace" && attribute.value.kind != "string" {
+				error("code.stacktrace must remain a string")
+			}
+		}
+		for attribute in _codeLocationInput.attributes {
+			for expectedKey, expectedType in _codeLocationRoute.types if attribute.key == expectedKey {
+				if attribute.value.kind != expectedType {
+					error("attribute \(attribute.key) requires \(expectedType) under this mapping")
+				}
+			}
+		}
+		schema_url:     _codeLocationRoute.to
+		trace_id:       _codeLocationInput.trace_id
+		span_id:        _codeLocationInput.span_id
+		time_unix_nano: _codeLocationInput.time_unix_nano
+		attributes: [for attribute in _codeLocationInput.attributes {
+			let destination = [for old, next in _codeLocationRoute.names if attribute.key == old {next}]
+			if len(destination) == 0 {key: attribute.key}
+			if len(destination) == 1 {key: destination[0]}
+			value: attribute.value
+		}]
+	}
 }

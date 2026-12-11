@@ -122,6 +122,40 @@ deny contains {{
     stock_filtered = run(stock, *stock_input, config=filtered_config)
     assert stock_filtered.returncode == 0, stock_filtered
 
+    # The documented order is observable end-to-end: first applicable
+    # severity override, then filtering, then the failure threshold.
+    before_filter = '''
+[[live-check.finding_filters]]
+signal_type = "span"
+sample_names = ["lab.*"]
+min_level = "violation"
+'''
+    scoped_demote = f'''
+[[live-check.finding_level_overrides]]
+ids = ["{identifier}"]
+signal_type = "span"
+sample_names = ["lab.*"]
+level = "improvement"
+'''
+    preserve = f'''
+[[live-check.finding_level_overrides]]
+ids = ["{identifier}"]
+level = "violation"
+'''
+    stock_unused_policy = root / "unused.rego"
+    stock_unused_policy.write_text(rego.read_text().replace('== "lab.active"', '== "lab.unobserved"'))
+    stock_unused = run(stock, "-r", fixture / "registry", "--advice-policies", stock_unused_policy)
+    assert stock_unused.returncode == 0 and observations(stock_unused) == observations(stock_filtered), stock_unused
+    order_cases = []
+    for i, override_order in enumerate((scoped_demote + preserve, preserve + scoped_demote)):
+        ordered = root / f"ordered-{i}.toml"
+        ordered.write_text(settings.read_text() + before_filter + override_order)
+        stock_ordered = run(stock, *stock_input, config=ordered)
+        assert stock_ordered.returncode == i, stock_ordered
+        ordered_rows, _ = observations(stock_ordered)
+        assert bool(any(f["id"] == identifier for *_, findings in ordered_rows for f in findings)) == bool(i)
+        order_cases.append((ordered, stock_ordered))
+
     if not oracle_only:
         model = root / "model.cue"
         imported = subprocess.check_output(
@@ -138,7 +172,20 @@ deny contains {{
         unused = root / "unused.cue"
         unused.write_text(rule.replace('"lab.active"', '"lab.unobserved"'))
         unused_rule = run(candidate, "--cue-file", model, "--cue-live-policy-file", unused)
-        assert unused_rule.returncode == 0 and observations(unused_rule) == observations(stock_filtered), unused_rule
+        assert unused_rule.returncode == 0 and observations(unused_rule) == observations(stock_unused), unused_rule
+
+        for order_config, stock_ordered in order_cases:
+            actual_ordered = run(candidate, *cli, config=order_config)
+            assert actual_ordered.returncode == stock_ordered.returncode and not actual_ordered.stderr, actual_ordered
+            assert observations(actual_ordered) == observations(stock_ordered)
+
+        # Exercise every transport selector without contacting an endpoint.
+        for transport in (("--emit-otlp-logs=true", "--otlp-logs-stdout=true"),
+                          ("--otlp-logs-stdout=true",),
+                          ("--otlp-logs-endpoint", "http://127.0.0.1:1")):
+            blocked = run(candidate, *cli, *transport)
+            assert blocked.returncode != 0 and not blocked.stdout, blocked
+            assert b"CUE replay does not emit OTLP logs" in blocked.stderr, blocked
 
         injection = root / "injection.cue"
         injection.write_text(rule + "registry: {spans: {fake: true}}\n")

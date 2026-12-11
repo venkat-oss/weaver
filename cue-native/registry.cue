@@ -1721,6 +1721,8 @@ _requiredSignals: [string, ...string] & list.Concat([
 	[for id, _ in registry.events {id}],
 	[for id, _ in registry.spans {id}],
 	[if _usesVerifiedStagedSpan {_verifiedStagedSpanImport.binding.symbol.id}],
+	[if _usesStagedBaseSelectors for id, _ in _verifiedStagedBaseSelectors.metrics {id}],
+	[if _usesStagedBaseSelectors for id, _ in _verifiedStagedBaseSelectors.spans {id}],
 	[if _usesPairedStagedMetric {_verifiedStagedSpanImport.metric.binding.symbol.id}],
 	[for candidate in _importedMetrics {candidate.name}],
 	_metricSelectorPatterns,
@@ -3333,6 +3335,27 @@ _verifiedStagedSpanImport?: #VerifiedStagedSpanImport
 _usesVerifiedStagedSpan: _verifiedStagedSpanImport != _|_
 _usesPairedStagedMetric: _usesVerifiedStagedSpan && _verifiedStagedSpanImport.metric != _|_
 
+// Import-only checked base selections from one staged declaration graph.
+#VerifiedStagedBaseSelectors: {
+	graph: #SelectedDependencyGraph
+	metrics: [ID=string]: {
+		binding: #DependencySymbolBinding & {symbol: {kind: "metric", namespace: "base", id: ID}}
+		payload: #ResolvedMetric & {name: ID, provenance: source: binding.selected_owner}
+		explicit_requirement: {requirement_level?: #SignalRequirement}
+	}
+	spans: [ID=string]: {
+		binding: #DependencySymbolBinding & {symbol: {kind: "span", namespace: "base", id: ID}}
+		payload: #ResolvedSpan & {type: ID}
+		explicit_requirement: {requirement_level?: #SignalRequirement}
+		binding_order: [...string] & list.UniqueItems()
+		if list.SortStrings(binding_order) != list.SortStrings([for key, _ in payload.attributes {key}]) {
+			error("staged selected span order differs from canonical bindings")
+		}
+	}
+}
+_verifiedStagedBaseSelectors?: #VerifiedStagedBaseSelectors
+_usesStagedBaseSelectors: _verifiedStagedBaseSelectors != _|_
+
 #ResolvedRegistry: {
 	model_version: "weaver.cue/resolved/1"
 	publication?:  #Publication
@@ -3611,7 +3634,36 @@ resolvedRegistry: #ResolvedRegistry & {
 		}
 		span_binding_order: (id): staged.binding_order
 	}
-	if !_pinnedMetricUsesDependencyKernel && !_usesEventSelectors && !_usesMixedRelaySelectors && !_usesVerifiedStagedSpan {
+	if _usesStagedBaseSelectors {
+		if _pinnedMetricUsesDependencyKernel || _usesEventSelectors || _usesMixedRelaySelectors ||
+			_usesVerifiedStagedSpan || len(_directDependencyURLs) > 0 {
+			error("staged base selectors cannot combine with another dependency lane")
+		}
+		if len(_localDefinitions) + len(_declaredGroupIDs) + len(_semanticMetrics) + len(_metricRefinementIDs) +
+			len(_semanticSpans) + len(_semanticSpanRefinements) + len(_semanticEvents) +
+			len(registry.event_refinements) + len(_semanticEntities) + len(_entityRefinementIDs) > 0 {
+			error("staged base selectors accept import-only authoring")
+		}
+		let source = _verifiedStagedBaseSelectors
+		publication: schema_url: source.graph.root_schema_url
+		dependencies: {
+			direct: source.graph.direct
+			closure: source.graph.closure
+			observed: source.graph.observed
+		}
+		for id, entry in source.metrics {
+			metrics: (id): entry.payload
+			explicit_requirements: metrics: (id): entry.explicit_requirement
+			dependency_symbols: metrics: (id): entry.binding
+		}
+		for id, entry in source.spans {
+			spans: (id): entry.payload
+			explicit_requirements: spans: (id): entry.explicit_requirement
+			dependency_symbols: spans: (id): entry.binding
+			span_binding_order: (id): entry.binding_order
+		}
+	}
+	if !_pinnedMetricUsesDependencyKernel && !_usesEventSelectors && !_usesMixedRelaySelectors && !_usesVerifiedStagedSpan && !_usesStagedBaseSelectors {
 		dependencies: {
 			direct:  _attributeOrderedDirect
 			closure: _dependencyURLs

@@ -136,6 +136,8 @@ const CUE_GROUPED_ATTRIBUTES: &str = "cue-grouped-attributes";
 const CUE_LOCAL_ATTRIBUTES: &str = "cue-local-attributes";
 const CUE_LOCAL_CONDITIONAL_MARKDOWN: &str = "cue-local-conditional-markdown";
 const CUE_LOCAL_TEXT_MARKDOWN: &str = "cue-local-text-markdown";
+const CUE_LOCAL_SCHEMA_URL_TEXT: &str = "cue-local-schema-url-text";
+const CUE_LOCAL_FLAT_FILES: &str = "cue-local-flat-files";
 
 pub(crate) fn cue_otel_event_projections() -> Vec<(&'static str, &'static str)> {
     // The shared table/title helpers live with the span body. Do not add span
@@ -529,6 +531,16 @@ struct LocalGeneratorOutput {
     always_md: Option<String>,
     readme_md: Option<String>,
     out_md: Option<String>,
+    mode_txt: Option<String>,
+    version: Option<String>,
+    files: Option<Vec<LocalGeneratedFile>>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LocalGeneratedFile {
+    path: String,
+    contents: String,
 }
 
 #[derive(serde::Deserialize)]
@@ -542,6 +554,8 @@ enum LocalGenerator {
     Attributes,
     ConditionalMarkdown,
     TextMarkdown,
+    SchemaUrlText,
+    FlatFiles,
 }
 
 impl LocalGenerator {
@@ -571,6 +585,13 @@ generatorOutput: close({
 "#
             }
             Self::TextMarkdown => include_str!("../../cue-native/local-text-markdown.cue"),
+            Self::FlatFiles => include_str!("../../cue-native/local-flat-files.cue"),
+            Self::SchemaUrlText => {
+                r#"package generator
+generatorParameters: close({})
+generatorOutput: close({mode_txt!: string})
+"#
+            }
         }
     }
 
@@ -579,10 +600,88 @@ generatorOutput: close({
             Self::Attributes => CUE_LOCAL_ATTRIBUTES,
             Self::ConditionalMarkdown => CUE_LOCAL_CONDITIONAL_MARKDOWN,
             Self::TextMarkdown => CUE_LOCAL_TEXT_MARKDOWN,
+            Self::SchemaUrlText => CUE_LOCAL_SCHEMA_URL_TEXT,
+            Self::FlatFiles => CUE_LOCAL_FLAT_FILES,
         }
     }
 }
 
+fn local_generator_snapshot(
+    kind: LocalGenerator,
+    files: &[PathBuf],
+    policy: Option<&Path>,
+) -> Result<(String, Option<DiagnosticMessages>), DiagnosticMessages> {
+    if matches!(
+        kind,
+        LocalGenerator::SchemaUrlText | LocalGenerator::FlatFiles
+    ) {
+        let cue = if matches!(kind, LocalGenerator::FlatFiles) {
+            flat::snapshot_registry(files, policy)?
+        } else {
+            CueRegistry::snapshot_offline(files, policy, &[])?
+        };
+        let warnings = cue.validate()?;
+        let url: String = cue.export("resolvedRegistry.publication.schema_url")?;
+        let value = serde_json::to_string(&url).map_err(cue_error)?;
+        let version = if matches!(kind, LocalGenerator::FlatFiles) {
+            "version: \"weaver.generator.context/v1\"\n"
+        } else {
+            ""
+        };
+        return Ok((format!("{version}schema_url: {value}"), warnings));
+    }
+    let cue = CueRegistry::snapshot(
+        files,
+        policy,
+        &[
+            (
+                "grouped_attributes.cue",
+                include_str!("../../cue-native/grouped-attributes.cue"),
+            ),
+            (
+                "generator_attribute_names.cue",
+                "package registry
+groupedAttributeOptions: ignore_code_generation_annotations: false
+generatorAttributeNames: _groupedAttributeKeys
+",
+            ),
+        ],
+    )?;
+    let warnings = cue.validate()?;
+    let names: Vec<String> = cue.export("generatorAttributeNames")?;
+    let names = serde_json::to_string(&names).map_err(cue_error)?;
+    Ok((format!("attribute_names: [...string] & {names}"), warnings))
+}
+
+#[expect(
+    clippy::create_dir,
+    reason = "reserve a new directory without clobbering"
+)]
+fn publish_schema_url_text(output: &Path, text: &str) -> Result<(), DiagnosticMessages> {
+    let write_error = |path: &Path, error: std::io::Error| Error::OutputWrite {
+        path: path.to_path_buf(),
+        error: error.to_string(),
+    };
+    let parent = output.parent().filter(|path| !path.as_os_str().is_empty());
+    if let Some(parent) = parent {
+        fs::create_dir_all(parent).map_err(|e| write_error(parent, e))?;
+    }
+    let mut staged = tempfile::NamedTempFile::new_in(parent.unwrap_or_else(|| Path::new(".")))
+        .map_err(|e| write_error(output, e))?;
+    staged
+        .write_all(text.as_bytes())
+        .map_err(|e| write_error(output, e))?;
+    fs::create_dir(output).map_err(|e| write_error(output, e))?;
+    let artifact = output.join("mode.txt");
+    if let Err(error) = staged.persist_noclobber(&artifact) {
+        let _ = fs::remove_dir(output);
+        return Err(write_error(&artifact, error.error).into());
+    }
+    log_success(format!("Generated {}", artifact.display()));
+    Ok(())
+}
+
+mod flat;
 /// Run a standalone, caller-supplied CUE projection against a validated
 /// registry. The package cannot add constraints to the registry. Each target
 /// grants only its named output capabilities.
@@ -607,19 +706,34 @@ fn generate_cue_local(
             kind.target(),
         )));
     };
-    let generator = Path::new(&path).join("generator.cue");
-    let malformed_package =
-        |e: std::io::Error| cue_error(format!("could not read {}: {e}", generator.display()));
-    if !fs::metadata(&generator)
-        .map_err(malformed_package)?
-        .is_file()
-    {
-        return Err(cue_error(format!(
-            "expected a regular CUE file: {}",
-            generator.display()
-        )));
-    }
-    let generator = fs::read_to_string(&generator).map_err(malformed_package)?;
+    let templates = Path::new(&path);
+    let schema_url_mode = matches!(kind, LocalGenerator::SchemaUrlText);
+    let flat_files = matches!(kind, LocalGenerator::FlatFiles);
+    flat::require_supported_if(flat_files)?;
+    let generator = if flat_files {
+        flat::read_generator(templates)?
+    } else {
+        if schema_url_mode && !fs::symlink_metadata(templates).map_err(cue_error)?.is_dir() {
+            return Err(cue_error(
+                "schema URL generator requires a real template directory",
+            ));
+        }
+        let generator = templates.join("generator.cue");
+        let malformed_package =
+            |e: std::io::Error| cue_error(format!("could not read {}: {e}", generator.display()));
+        let generator_metadata = if schema_url_mode {
+            fs::symlink_metadata(&generator)
+        } else {
+            fs::metadata(&generator)
+        };
+        if !generator_metadata.map_err(malformed_package)?.is_file() {
+            return Err(cue_error(format!(
+                "expected a regular CUE file: {}",
+                generator.display()
+            )));
+        }
+        fs::read_to_string(&generator).map_err(malformed_package)?
+    };
 
     let mut params = BTreeMap::new();
     for (key, value) in parameters.into_iter().flatten() {
@@ -631,26 +745,7 @@ fn generate_cue_local(
     }
     let params = serde_json::to_string(&params).map_err(cue_error)?;
 
-    let cue = CueRegistry::snapshot(
-        files,
-        policy,
-        &[
-            (
-                "grouped_attributes.cue",
-                include_str!("../../cue-native/grouped-attributes.cue"),
-            ),
-            (
-                "generator_attribute_names.cue",
-                "package registry
-groupedAttributeOptions: ignore_code_generation_annotations: false
-generatorAttributeNames: _groupedAttributeKeys
-",
-            ),
-        ],
-    )?;
-    let warnings = cue.validate()?;
-    let names: Vec<String> = cue.export("generatorAttributeNames")?;
-    let names = serde_json::to_string(&names).map_err(cue_error)?;
+    let (input, warnings) = local_generator_snapshot(kind, files, policy)?;
     let staging = tempfile::tempdir().map_err(cue_error)?;
     let package = staging.path().join("generator.cue");
     fs::write(&package, generator).map_err(cue_error)?;
@@ -662,7 +757,7 @@ generatorAttributeNames: _groupedAttributeKeys
         format!(
             r#"package generator
 generatorInput: close({{
-    attribute_names: [...string] & {names}
+    {input}
 }})
 generatorParameters: {params}
 "#,
@@ -672,6 +767,7 @@ generatorParameters: {params}
     let rendered = Command::new("cue")
         .current_dir(staging.path())
         .env("CUE_REGISTRY", "none")
+        .env("CUE_CACHE_DIR", staging.path().join("cue-cache"))
         .args(["export", "--out", "json"])
         .args([package, arguments, contract])
         .output()
@@ -687,6 +783,28 @@ generatorParameters: {params}
     // even when the package does not refer to them in its output expression.
     let LocalGeneratorEvaluation { output: rendered } =
         serde_json::from_slice(&rendered.stdout).map_err(cue_error)?;
+    if flat_files {
+        let files = rendered
+            .files
+            .as_deref()
+            .ok_or_else(|| cue_error("flat generator returned no file plan"))?;
+        flat::publish(output, rendered.version.as_deref(), files)?;
+        return Ok(ExitDirectives {
+            exit_code: 0,
+            warnings,
+        });
+    }
+    if schema_url_mode {
+        let text = rendered
+            .mode_txt
+            .as_deref()
+            .ok_or_else(|| cue_error("schema URL generator returned no mode_txt"))?;
+        publish_schema_url_text(output, text)?;
+        return Ok(ExitDirectives {
+            exit_code: 0,
+            warnings,
+        });
+    }
     let artifacts = [
         ("attributes.md", rendered.attributes_md),
         ("always.md", rendered.always_md),
@@ -730,6 +848,8 @@ pub(crate) fn command(
         CUE_LOCAL_ATTRIBUTES => Some(LocalGenerator::Attributes),
         CUE_LOCAL_CONDITIONAL_MARKDOWN => Some(LocalGenerator::ConditionalMarkdown),
         CUE_LOCAL_TEXT_MARKDOWN => Some(LocalGenerator::TextMarkdown),
+        CUE_LOCAL_SCHEMA_URL_TEXT => Some(LocalGenerator::SchemaUrlText),
+        CUE_LOCAL_FLAT_FILES => Some(LocalGenerator::FlatFiles),
         _ => None,
     };
     if local_generator.is_some()
@@ -821,7 +941,7 @@ pub(crate) fn command(
     }
     if config.cue_file.is_some() || config.cue_policy_file.is_some() {
         return Err(cue_error(
-            "CUE inputs require cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, cue-otel-event-markdown, cue-otel-entity-markdown, cue-otel-attribute-markdown, cue-otel-metric-markdown, cue-otel-signals-markdown, cue-grouped-attributes, cue-local-attributes, cue-local-conditional-markdown, or cue-local-text-markdown",
+            "CUE inputs require cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, cue-otel-event-markdown, cue-otel-entity-markdown, cue-otel-attribute-markdown, cue-otel-metric-markdown, cue-otel-signals-markdown, cue-grouped-attributes, cue-local-attributes, cue-local-conditional-markdown, cue-local-text-markdown, cue-local-schema-url-text, or cue-local-flat-files",
         ));
     }
     if !cfg!(feature = "legacy-jinja") {
@@ -965,6 +1085,44 @@ mod tests {
     use crate::run_command;
     #[cfg(all(feature = "legacy-jinja", feature = "legacy-jq"))]
     use weaver_common::vdir::VirtualDirectoryPath;
+
+    #[test]
+    fn schema_url_text_publication_never_replaces_a_competing_result() {
+        let sandbox = tempfile::tempdir().expect("create sandbox");
+        let output = sandbox.path().join("output");
+        let gate = std::sync::Barrier::new(2);
+        let results = std::thread::scope(|scope| {
+            ["first complete result", "second complete result"]
+                .map(|text| {
+                    let gate = &gate;
+                    let output = &output;
+                    scope.spawn(move || {
+                        let _ = gate.wait();
+                        super::publish_schema_url_text(output, text)
+                    })
+                })
+                .map(|thread| thread.join().expect("publication thread"))
+        });
+        let expected = match results {
+            [Ok(()), Err(_)] => b"first complete result".as_slice(),
+            [Err(_), Ok(())] => b"second complete result".as_slice(),
+            other => panic!("expected exactly one successful publication: {other:?}"),
+        };
+        let artifact = output.join("mode.txt");
+        assert_eq!(std::fs::read(&artifact).expect("published bytes"), expected);
+        assert_eq!(
+            std::fs::read_dir(&output)
+                .expect("output directory")
+                .count(),
+            1
+        );
+        assert_eq!(
+            std::fs::read_dir(sandbox.path()).expect("sandbox").count(),
+            1
+        );
+        assert!(super::publish_schema_url_text(&output, "must not replace").is_err());
+        assert_eq!(std::fs::read(&artifact).expect("retained bytes"), expected);
+    }
 
     #[test]
     fn test_config_cli_consistency() {

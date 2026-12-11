@@ -3,6 +3,7 @@
 //! Startup-only declarative event views for the frozen local CUE registry.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::fs;
 use std::io::Read;
 use std::path::Path;
@@ -114,7 +115,6 @@ pub(super) fn prepare(
 ) -> Result<BTreeMap<String, Bytes>, DiagnosticMessages> {
     let ViewFile { views } = load(path)?;
     let mut encoded = String::from("package registry\n_serveCallerViews: close({\n");
-    use std::fmt::Write as _;
     for (name, view) in &views {
         let name = serde_json::to_string(name).map_err(cue_error)?;
         let view = serde_json::to_string(view).map_err(cue_error)?;
