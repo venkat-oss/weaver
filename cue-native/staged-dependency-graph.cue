@@ -59,12 +59,12 @@ _stagedProvidedClosure: list.SortStrings([for owner, _ in _stagedPackages {owner
 // Package aliases involving distinct schemes are outside this lane, even
 // when their numeric versions differ. Choosing stock's order-sensitive
 // equal-version aliases would otherwise conflate exact owner witnesses.
-_stagedSchemesByFamily: {
+_stagedExactOwnersByFamily: {
 	for owner in list.Concat([[_stagedEvidence.root_schema_url], _stagedProvidedClosure]) {
 		let parts = strings.Split(owner, "/")
 		let scheme = parts[0]
 		let family = strings.Join(list.Take(list.Drop(parts, 2), len(parts)-3), "/")
-		(family): {(scheme): true}
+		(family): (owner): scheme
 	}
 }
 
@@ -97,8 +97,12 @@ stagedDependencyGraph: {
 	if _stagedOriginalClosure != _stagedProvidedClosure {
 		original_closure: error("staged package set must match exact authored dependency closure")
 	}
-	for family, schemes in _stagedSchemesByFamily if len(schemes) != 1 {
-		error("unsupported dependency URL scheme aliases for \(family)")
+	for family, exact in _stagedExactOwnersByFamily {
+		let schemes = {for _, scheme in exact {(scheme): true}}
+		if len(schemes) != 1 {
+			let candidates = list.SortStrings([for url, _ in exact {url}])
+			error("unsupported dependency URL scheme aliases for \(family): \(strings.Join(candidates, ", "))")
+		}
 	}
 	for owner, row in stagedDependencyGraphInput.packages if row.manifest.schema_url != owner || row.wire.schema_url != owner {
 		error("staged package owner does not match manifest and wire for \(owner)")

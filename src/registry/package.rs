@@ -266,7 +266,7 @@ pub(crate) fn command(
             ));
         }
         let uri = publication_uri(&resolved_registry_uri)?;
-        let cue = super::cue_directory_check::snapshot_local_v1(
+        let (cue, warnings) = super::cue_directory_check::snapshot_local_v1(
             Path::new(path),
             true,
             &[
@@ -275,7 +275,7 @@ pub(crate) fn command(
                 DIRECTORY_PUBLICATION,
             ],
         )?;
-        return publish_cue(&cue, &output, DiagnosticMessages::empty());
+        return publish_cue(&cue, &output, warnings);
     }
 
     let mut staged_requests = [
@@ -305,19 +305,9 @@ pub(crate) fn command(
             || cmd_config.config.cue_policy_file.is_some()
             || args.registry.registry.is_some()
             || cfg.is_some_and(|c| c.registry.path.is_some())
-            || cmd_config.registry.follow_symlinks
-            || cmd_config.registry.include_unreferenced
-            || !cmd_config.resolve.schema_url_overrides.is_empty()
             || !cmd_config.policy.skip_policies
             || !cmd_config.policy.policies.is_empty()
-            || cmd_config.policy.display_policy_coverage
-            || !cmd_config.policy.finding_filters.is_empty()
-            || args.policy.policy_timeout.is_some()
-            || cfg.is_some_and(|c| {
-                c.policy.paths.is_some()
-                    || c.policy.timeout.is_some()
-                    || c.policy.finding_filters.is_some()
-            })
+            || unsupported_local_options()
         {
             return Err(cue_error(
                 "staged publication requires --skip-policies and does not accept other registry, resolution, or policy inputs",

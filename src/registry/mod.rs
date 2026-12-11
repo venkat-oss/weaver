@@ -36,6 +36,7 @@ mod check;
 pub(crate) mod cue;
 mod cue_authoring_policy;
 mod cue_directory_check;
+mod cue_event_body_preview;
 mod diff;
 mod emit;
 mod generate;

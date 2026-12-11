@@ -63,16 +63,7 @@ pub(super) fn command(args: &VerifyDependenciesArgs) -> Result<ExitDirectives, D
         &request.providers,
         &format!("stagedDependencySymbols: {symbols}"),
     )?;
-    for (file, source) in [
-        REGISTRY_CONTRACT,
-        STAGED_CONTRACTS[0],
-        STAGED_CONTRACTS[1],
-        STAGED_CONTRACTS[2],
-    ] {
-        let destination = stage.path().join(file);
-        fs::write(&destination, source).map_err(cue_error)?;
-        artifacts.inputs.push(destination);
-    }
+    artifacts.attach_contracts(std::iter::once(REGISTRY_CONTRACT).chain(STAGED_CONTRACTS))?;
     let bytes = artifacts.run(
         Command::new("cue")
             .args(["export", "-e", "stagedDependencyPayload", "--out", "json"])
@@ -180,20 +171,17 @@ pub(super) fn staged_publication_snapshot(
                 ),
                 StagedPublicationKind::Metric => unreachable!("metric has a separate proof"),
             };
-            for (file, source) in std::iter::once(REGISTRY_CONTRACT)
-                .chain(STAGED_CONTRACTS)
-                .chain([
-                    (
-                        "staged_span_owner.cue",
-                        include_str!("../../cue-native/staged-span-owner.cue"),
-                    ),
-                    ("staged_diamond_package.cue", projection),
-                ])
-            {
-                let path = stage.path().join(file);
-                fs::write(&path, source).map_err(cue_error)?;
-                artifacts.inputs.push(path);
-            }
+            artifacts.attach_contracts(
+                std::iter::once(REGISTRY_CONTRACT)
+                    .chain(STAGED_CONTRACTS)
+                    .chain([
+                        (
+                            "staged_span_owner.cue",
+                            include_str!("../../cue-native/staged-span-owner.cue"),
+                        ),
+                        ("staged_diamond_package.cue", projection),
+                    ]),
+            )?;
             // Prove complete authoring and acquire the typed handoff in one
             // export. Preserve exact JSON numbers across the host boundary.
             let seed = artifacts.run(
@@ -228,6 +216,18 @@ impl<'a> Artifacts<'a> {
             seen: BTreeSet::new(),
             inputs: Vec::new(),
         }
+    }
+
+    fn attach_contracts(
+        &mut self,
+        contracts: impl IntoIterator<Item = (&'static str, &'static str)>,
+    ) -> Result<(), DiagnosticMessages> {
+        for (file, source) in contracts {
+            let path = self.stage.join(file);
+            fs::write(&path, source).map_err(cue_error)?;
+            self.inputs.push(path);
+        }
+        Ok(())
     }
 
     fn load_providers(

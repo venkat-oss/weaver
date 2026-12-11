@@ -117,20 +117,17 @@ fn cue_stats(
 }
 
 #[cfg(not(feature = "legacy-jinja"))]
-fn render_legacy_v2_text(
+fn render_legacy_text(
+    source: &str,
     stats: &impl Serialize,
     output: Option<&Path>,
 ) -> Result<(), DiagnosticMessages> {
     let stage = tempfile::tempdir().map_err(cue_error)?;
     let data = serde_json::to_vec(stats).map_err(cue_error)?;
     let model = stage.path().join("context.json");
-    let renderer = stage.path().join("legacy_v2_stats_text.cue");
+    let renderer = stage.path().join("legacy_stats_text.cue");
     fs::write(&model, data).map_err(cue_error)?;
-    fs::write(
-        &renderer,
-        include_str!("../../cue-native/legacy-v2-stats-text.cue"),
-    )
-    .map_err(cue_error)?;
+    fs::write(&renderer, source).map_err(cue_error)?;
     let rendered = Command::new("cue")
         .current_dir(stage.path())
         .env("CUE_REGISTRY", "none")
@@ -140,7 +137,7 @@ fn render_legacy_v2_text(
         .arg(model)
         .args(["-l", "context:", "-e", "statsText", "--out", "text"])
         .output()
-        .map_err(cue_error)?;
+        .map_err(|error| cue_error(format!("could not run CUE stats renderer: {error}")))?;
     if !rendered.status.success() {
         return Err(cue_error(format!(
             "CUE stats renderer failed: {}",
@@ -206,7 +203,6 @@ pub(crate) fn command(
     // restricted build. A builtin override is still a template, not a request
     // to silently fall back to the structured serializer.
     let native_legacy_text = cfg!(not(feature = "legacy-jinja"))
-        && cmd_config.registry.v2
         && cmd_config.config.format == "text"
         && cmd_config.config.templates == Path::new("stats_templates")
         && !cmd_config.config.templates.join("text").exists();
@@ -237,18 +233,25 @@ pub(crate) fn command(
 
     #[cfg(not(feature = "legacy-jinja"))]
     if native_legacy_text {
-        let crate::weaver::Resolved::V2(v) = &resolved else {
-            return Err(cue_error(
-                "builtin text statistics require a V2 resolved registry",
-            ));
-        };
-        render_legacy_v2_text(
-            &StatsContext {
-                version: "v2",
-                stats: v.resolved_schema().stats(),
-            },
-            cmd_config.config.output.as_deref(),
-        )?;
+        let output = cmd_config.config.output.as_deref();
+        match &resolved {
+            crate::weaver::Resolved::V1(v) => render_legacy_text(
+                include_str!("../../cue-native/legacy-v1-stats-text.cue"),
+                &StatsContext {
+                    version: "v1",
+                    stats: v.resolved_schema().stats(),
+                },
+                output,
+            ),
+            crate::weaver::Resolved::V2(v) => render_legacy_text(
+                include_str!("../../cue-native/legacy-v2-stats-text.cue"),
+                &StatsContext {
+                    version: "v2",
+                    stats: v.resolved_schema().stats(),
+                },
+                output,
+            ),
+        }?;
         return Ok(ExitDirectives {
             exit_code: 0,
             warnings: None,

@@ -136,7 +136,7 @@ with tempfile.TemporaryDirectory(prefix="native-directory-policy-") as td:
     assert valid_manifest.returncode == 0, valid_manifest
     manifest.write_text(manifest.read_text().replace("dependencies: []",
                         "dependencies: [{schema_url: 'https://example.test/dep/1.0.0'}]"))
-    expect_error(run(candidate, plain), "_directoryManifests")
+    expect_error(run(candidate, plain), "dependencies")
     manifest.unlink()
 
     duplicate = make("duplicate", model.replace(b"file_format: definition/2",

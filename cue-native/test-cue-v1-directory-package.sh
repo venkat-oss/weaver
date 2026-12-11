@@ -103,6 +103,20 @@ with tempfile.TemporaryDirectory(prefix="weaver-v1-directory-package-") as scrat
     attribute = registry["attribute_catalog"][binding["base"]]
     assert attribute["key"] == "signalr.transport" and len(attribute["type"]["members"]) == 3
 
+    manifest.write_text(definition_manifest.split("\n", 1)[1])
+    manifest_legacy = work / "manifest-legacy-stock"
+    manifest_native = work / "manifest-legacy-cue"
+    prior = run(stock, source, manifest_legacy)
+    current = run(native, source, manifest_native, *policy_skip)
+    assert prior.returncode == current.returncode == 0, (prior, current)
+    prior_warning, = json.loads(prior.stderr)
+    current_warning, = json.loads(current.stderr)
+    assert current_warning == prior_warning
+    assert current_warning["error"] == {"MissingManifestFileFormat": {
+        "path": str(manifest), "expected_format": "definition_manifest/2.0"}}
+    assert read(manifest_native) == read(manifest_legacy) == decoded
+    manifest.write_text(definition_manifest)
+
     absent = work / "refused"
     refuse(source, absent, "requires policy skipping", "--cue-v1-directory")
     refuse(source, absent, "no other source", *policy_skip, "--include-unreferenced")

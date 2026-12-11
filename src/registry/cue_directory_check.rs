@@ -9,6 +9,7 @@ use std::process::Command;
 
 use crate::registry::cue::{cue_error, CueRegistry};
 use weaver_common::diagnostic::DiagnosticMessages;
+use weaver_semconv::v2::manifest::DEFINITION_MANIFEST_FILE_FORMAT;
 
 const SOURCE_POLICY: &str = "registry-policy.cue";
 const MAX_DEFINITIONS: usize = 32;
@@ -52,8 +53,8 @@ pub(super) fn snapshot_local(
     let stage = tempfile::tempdir().map_err(cue_error)?;
     let temp = stage.path();
     let mut inputs = decode_models(temp, &models, "_directoryDefinitions")?;
-    if let Some(manifest) = manifest {
-        inputs.push(decode_manifest(temp, &manifest)?);
+    if let Some(manifest) = manifest.as_deref() {
+        inputs.push(decode_manifest(temp, manifest)?);
     }
     if let Some(authoring_policy) = authoring_policy {
         super::cue_authoring_policy::check(temp, &inputs, path, authoring_policy)?;
@@ -79,7 +80,7 @@ pub(super) fn snapshot_local(
         registry.set_policy_provenance(policy);
     }
     // Keep the stock warning and its authored path on successful V2 loads.
-    let mut warnings = DiagnosticMessages::empty();
+    let mut warnings = manifest_warnings(&registry, manifest)?;
     for (_, model) in models {
         warnings.extend(DiagnosticMessages::from(
             weaver_resolver::Error::FailToResolveDefinition(
@@ -95,7 +96,8 @@ pub(super) fn snapshot_local(
 
 /// Normalize local V1 source and check the resulting canonical model.
 pub(super) fn check_v1(path: &Path) -> Result<Option<DiagnosticMessages>, DiagnosticMessages> {
-    snapshot_local_v1(path, false, &[])?.validate()
+    let (snapshot, _) = snapshot_local_v1(path, false, &[])?;
+    snapshot.validate()
 }
 
 /// Normalize local V1 data before using the shared canonical snapshot.
@@ -103,7 +105,7 @@ pub(super) fn snapshot_local_v1(
     path: &Path,
     require_manifest: bool,
     projections: &[(&str, &str)],
-) -> Result<CueRegistry, DiagnosticMessages> {
+) -> Result<(CueRegistry, DiagnosticMessages), DiagnosticMessages> {
     let LocalDirectory {
         models,
         manifest,
@@ -128,8 +130,8 @@ pub(super) fn snapshot_local_v1(
     let inputs = decode_models(temp, &models, "_legacyDirectoryDocuments")?;
     let staged = normalize_v1(temp, &models, &inputs)?;
     let mut snapshots = vec![staged];
-    if let Some(manifest) = manifest {
-        snapshots.push(decode_manifest(temp, &manifest)?);
+    if let Some(manifest) = manifest.as_deref() {
+        snapshots.push(decode_manifest(temp, manifest)?);
     }
     let mut contract = vec![
         (
@@ -143,7 +145,29 @@ pub(super) fn snapshot_local_v1(
         DIRECTORY_MANIFEST,
     ];
     contract.extend_from_slice(projections);
-    CueRegistry::snapshot(&snapshots, None, &contract)
+    let snapshot = CueRegistry::snapshot(&snapshots, None, &contract)?;
+    let warnings = manifest_warnings(&snapshot, manifest)?;
+    Ok((snapshot, warnings))
+}
+
+fn manifest_warnings(
+    snapshot: &CueRegistry,
+    manifest_path: Option<PathBuf>,
+) -> Result<DiagnosticMessages, DiagnosticMessages> {
+    let Some(path) = manifest_path else {
+        return Ok(DiagnosticMessages::empty());
+    };
+    if snapshot.export::<bool>(
+        "(#DirectoryManifestFormat & {documents: _directoryManifests}).needs_format_warning",
+    )? {
+        return Ok(DiagnosticMessages::from(
+            weaver_semconv::Error::MissingManifestFileFormat {
+                path,
+                expected_format: DEFINITION_MANIFEST_FILE_FORMAT.to_owned(),
+            },
+        ));
+    }
+    Ok(DiagnosticMessages::empty())
 }
 
 fn decode_manifest(temp: &Path, manifest: &Path) -> Result<PathBuf, DiagnosticMessages> {
@@ -306,7 +330,7 @@ fn normalize_v1(
     Ok(output)
 }
 
-fn decode_yaml(
+pub(super) fn decode_yaml(
     temp: &Path,
     path: &Path,
     stem: &str,

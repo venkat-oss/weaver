@@ -15,7 +15,7 @@ their semantic-convention decisions to CUE where they actually consume them.
 | `weaver registry generate` | Partial | Bounded CUE targets render pinned stock Markdown trees. `multi-upstream` preserves three exact direct owner pins. Local CUE packages support typed optional attribute output a two-file conditional Markdown contract, and a bounded text/acronym projection with explicit parameter precedence. Arbitrary dependency graphs, richer namespace pages, and general template compatibility remain. |
 | `weaver registry resolve` | Deprecated; scoped CUE compatibility | Materialized v2 browse/export view for a dependency-free CUE registry, using built-in YAML, JSON, JSONL, or mute. Reports policy failures before writing. The engine-free profile keeps stock structured V1/V2 stdout and files and rejects other formats before registry discovery; it does not discover or invoke templates. Prefer `registry package` for distribution. |
 | `weaver registry search` | Deprecated; scoped CUE compatibility | Literal case-sensitive search of sorted unique local attribute keys from the canonical CUE registry. The v1 interactive path remains; dependency catalog and full signal search are out of scope. |
-| `weaver registry stats` | Partial | CUE v2 metric, span, and event fixtures across output formats. Engine-free legacy V1/V2 supports built-in JSON, YAML, JSONL and mute, and the ordinary V2 text report has a CUE renderer over typed compatibility stats. V1 text and custom overrides still refuse. Re-audit on a complete real registry. |
+| `weaver registry stats` | Partial | CUE v2 metric, span, and event fixtures across output formats. Engine-free legacy V1/V2 supports built-in JSON, YAML, JSONL, mute, and CUE text rendering over typed compatibility stats. The retained legacy loader still resolves ordinary YAML. Custom overrides still refuse without Jinja; this does not migrate arbitrary stats templates. |
 | `weaver registry update-markdown` | Partial | Exact stock span, metric, event, entity, and public attribute-group markers reuse the CUE documentation bodies. The pinned five-marker `snippets` fixture also matches its complete eight-file generated tree; the separate pinned footnotes fixture covers ten markers and 15 unique anchors. Other marker shapes, jq queries, and broad downstream parity remain. |
 | `weaver registry json-schema` | Rust schema output | Preserve diagnostic/config/registry schema output and verify it against the new authoritative CUE contract. |
 | `weaver registry diff` | Partial | Local v2 JSON and built-in Markdown, ANSI, and ANSI summary reports cover add/remove/deprecation with deterministic ordering. Local public group identities use the same subject projection. Versioned mappings can also check the inverse domain of a declared rollback cohort without attesting to external fences or authorizing deployment rollback. Bounded reversible metric rename batches preserve record identity, order, and decoded payload in both directions. Engine-free ordinary V2 `ansi-stats` also uses the native CUE summary over stock comparison data. Dependency-backed comparisons, rich group diffs, ordinary detailed ANSI, and custom formats remain. |
@@ -58,6 +58,9 @@ is an explicit opt-in with policy skipping and no fallback on unsupported
 authorship; default V1 check is unchanged. Explicit V1-directory packaging
 reuses the same authoring snapshot with a dependency-free definition manifest;
 it rejects unsupported input and won't overwrite an existing package.
+Local manifest validation preserves authored null versus absence and issues
+the stock missing-format warning from the same immutable snapshot; published
+null descriptions remain absent and empty strings remain empty.
 
 [The resolved CUE contract](MODEL.md) is shared by existing native workflows.
 Extend it for rich attributes, groups, broader dependency graphs, and
@@ -144,7 +147,10 @@ One checked two-edge local example also preserves the immediate parent's
 wire identity and overlays without introducing a synthetic base. The complete
 GenAI and DB inputs, deeper same-kind spans, and public-to-private extends
 remain unqualified. Untouched feature-flag event files exercise authored
-release-candidate stability; V1 event bodies still refuse V2 projection.
+release-candidate stability. The [read-only V1 event body preview](V1-EVENT-BODY-PREVIEW.md)
+retains the typed authored browser body, reports that V2 cannot represent it,
+and does not create or authorize a package. Ordinary import still refuses
+the loss instead of dropping the body or inferring a name from a prefix.
 For scoped V1 metric, span, and event bindings, an authored brief override
 changes the consumer, not the shared attribute definition. The nearest
 override wins and unchanged sibling consumers retain their briefs. Untouched

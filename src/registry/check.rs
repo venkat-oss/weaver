@@ -46,6 +46,10 @@ pub struct RegistryCheckArgs {
     #[arg(long, conflicts_with_all = ["baseline_registry", "cue_file", "cue_authoring_enum_file", "cue_authoring_policy_file", "cue_policy_file", "cue_baseline_file"])]
     cue_v1_directory: bool,
 
+    /// Preview one authored V1 event body and why V2 cannot publish it.
+    #[arg(long, conflicts_with_all = ["registry", "baseline_registry", "cue_file", "cue_authoring_enum_file", "cue_authoring_policy_file", "cue_v1_directory", "cue_policy_file", "cue_baseline_file"])]
+    cue_v1_event_body_preview: Option<PathBuf>,
+
     /// Separate baseline CUE registry source for span removal checks.
     #[arg(long, conflicts_with = "baseline_registry")]
     #[config]
@@ -78,6 +82,33 @@ pub(crate) fn command(
         .registry
         .v2
         .or_else(|| cfg.and_then(|cfg| cfg.registry.v2));
+    if let Some(path) = &args.cue_v1_event_body_preview {
+        if cfg.is_some_and(|cfg| cfg.registry.path.is_some())
+            || cmd_config.config.cue_file.is_some()
+            || cmd_config.config.cue_baseline_file.is_some()
+            || cmd_config.config.cue_policy_file.is_some()
+            || cmd_config.registry.v2
+            || cmd_config.policy.skip_policies
+            || args.policy.policies.is_some()
+            || !cmd_config.policy.policies.is_empty()
+            || unsupported_directory_options(
+                &args.policy,
+                &cmd_config.registry,
+                &cmd_config.policy,
+                &cmd_config.resolve,
+                cfg,
+            )
+        {
+            return Err(cue_error(
+                "CUE event body preview does not accept registry, resolution, or policy options",
+            ));
+        }
+        super::cue_event_body_preview::preview(path)?;
+        return Ok(ExitDirectives {
+            exit_code: 0,
+            warnings: None,
+        });
+    }
     if args.cue_v1_directory {
         let VirtualDirectoryPath::LocalFolder { path } = &cmd_config.registry.registry else {
             return Err(cue_error("CUE V1 check requires a flat local directory"));
@@ -406,6 +437,7 @@ mod tests {
                     cue_authoring_enum_file: None,
                     cue_authoring_policy_file: None,
                     cue_v1_directory: false,
+                    cue_v1_event_body_preview: None,
                     cue_policy_file: None,
                     cue_baseline_file: None,
                     policy: PolicyArgs {
@@ -443,6 +475,7 @@ mod tests {
                     cue_authoring_enum_file: None,
                     cue_authoring_policy_file: None,
                     cue_v1_directory: false,
+                    cue_v1_event_body_preview: None,
                     cue_policy_file: None,
                     cue_baseline_file: None,
                     policy: PolicyArgs {
@@ -474,6 +507,7 @@ mod tests {
                 cue_authoring_enum_file: None,
                 cue_authoring_policy_file: None,
                 cue_v1_directory: false,
+                cue_v1_event_body_preview: None,
                 cue_policy_file: None,
                 cue_baseline_file: None,
                 policy: PolicyArgs {
@@ -517,6 +551,7 @@ mod tests {
                 cue_authoring_enum_file: None,
                 cue_authoring_policy_file: None,
                 cue_v1_directory: false,
+                cue_v1_event_body_preview: None,
                 cue_policy_file: None,
                 cue_baseline_file: None,
                 policy: PolicyArgs {
@@ -564,6 +599,7 @@ mod tests {
                 cue_authoring_enum_file: None,
                 cue_authoring_policy_file: None,
                 cue_v1_directory: false,
+                cue_v1_event_body_preview: None,
                 cue_policy_file: None,
                 cue_baseline_file: None,
                 policy: PolicyArgs {
@@ -610,6 +646,7 @@ mod tests {
                 cue_authoring_enum_file: None,
                 cue_authoring_policy_file: None,
                 cue_v1_directory: false,
+                cue_v1_event_body_preview: None,
                 cue_policy_file: None,
                 cue_baseline_file: None,
                 baseline_registry: Some(VirtualDirectoryPath::LocalFolder {
@@ -654,6 +691,7 @@ mod tests {
                 cue_authoring_enum_file: None,
                 cue_authoring_policy_file: None,
                 cue_v1_directory: false,
+                cue_v1_event_body_preview: None,
                 cue_policy_file: None,
                 cue_baseline_file: None,
                 policy: PolicyArgs {
@@ -696,6 +734,7 @@ mod tests {
                     cue_authoring_enum_file: None,
                     cue_authoring_policy_file: None,
                     cue_v1_directory: false,
+                    cue_v1_event_body_preview: None,
                 cue_policy_file: None,
                     cue_baseline_file: None,
                 policy: PolicyArgs {
