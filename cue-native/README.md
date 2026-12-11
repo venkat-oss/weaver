@@ -462,6 +462,15 @@ With `-o DIRECTORY`, the native path writes `diff.json`, `diff.md`, or
 `diff.txt` without overwriting an existing report. Dependency-backed input
 and custom templates are outside this slice.
 
+The ordinary V2 `registry diff --format markdown` command also has a
+built-in renderer in a build without Jinja. It takes the existing legacy
+resolved diff as input; it does not activate CUE for default builds or
+replace custom templates. With ordinary `--output`, successful rendering
+can replace the existing report, as before. Rendering failure leaves it
+unchanged. A known preexisting difference remains: the pinned stock
+binary adds a default rename note where this legacy comparison omits an
+absent note. The bridge does not invent a note or change structured data.
+
 ## Import base events from one pinned provider
 
 `read-event-catalog.sh PACKAGE_DIR` reads a dependency-free published

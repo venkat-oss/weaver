@@ -153,8 +153,23 @@ impl CueDiffFormat {
     }
 }
 
+#[derive(Default, serde::Deserialize)]
+struct DiffTemplateOverride {
+    templates: Option<PathBuf>,
+}
+
+fn is_ordinary_markdown_target(args: &RegistryDiffArgs, cfg: Option<&WeaverConfig>) -> bool {
+    args.templates.is_none()
+        && !cfg.is_some_and(|config| {
+            config.template != Default::default()
+                || config
+                    .command_config::<DiffTemplateOverride>("diff")
+                    .map_or(true, |overrides| overrides.templates.is_some())
+        })
+}
+
 #[cfg(not(feature = "legacy-jinja"))]
-fn render_legacy_v2_ansi(
+fn render_legacy_v2_builtin_text(
     changes: &crate::weaver::DiffV2Context<'_>,
     format: CueDiffFormat,
     output: Option<&Path>,
@@ -162,11 +177,17 @@ fn render_legacy_v2_ansi(
     let terminal = match format {
         CueDiffFormat::Ansi => "ANSI",
         CueDiffFormat::AnsiStats => "ANSI stats",
-        _ => return Err(cue_error("expected a builtin ANSI diff format")),
+        CueDiffFormat::Markdown => "Markdown",
+        CueDiffFormat::Json => return Err(cue_error("expected a builtin text diff format")),
     };
     let (name, source, expression) = format
         .text_projection()
-        .expect("builtin ANSI formats have a text projection");
+        .expect("builtin text formats have a text projection");
+    let expression = if matches!(format, CueDiffFormat::Markdown) {
+        "diffMarkdownStock"
+    } else {
+        expression
+    };
     let stage = tempfile::tempdir().map_err(cue_error)?;
     let model = stage.path().join("legacy_diff.cue");
     let renderer = stage.path().join(name);
@@ -701,15 +722,19 @@ pub(crate) fn command(
         )
     };
     // Never discard an explicit or ambient template when Jinja is absent.
-    let builtin_v2_terminal = cfg!(not(feature = "legacy-jinja"))
+    let builtin_v2_report = cfg!(not(feature = "legacy-jinja"))
         && cmd_config.registry.v2
         && config.templates == Path::new("diff_templates")
         && !config.templates.join(&config.format).exists();
-    let native_legacy_ansi = builtin_v2_terminal
+    let native_legacy_text = builtin_v2_report
         .then(|| CueDiffFormat::parse(&config.format))
         .flatten()
-        .filter(|format| matches!(format, CueDiffFormat::Ansi | CueDiffFormat::AnsiStats));
-    let preflight_output = if cfg!(not(feature = "legacy-jinja")) && native_legacy_ansi.is_none() {
+        .filter(|format| match format {
+            CueDiffFormat::Ansi | CueDiffFormat::AnsiStats => true,
+            CueDiffFormat::Markdown => is_ordinary_markdown_target(args, cfg),
+            CueDiffFormat::Json => false,
+        });
+    let preflight_output = if cfg!(not(feature = "legacy-jinja")) && native_legacy_text.is_none() {
         Some(build_legacy_output()?)
     } else {
         None
@@ -746,11 +771,16 @@ pub(crate) fn command(
     }
 
     #[cfg(not(feature = "legacy-jinja"))]
-    if let Some(format) = native_legacy_ansi {
+    if let Some(format) = native_legacy_text {
         let crate::weaver::DiffResult::V2(diff) = &diff else {
-            return Err(cue_error("builtin ANSI formats require a V2 registry diff"));
+            let message = if matches!(format, CueDiffFormat::Markdown) {
+                "builtin Markdown format requires a V2 registry diff"
+            } else {
+                "builtin ANSI formats require a V2 registry diff"
+            };
+            return Err(cue_error(message));
         };
-        render_legacy_v2_ansi(
+        render_legacy_v2_builtin_text(
             &diff.as_template_context(),
             format,
             config.output.as_deref(),

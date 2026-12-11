@@ -23,42 +23,70 @@ _diffMarkdownSections: [
 	{key: "removed", title: "Removed"},
 ]
 
-_diffMarkdownBody: [
-	for category in _diffMarkdownCategories
-	let rows = diffJSON.changes[category.key]
-	if len(rows) > 0 {
-		"## \(category.title)\n" + strings.Join([
-			for section in _diffMarkdownSections
-			let matching = [for row in rows if row.type == section.key {row}]
-			let order = list.Sort([for index, _ in matching {index}], {
-				x: int
-				y: int
-				if section.key == "renamed" {
-					less: x < y
-				}
-				if section.key != "renamed" {
-					let a = strings.ToLower(matching[x].name)
-					let b = strings.ToLower(matching[y].name)
-					less: a < b || (a == b && x < y)
-				}
-			})
-			if len(matching) > 0 {
-				"### \(section.title)\n" + strings.Join([
-					for index in order let row = matching[index] {
-						if row.type == "renamed" {
-							"- \(row.old_name) --> \(row.new_name)\(strings.Join([if row.note != "" {" (Note: \(row.note))"}], ""))\n"
-						}
-						if row.type == "obsoleted" || row.type == "uncategorized" {
-							"- \(row.name) (Note: \(row.note))\n"
-						}
-						if row.type == "added" || row.type == "removed" {
-							"- \(row.name)\n"
-						}
-					}
-				], "") + "\n"
-			}
-		], "")
-	}
-]
+// Pinned stock MiniJinja compares ASCII-folded keys and preserves the
+// original order of equal keys. Go's strings.ToLower folds non-ASCII too.
+#DiffMarkdownStockSortKey: {
+	input: string
+	output: strings.Join([for rune in strings.Split(input, "") {
+		if rune =~ "^[A-Z]$" {strings.ToLower(rune)}
+		if rune !~ "^[A-Z]$" {rune}
+	}], "")
+}
 
-diffMarkdown: "# Summary of Schema Changes\n## Registry versions\nBaseline: \(diffJSON.baseline.semconv_version)\n\nHead: \(diffJSON.head.semconv_version)\n\n" + strings.Join(_diffMarkdownBody, "")
+#RenderDiffMarkdown: {
+	stock_report: *false | bool
+	let body = [
+		for category in _diffMarkdownCategories
+		let rows = diffJSON.changes[category.key]
+		if len(rows) > 0 {
+			"## \(category.title)\n" + strings.Join([
+				for section in _diffMarkdownSections
+				let matching = [for row in rows if row.type == section.key {row}]
+				let keys = [for row in matching if section.key != "renamed" {
+					if stock_report {(#DiffMarkdownStockSortKey & {input: row.name}).output}
+					if !stock_report {strings.ToLower(row.name)}
+				}]
+				let order = list.Sort([for index, _ in matching {index}], {
+					x: int
+					y: int
+					if section.key == "renamed" {
+						less: x < y
+					}
+					if section.key != "renamed" {
+						let a = keys[x]
+						let b = keys[y]
+						less: a < b || (a == b && x < y)
+					}
+				})
+				if len(matching) > 0 {
+					"### \(section.title)\n" + strings.Join([
+						for index in order let row = matching[index] {
+							if row.type == "renamed" {
+								let note = {
+									if stock_report {
+										strings.Join([for field, value in row if field == "note" && value != "" {" (Note: \(value))"}], "")
+									}
+									if !stock_report {
+										strings.Join([if row.note != "" {" (Note: \(row.note))"}], "")
+									}
+								}
+								"- \(row.old_name) --> \(row.new_name)\(note)\n"
+							}
+							if row.type == "obsoleted" || row.type == "uncategorized" {
+								"- \(row.name) (Note: \(row.note))\n"
+							}
+							if row.type == "added" || row.type == "removed" {
+								"- \(row.name)\n"
+							}
+						}
+					], "") + "\n"
+				}
+			], "")
+		}
+	]
+
+	text: "# Summary of Schema Changes\n## Registry versions\nBaseline: \(diffJSON.baseline.semconv_version)\n\nHead: \(diffJSON.head.semconv_version)\n\n" + strings.Join(body, "")
+}
+
+diffMarkdown: (#RenderDiffMarkdown & {stock_report: false}).text
+diffMarkdownStock: (#RenderDiffMarkdown & {stock_report: true}).text

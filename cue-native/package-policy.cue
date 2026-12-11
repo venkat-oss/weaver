@@ -1293,12 +1293,15 @@ _unboundedAttributeFindings: [
 				},
 				for key, annotations in member if key == "annotations"
 				let namespaces = [
-					for name, namespace in annotations
+					for name, tag in annotations if name == "privacy_sensitivity" {
+						"\(json.Marshal(name)): \(json.Marshal(tag))"
+					},
+					for name, namespace in annotations if name != "privacy_sensitivity"
 					let flags = [for flag, setting in namespace {"\(json.Marshal(flag)): \(json.Marshal(setting))"}] {
 						"\(json.Marshal(name)): {\(strings.Join(flags, ", "))}"
 					},
 				] {
-					"\(json.Marshal(key)): {\(strings.Join(namespaces, ", "))}"
+					"\(json.Marshal(key)): {\(strings.Join(list.SortStrings(namespaces), ", "))}"
 				},
 				for key, deprecated in member if key == "deprecated"
 				let rendered = list.SortStrings([for name, field in deprecated {

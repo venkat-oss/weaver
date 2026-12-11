@@ -45,6 +45,10 @@ import "list"
 					visible: *true | bool
 					visible: !(#IsExcluded & {input: row}).value
 					definition: {
+						for field, annotations in row if field == "annotations"
+						for namespace, _ in annotations if namespace == "privacy_sensitivity" {
+							error("attribute upgrade witness does not support privacy_sensitivity")
+						}
 						for field, value in row if !list.Contains(["key", "annotations"], field) {(field): value}
 						for field, annotations in row if field == "annotations"
 						// Dependency exclusion is recorded separately as visibility;

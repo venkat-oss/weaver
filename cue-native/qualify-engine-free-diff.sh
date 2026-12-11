@@ -96,7 +96,7 @@ with tempfile.TemporaryDirectory(prefix="weaver-engine-free-diff-") as path:
         ("mute", None),
     ):
         binaries = (stock, default)
-        if fmt in ("ansi", "ansi-stats", "json", "yaml", "jsonl", "mute"):
+        if fmt in ("ansi", "ansi-stats", "markdown", "json", "yaml", "jsonl", "mute"):
             binaries += (engine_free,)
         reference = None
         for lane, binary in enumerate(binaries):
@@ -149,7 +149,7 @@ with tempfile.TemporaryDirectory(prefix="weaver-engine-free-diff-") as path:
     configured = tmp / "configured.toml"
     configured.write_text(f"[diff]\nformat = \"json\"\ntemplates = {json.dumps(str(override.parent))}\n")
     for source in (legacy, missing_head, missing_base):
-        for fmt, cfg in ((("--format", "markdown"), config), (custom, config), ((), configured)):
+        for fmt, cfg in ((custom, config), ((), configured)):
             for dest in (existing, absent):
                 refused = diff(engine_free, *source, *fmt, "--output", dest, cfg=cfg)
                 assert refused.returncode == 1 and not refused.stdout, refused

@@ -1,0 +1,47 @@
+file_format: definition/2
+attributes:
+  - key: lab.blank
+    type: string
+    stability: stable
+    brief: Explicit empty privacy tag.
+    annotations: {privacy_sensitivity: ""}
+  - key: lab.annotated
+    type: string
+    stability: stable
+    brief: Sensitive value.
+    annotations:
+      privacy_sensitivity: PII
+      code_generation: {exclude: false}
+  - key: lab.enum
+    brief: Enumerated control.
+    stability: stable
+    type:
+      members:
+        - {id: z, value: 9007199254740993, stability: stable, annotations: {privacy_sensitivity: PII + PHI}}
+        - {id: a, value: "", stability: stable, annotations: {privacy_sensitivity: ""}}
+        - {id: j, value: true, stability: stable, annotations: {}}
+        - {id: b, stability: stable}
+  - key: lab.absent
+    type: string
+    stability: stable
+    brief: No annotations.
+metrics:
+  - name: lab.metric
+    brief: Tagged values.
+    requirement_level: recommended
+    unit: '1'
+    instrument: gauge
+    stability: stable
+    attributes:
+      - {ref: lab.enum}
+      - {ref: lab.blank}
+      - {ref: lab.annotated}
+      - {ref: lab.absent}
+  - name: lab.empty
+    brief: Empty use patch.
+    requirement_level: recommended
+    unit: '1'
+    instrument: gauge
+    stability: stable
+    attributes:
+      - {ref: lab.annotated, annotations: {}}

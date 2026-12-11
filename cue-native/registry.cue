@@ -124,7 +124,10 @@ import (
 // Enum value domains are open: examples need not name a member.
 #EnumValue: #ExactScalarValue
 #EnumMember: {
-	annotations?: {code_generation?: #CodeGenerationExclusion}
+	annotations?: {
+		code_generation?: #CodeGenerationExclusion
+		privacy_sensitivity?: string
+	}
 	id:          string & !=""
 	value?:      #EnumValue
 	stability:   #V2SignalStability
@@ -172,6 +175,7 @@ import (
 	code_generation?: #CodeGenerationExclusion
 	value?: {unbounded_size?: bool}
 	enum_fallback?: string & !=""
+	privacy_sensitivity?: string
 }
 
 // Use-site annotations cannot change which owner definitions are exported.
@@ -182,11 +186,12 @@ import (
 
 // The typed annotation namespaces have scalar leaves. Take the last authored
 // leaf, not the last namespace, so {} is inheritance, not deletion. The
-// scalar enum fallback is definition-owned and has no use-site override.
+// Scalar privacy tags and enum fallbacks remain definition-owned. The
+// normal map merge must not try to iterate the fields of a scalar string.
 #MergeAttributeUseAnnotations: {
 	layers: [...#AttributeAnnotations]
 	value: #AttributeAnnotations & {
-		for ns, _ in {for layer in layers for name, _ in layer if name != "enum_fallback" {(name): true}} {
+		for ns, _ in {for layer in layers for name, _ in layer if !list.Contains(["privacy_sensitivity", "enum_fallback"], name) {(name): true}} {
 			(ns): {
 				let values = [for layer in layers for name, body in layer if name == ns {body}]
 				for leaf, _ in {for body in values for key, _ in body {(key): true}} {
@@ -196,6 +201,7 @@ import (
 			}
 		}
 		for layer in layers for key, memberID in layer if key == "enum_fallback" {enum_fallback: memberID}
+		for layer in layers for key, tag in layer if key == "privacy_sensitivity" {privacy_sensitivity: tag}
 	}
 }
 

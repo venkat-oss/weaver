@@ -30,6 +30,7 @@ COPY data /build/data
 COPY src /build/src
 COPY tests /build/tests
 COPY defaults /build/defaults
+COPY cue-native /build/cue-native
 COPY cross-arch-build.sh /build/cross-arch-build.sh
 
 # Build the UI
