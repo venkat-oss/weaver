@@ -100,6 +100,13 @@ enum SelectorHandling {
     DisallowedByClosedDirectory,
 }
 
+// Ordinary CUE files can author same-package fields; absence of a
+// trusted host capability must always hard-bind the group proof to [].
+enum PublicGroupProof<'a> {
+    NotAdmitted,
+    Verified(&'a super::verify_dependencies::VerifiedPublicGroupSeed),
+}
+
 pub(crate) struct CueRegistry {
     staging: tempfile::TempDir,
     paths: Vec<PathBuf>,
@@ -123,6 +130,7 @@ impl CueRegistry {
             projections,
             false,
             SelectorHandling::MatchFromSnapshot,
+            PublicGroupProof::NotAdmitted,
         )
     }
 
@@ -138,6 +146,7 @@ impl CueRegistry {
             projections,
             true,
             SelectorHandling::MatchFromSnapshot,
+            PublicGroupProof::NotAdmitted,
         )
     }
 
@@ -154,6 +163,29 @@ impl CueRegistry {
             directory_contract,
             false,
             SelectorHandling::DisallowedByClosedDirectory,
+            PublicGroupProof::NotAdmitted,
+        )
+    }
+
+    /// The staged verifier constructed the only admissible group proof.
+    /// No user files, policies, or caller-selected CUE projections enter
+    /// this snapshot; the URI is encoded as data by the normal publisher.
+    pub(super) fn snapshot_verified_staged_public_group(
+        seed: &super::verify_dependencies::VerifiedPublicGroupSeed,
+        resolved_registry_uri: &str,
+    ) -> Result<Self, DiagnosticMessages> {
+        let uri = super::package::publication_uri(resolved_registry_uri)?;
+        Self::snapshot_with_registry(
+            &[],
+            None,
+            &[
+                super::verify_dependencies::AUTHORED_V2_SOURCE,
+                super::package::PACKAGE_PROJECTION,
+                ("publication_uri.cue", &uri),
+            ],
+            true,
+            SelectorHandling::NoPatternsInSnapshot,
+            PublicGroupProof::Verified(seed),
         )
     }
 
@@ -163,8 +195,24 @@ impl CueRegistry {
         projections: &[(&str, &str)],
         offline: bool,
         selectors: SelectorHandling,
+        public_group_proof: PublicGroupProof<'_>,
     ) -> Result<Self, DiagnosticMessages> {
         let staging = tempfile::tempdir().map_err(cue_error)?;
+        let host_seed = match public_group_proof {
+            PublicGroupProof::NotAdmitted => None,
+            PublicGroupProof::Verified(seed) => Some(format!(
+                "package registry\n_verifiedGroupSeed: {}\npublication: _verifiedGroupSeed.publication\nsource: _verifiedGroupSeed.local_source\n_verifiedStagedPublicGroupImports: [_verifiedGroupSeed.verified]\n",
+                seed.as_json()
+            )),
+        };
+        let group_proof_contract = if let Some(source) = host_seed.as_deref() {
+            ("verified_staged_group_seed.cue", source)
+        } else {
+            (
+                "unavailable_group_proof.cue",
+                "package registry\n_verifiedStagedPublicGroupImports: []\n",
+            )
+        };
         let mut contract = vec![
             (
                 "registry.cue",
@@ -174,13 +222,7 @@ impl CueRegistry {
                 "materialized.cue",
                 include_str!("../../cue-native/materialized.cue"),
             ),
-            // Standalone inputs can add same-package CUE fields. Until a
-            // trusted host route loads group evidence, no snapshot may
-            // provide the pure staged group proof through these inputs.
-            (
-                "unavailable_group_proof.cue",
-                "package registry\n_verifiedStagedPublicGroupImports: []\n",
-            ),
+            group_proof_contract,
         ];
         if policy.is_some() {
             contract.push((

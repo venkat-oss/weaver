@@ -27,7 +27,16 @@ _rootManifest: [#CLIDependencyManifest]
 _cliProviders: [...{manifest: [#CLIDependencyManifest], wire: [#CLIDependencyWire]}]
 _cliOwnerURLs: [for p in _cliProviders {p.manifest[0].schema_url}]
 _cliOwnersOK:            list.UniqueItems(_cliOwnerURLs)
-stagedDependencySymbols: list.MinItems(1)
+// The existing signal verifier requires at least one symbol. A private
+// authored group adapter needs these same artifact checks, not a dummy
+// symbol passed through the signal resolver.
+_stagedArtifactPurpose: *"signal" | "public_group"
+if _stagedArtifactPurpose == "signal" {
+	stagedDependencySymbols: list.MinItems(1)
+}
+if _stagedArtifactPurpose == "public_group" {
+	stagedDependencySymbols: []
+}
 
 stagedDependencyGraphInput: {
 	if _rootManifest[0].file_format == "manifest/2.0" {

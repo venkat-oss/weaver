@@ -78,8 +78,8 @@ pub struct RegistryPackageArgs {
     #[config]
     staged_paired_request: Option<PathBuf>,
 
-    /// Publish bounded metric and span selectors from exact local staged packages.
-    /// Accepts two direct leaves or a five-provider relay. Requires V2, CUE on PATH, and an explicit policy skip.
+    /// Publish bounded selectors or an exact public group from local staged packages.
+    /// Requires V2, CUE on PATH, and policy skipping.
     #[arg(long, conflicts_with_all = ["registry", "cue_file", "cue_policy_file", "staged_metric_request", "staged_span_request", "staged_paired_request", "cue_v1_directory"])]
     #[config]
     staged_base_selectors_request: Option<PathBuf>,
@@ -120,14 +120,14 @@ struct CuePackage {
     resolved: String,
 }
 
-const PACKAGE_PROJECTION: (&str, &str) =
+pub(super) const PACKAGE_PROJECTION: (&str, &str) =
     ("package.cue", include_str!("../../cue-native/package.cue"));
 const DIRECTORY_PUBLICATION: (&str, &str) = (
     "directory_publication.cue",
     include_str!("../../cue-native/directory-publication.cue"),
 );
 
-fn publication_uri(resolved_registry_uri: &str) -> Result<String, DiagnosticMessages> {
+pub(super) fn publication_uri(resolved_registry_uri: &str) -> Result<String, DiagnosticMessages> {
     let encoded_uri = serde_json::to_string(resolved_registry_uri).map_err(cue_error)?;
     Ok(format!(
         "package registry\n_resolvedRegistryURI: {encoded_uri}\n"
@@ -344,13 +344,8 @@ pub(crate) fn command(
                 "staged publication requires --skip-policies, or an explicit --cue-policy-file for a staged metric, span, or pair (not both); other registry, resolution, and policy inputs are unsupported",
             ));
         }
-        let uri = publication_uri(&resolved_registry_uri)?;
-        let (snapshot, warnings) = staged_publication_snapshot(
-            request,
-            kind,
-            policy,
-            &[PACKAGE_PROJECTION, ("publication_uri.cue", &uri)],
-        )?;
+        let (snapshot, warnings) =
+            staged_publication_snapshot(request, kind, policy, &resolved_registry_uri)?;
         return publish_cue(&snapshot, &output, warnings);
     }
 

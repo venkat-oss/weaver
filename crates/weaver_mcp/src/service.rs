@@ -9,9 +9,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use rmcp::handler::server::router::tool::ToolRouter;
-use rmcp::handler::server::wrapper::Parameters;
+use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::model::{ServerCapabilities, ServerInfo};
-use rmcp::{tool, tool_handler, tool_router, ServerHandler};
+use rmcp::{tool, tool_handler, tool_router, ErrorData, ServerHandler};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -29,7 +29,7 @@ use weaver_search::{SearchContext, SearchType};
 use weaver_semconv::schema_url::SchemaUrl;
 use weaver_semconv::v2::stability::Stability;
 
-use crate::{McpConfig, RegistryLoader};
+use crate::{cue_advice, CueAdvicePlan, McpConfig, RegistryLoader};
 
 /// MCP service for the semantic convention registry.
 ///
@@ -47,6 +47,7 @@ use crate::{McpConfig, RegistryLoader};
 #[derive(Clone)]
 pub struct WeaverMcpService {
     tool_router: ToolRouter<Self>,
+    cue_advice: Option<Arc<CueAdvicePlan>>,
     /// Registry the tools answer from, swapped as a whole by `load_registry`.
     served: Arc<RwLock<Arc<ServedRegistry>>>,
     /// Loader for `load_registry`; `None` disables the tool.
@@ -63,15 +64,13 @@ impl WeaverMcpService {
     /// Create a new MCP service serving `registry`, loaded from `source`.
     #[must_use]
     pub fn new(source: String, registry: ForgeResolvedRegistry, config: McpConfig) -> Self {
-        let tool_router = Self::tool_router();
+        let mut tool_router = Self::tool_router();
+        tool_router.remove_route("cue_live_check");
         #[cfg(not(feature = "legacy-rego"))]
-        let tool_router = {
-            let mut tool_router = tool_router;
-            tool_router.remove_route("live_check");
-            tool_router
-        };
+        tool_router.remove_route("live_check");
         Self {
             tool_router,
+            cue_advice: None,
             served: Arc::new(RwLock::new(Arc::new(ServedRegistry::new(source, registry)))),
             registry_loader: None,
             advice_policies: config.advice_policies,
@@ -91,8 +90,21 @@ impl WeaverMcpService {
     #[must_use]
     pub fn with_read_only_tools(mut self) -> Self {
         self.tool_router.remove_route("live_check");
+        self.tool_router.remove_route("cue_live_check");
+        self.tool_router.remove_route("load_registry");
+        self.cue_advice = None;
+        self.registry_loader = None;
+        self
+    }
+
+    /// Expose only read-only tools and bounded native advice over a frozen plan.
+    #[must_use]
+    pub fn with_cue_advice(mut self, plan: CueAdvicePlan) -> Self {
+        self.tool_router = Self::tool_router();
+        self.tool_router.remove_route("live_check");
         self.tool_router.remove_route("load_registry");
         self.registry_loader = None;
+        self.cue_advice = Some(Arc::new(plan));
         self
     }
 
@@ -313,6 +325,11 @@ impl ServerHandler for WeaverMcpService {
                 "MCP server for OpenTelemetry semantic conventions. Use 'search' to find \
                  conventions, 'get_*' tools to get details, and 'live_check' to validate samples. \
                  Serving registry: {registry}. Use 'load_registry' to switch to another registry."
+            )
+        } else if self.tool_router.has_route("cue_live_check") {
+            format!(
+                "Read-only MCP server with bounded CUE advice for standalone string attributes. \
+                 Use 'cue_live_check' with findings_only. Serving registry: {registry}."
             )
         } else {
             format!(
@@ -587,6 +604,23 @@ impl WeaverMcpService {
             }
             None => format!("Entity '{}' not found in registry", params.entity_type),
         }
+    }
+
+    /// Check a closed batch of standalone string attributes from the startup plan.
+    #[tool(
+        name = "cue_live_check",
+        description = "Evaluate frozen CUE advice for 1 to 64 standalone string attributes. Requires findings_only."
+    )]
+    fn cue_live_check(
+        &self,
+        Parameters(request): Parameters<cue_advice::Request>,
+    ) -> Result<Json<cue_advice::Report>, ErrorData> {
+        self.cue_advice
+            .as_ref()
+            .ok_or_else(|| ErrorData::invalid_params("CUE advice has not been enabled", None))?
+            .evaluate(request)
+            .map(Json)
+            .map_err(|message| ErrorData::invalid_params(message, None))
     }
 
     /// Run live-check on telemetry samples.

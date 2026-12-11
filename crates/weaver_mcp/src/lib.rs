@@ -18,7 +18,10 @@
 //!
 //! The server uses the rmcp SDK with JSON-RPC 2.0 over stdio for communication.
 
+mod cue_advice;
 mod service;
+
+pub use cue_advice::CueAdvicePlan;
 
 pub use service::WeaverMcpService;
 

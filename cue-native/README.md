@@ -188,6 +188,12 @@ serves a dependency-free CUE snapshot over stdio. Browse and search reply
 from the validated package projection. In this mode, live checking and
 registry replacement are not advertised or callable.
 
+On Linux, explicitly add `--cue-advice-policy-file advice.cue` (and optionally
+a JSON denylist with `--cue-advice-data-file`) for the separate
+`cue_live_check` tool. Only bounded standalone string-attribute batches
+are accepted. CUE builds the plan once at startup; restart the process to
+load edited inputs. See [the exact advice contract](MCP-EXACT-ADVICE-ADAPTER-DESIGN.md).
+
 ## Export a materialized registry for compatibility
 
 The deprecated `weaver registry resolve --v2 --cue-file registry.cue

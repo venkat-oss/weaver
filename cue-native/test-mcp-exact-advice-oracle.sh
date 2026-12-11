@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 from queue import Queue
+import re
 import runpy
 import subprocess
 from tempfile import TemporaryDirectory
@@ -60,10 +61,10 @@ with TemporaryDirectory(prefix="weaver-mcp-exact-advice-") as tmp:
     occupied.write_bytes(sentinel)
     saved = (occupied.stat().st_ino, occupied.stat().st_mtime_ns)
 
-    def stock_case(extra):
-        child = subprocess.Popen([stock, "--quiet", "--config", config, "registry", "mcp", "-r", registry,
-            *extra], cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, text=True)
+    def mcp_case(binary, flags, *, env=None, native=None):
+        child = subprocess.Popen([binary, "--quiet", "--config", config, "registry", "mcp", *flags],
+            cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True, env=env)
         with child:
             lines = Queue()
             def reader():
@@ -85,19 +86,41 @@ with TemporaryDirectory(prefix="weaver-mcp-exact-advice-") as tmp:
                     assert raw is not None, method
                     answer = json.loads(raw)
                     assert answer["id"] == serial, answer
-                    return answer["result"]
+                    return answer
             try:
                 call("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                     "clientInfo": {"name": "cue-advice-oracle", "version": "1"}})
                 call("notifications/initialized", {}, notification=True)
-                assert "live_check" in {tool["name"] for tool in call("tools/list", {})["tools"]}
+                tools = {tool["name"] for tool in call("tools/list", {})["result"]["tools"]}
                 values = {}
-                for output in ("findings_only", "full"):
-                    result = call("tools/call", {"name": "live_check",
+                if native:
+                    assert "cue_live_check" in tools and not {"load_registry", "live_check"} & tools
+                    native()
+                    for name, payload in (
+                        ("load_registry", {"registry": "/not-authorized"}),
+                        ("live_check", request),
+                        ("cue_live_check", {**request, "output": "full"}),
+                        ("cue_live_check", {"samples": samples}),
+                        ("cue_live_check", {**request, "path": "/not-authorized"}),
+                        ("cue_live_check", {**request, "samples": [{"span": {}}]}),
+                        ("cue_live_check", {**request, "samples": [{"attribute": {"name": "bad", "value": "x"}}]}),
+                        ("cue_live_check", {**request, "samples": [{"attribute": {"name": "app.status", "value": {}, "path": "/not-authorized"}}]}),
+                        ("cue_live_check", {**request, "samples": samples * 13}),
+                    ):
+                        reply = call("tools/call", {"name": name, "arguments": payload})
+                        assert ("error" in reply or reply["result"].get("isError")), reply
+                        assert "structuredContent" not in reply.get("result", {}), reply
+                else:
+                    assert "live_check" in tools and "cue_live_check" not in tools
+                for output in (("findings_only",) if native else ("findings_only", "full")):
+                    answer = call("tools/call", {"name": "cue_live_check" if native else "live_check",
                                   "arguments": {**request, "output": output}})
+                    result = answer["result"]
                     item, = result["content"]
                     assert not result.get("isError") and item["type"] == "text", result
                     values[output] = strict_json(item["text"])
+                    if native:
+                        assert result.get("structuredContent") == values[output], result
                 return values
             finally:
                 child.stdin.close()
@@ -115,8 +138,11 @@ with TemporaryDirectory(prefix="weaver-mcp-exact-advice-") as tmp:
     snapshot.write_bytes(b"package registry\nregistry: " + resolved
                          + f'\npublication: {{schema_url: "{schema}", stability: "stable"}}\n'.encode())
     fixed_digest = hashlib.sha256(snapshot.read_bytes()).hexdigest()
-    contract = (here / "registry.cue", here / "mcp-exact-advice.cue", snapshot)
+    plan_contract = (here / "registry.cue", here / "mcp-exact-advice-plan.cue", snapshot)
+    contract = (*plan_contract, here / "mcp-exact-advice.cue")
     subprocess.run([cue, "vet", "-c", here / "registry.cue", snapshot], check=True, timeout=20)
+    canonical_value = strict_json(subprocess.check_output(
+        [cue, "export", here / "registry.cue", snapshot, "-e", "resolvedRegistry"], timeout=20))
 
     def isolate(policy, stage):
         if len(policy.encode()) > 65536:
@@ -131,35 +157,81 @@ with TemporaryDirectory(prefix="weaver-mcp-exact-advice-") as tmp:
             raise ValueError("expected only mcpAdvicePolicy data")
         return exported["mcpAdvicePolicy"]
 
-    def project(policy, data, incoming, expression, negative=False):
+    def project(policy, data, incoming, expression, negative=False, startup=False):
         with TemporaryDirectory(dir=work, prefix="snapshot-") as t:
             stage = Path(t)
             policy_data = isolate(policy, stage)
             values = {
                 "_mcpAdvicePolicy": policy_data,
                 "_mcpAdviceData": strict_json(data),
-                "_mcpAdviceRequest": strict_json(incoming),
             }
+            if not startup:
+                values["_mcpAdviceRequest"] = strict_json(incoming)
+            if startup:
+                values["resolvedRegistry"] = canonical_value
+            modules = (here / "mcp-exact-advice-plan.cue",) if startup else contract
             handoff = stage / "host-input.cue"
             handoff.write_text("package registry\n" +
                                "\n".join(f"{key}: {json.dumps(value)}" for key, value in values.items()))
             ctx = dict(cwd=stage, capture_output=True, timeout=20,
                        env=dict(os.environ, CUE_REGISTRY="none", CUE_CACHE_DIR=str(stage / "cache")))
-            validated = subprocess.run([cue, "vet", "-c", *contract, handoff], **ctx)
+            validated = subprocess.run([cue, "vet", "-c", *modules, handoff], **ctx)
             if negative:
                 assert validated.returncode != 0 and not validated.stdout, validated
                 return
             assert validated.returncode == 0, validated
-            result = subprocess.run([cue, "export", *contract, handoff, "-e", expression], **ctx)
+            result = subprocess.run([cue, "export", *modules, handoff, "-e", expression], **ctx)
             assert result.returncode == 0, result
             return strict_json(result.stdout)
 
+    # Model the narrow transport adapter: one typed startup plan, no CUE
+    # worker, process, caller path, or mutable state in request handling.
+    def compact_from_plan(plan, invocation):
+        if not isinstance(invocation, dict) or set(invocation) != {"output", "samples"}:
+            raise ValueError("expected closed advice request")
+        if invocation["output"] != "findings_only":
+            raise ValueError("unsupported advice output")
+        batch = invocation["samples"]
+        limits = plan["limits"]
+        if not isinstance(batch, list) or not 1 <= len(batch) <= limits["max_batch"]:
+            raise ValueError("advice batch outside bound")
+        keys = []
+        for sample in batch:
+            if not isinstance(sample, dict) or set(sample) != {"attribute"}:
+                raise ValueError("expected standalone attribute")
+            attr = sample["attribute"]
+            if not isinstance(attr, dict) or set(attr) != {"name", "value"}:
+                raise ValueError("expected closed string attribute")
+            key, value = attr["name"], attr["value"]
+            if (not isinstance(key, str) or len(key) > limits["key_max_runes"]
+                    or not re.fullmatch(limits["key_pattern"], key)):
+                raise ValueError("invalid attribute name")
+            if not isinstance(value, str) or len(value) > limits["value_max_runes"]:
+                raise ValueError("invalid attribute value")
+            keys.append(key)
+        fallback = plan["missing"]
+        matched = []
+        for key in keys:
+            if key in plan["by_key"]:
+                found = plan["by_key"][key]["findings"]
+            else:
+                found = [{"id": fallback["id"], "level": fallback["level"],
+                          "message": fallback["prefix"] + key + fallback["suffix"]}]
+            if found:
+                matched.append({"name": key, "findings": found})
+        return {"findings": matched, "samples_with_findings": len(matched), "total_samples_checked": len(keys)}
+
     no_data = '{"attributes":[]}'
     denylist = (fixtures / "data/denylist.json").read_text()
+    references = []
     for data, extra in ((no_data, ()), (denylist, ("--advice-data", fixtures / "data/denylist.json"))):
-        reference = stock_case(("--advice-policies", fixtures / "policies", *extra))
+        reference = mcp_case(stock, ("-r", registry, "--advice-policies", fixtures / "policies", *extra))
+        references.append(reference)
         candidate = project(content, data, json.dumps(request), "mcpExactAdviceReport")
         assert candidate == reference["findings_only"], (candidate, reference)
+        plan = project(content, data, None, "mcpExactAdvicePlan", startup=True)
+        assert plan["ready"] is True and "custom.pass" not in plan["by_key"]
+        assert compact_from_plan(plan, request) == candidate
         typed = project(content, data, json.dumps(request), "mcpExactAdviceEvidence")
         expected = []
         for row in reference["full"]:
@@ -197,6 +269,64 @@ with TemporaryDirectory(prefix="weaver-mcp-exact-advice-") as tmp:
         ('{"attributes":["custom.sentinel"]}', request),
     ):
         project(content, data, json.dumps(incoming), "mcpExactAdviceReport", negative=True)
+        if data != no_data:
+            project(content, data, None, "mcpExactAdvicePlan", negative=True, startup=True)
+        else:
+            try:
+                compact_from_plan(plan, incoming)
+                raise AssertionError("unsupported request passed the transport adapter")
+            except ValueError:
+                pass
+    if cli := os.getenv("WEAVER_CLI"):
+        candidate = oracle["executable"](cli)
+        path_bin = work / "host-bin"
+        path_bin.mkdir()
+        cue_wrapper = path_bin / "cue"
+        cue_wrapper.write_text('#!/bin/sh\nprintf "cue\\n" >>"$CUE_CALLS"\nexec "$REAL_CUE" "$@"\n')
+        cue_wrapper.chmod(0o700)
+        log = work / "cue_calls.txt"
+        env = dict(os.environ, PATH=str(path_bin) + os.pathsep + os.environ["PATH"],
+                   REAL_CUE=str(cue), CUE_CALLS=str(log))
+        for i, reference in enumerate(references):
+            spec = work / f"startup-{i}.cue"
+            spec.write_bytes(snapshot.read_bytes())
+            policy = work / f"startup-policy-{i}.cue"
+            policy.write_text(content)
+            optional = work / f"startup-data-{i}.json"
+            optional.write_text(denylist)
+            started = []
+            def invalidate_originals():
+                started.append(log.read_bytes())
+                spec.write_text("not a valid CUE file now")
+                policy.write_text("not a valid CUE file now")
+                optional.write_text("invalid JSON")
+            result = mcp_case(candidate, ("--cue-file", spec, "--cue-advice-policy-file", policy,
+                              *(("--cue-advice-data-file", optional) if i else ())),
+                              env=env, native=invalidate_originals)
+            assert result["findings_only"] == reference["findings_only"]
+            assert log.read_bytes() == started[0], "CUE called after opening the listener"
+
+        opts = ("--cue-file", snapshot, "--cue-advice-policy-file")
+        unusable = work / "unusable.cue"
+        unusable.write_text(content + '\nregistry: {}\n')
+        only_policy = work / "valid.cue"
+        only_policy.write_text(content)
+        alias = work / "symlink.cue"
+        alias.symlink_to(only_policy)
+        duplicate = work / "duplicate.json"
+        duplicate.write_text('{"attributes":[],"attributes":["custom.blocked"]}')
+        for bad_flags in (
+            (*opts, unusable),
+            (*opts, alias),
+            ("--cue-advice-policy-file", only_policy),
+            ("--cue-file", snapshot, "--cue-advice-data-file", duplicate),
+            (*opts, only_policy, "--cue-advice-data-file", duplicate),
+            (*opts, only_policy, "--advice-policies", fixtures / "policies"),
+            (*opts, only_policy, "--advice-data", fixtures / "data/denylist.json"),
+        ):
+            rejected = subprocess.run([candidate, "--quiet", "--config", config, "registry", "mcp", *bad_flags],
+                                      cwd=work, env=env, input=b"", capture_output=True, timeout=15)
+            assert rejected.returncode != 0 and not rejected.stdout, rejected
     assert hashlib.sha256(snapshot.read_bytes()).hexdigest() == fixed_digest
     assert occupied.read_bytes() == sentinel
     assert (occupied.stat().st_ino, occupied.stat().st_mtime_ns) == saved

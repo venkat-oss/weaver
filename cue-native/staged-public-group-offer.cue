@@ -103,43 +103,69 @@ let directOffers = {
 		}
 	}
 }
-let candidates = [for via in proved.direct if directOffers[via].eligible {via}]
+
+// Only the already checked artifact reader supplies the fact table.
+// A closed direct admission separates lookup from a witnessed exact
+// owner. No locator in the authored root is asked to load a package.
+#StagedClosedDirectOffer: {
+	graph: #SelectedDependencyGraph
+	key:   #DependencySymbolKey
+	eligible_by_direct: [#DependencyGraphURL]: bool
+	let lookup = key
+	let observed = graph
+	let directIDs = list.SortStrings(observed.direct)
+	let offeredIDs = list.SortStrings([for url, _ in eligible_by_direct {url}])
+	let candidates = [for url in observed.direct if eligible_by_direct[url] {url}]
+	result: {
+		if directIDs != offeredIDs {
+			error("staged direct offer facts must cover every exact declared pin")
+		}
+		if len(candidates) != 1 {
+			error("staged symbol requires one eligible exact direct offer: \(lookup.id)")
+		}
+		if len(candidates) == 1 {
+			let provider = candidates[0]
+			let checked = (#BindDependencySymbol & {
+				graph: observed
+				key:   lookup
+				input: [{via: provider, original_owner: provider}]
+			}).binding
+			if checked.selected_owner != provider {
+				error("staged direct offer cannot fall back to a non-selected owner")
+			}
+			if observed.observed[provider] != [] {
+				error("staged direct offer requires witnessed closed provider headers")
+			}
+			binding: checked
+		}
+	}
+}
 
 stagedPublicGroupProof: {
 	if proved.root_schema_url != authoredRoot.schema_url || proved.direct != declared {
 		error("staged group root does not match declared manifest identity and order")
 	}
-	if len(candidates) != 1 {error("staged public group requires one eligible exact direct offer: \(authoredID)")}
-	if len(candidates) == 1 {
-		let provider = candidates[0]
-		let checkedBinding = (#BindDependencySymbol & {
-			graph: selectedGraph
-			key:   groupKey
-			input: [{via: provider, original_owner: provider}]
-		}).binding
-		if checkedBinding.selected_owner != provider {
-			error("staged public group cannot fall back to a non-selected owner")
-		}
-		if proved.observed[provider] != [] {
-			error("staged public group requires witnessed closed provider headers")
-		}
-		binding: checkedBinding
-		snapshot: (#ReadStagedPublicGroup & {
-			key:      groupKey
-			owner:    provider
-			document: _stagedPayloadPackages[provider]
-		}).result
+	let plan = #StagedClosedDirectOffer & {
 		graph: selectedGraph
+		key:   groupKey
+		eligible_by_direct: {for url, fact in directOffers {(url): fact.eligible}}
 	}
+	binding: plan.result.binding
+	let selectedOwner = plan.result.binding.selected_owner
+	snapshot: (#ReadStagedPublicGroup & {
+		key:      groupKey
+		owner:    selectedOwner
+		document: _stagedPayloadPackages[selectedOwner]
+	}).result
+	graph: selectedGraph
 }
-
 
 // Internal typed seed only. Export as concrete data before letting the
 // usual publisher unify with the canonical resolved group model.
 stagedPublicGroupSeed: {
 	let snapshot = stagedPublicGroupProof.snapshot
 	verified: #VerifiedStagedPublicGroupImport & {
-		graph: stagedPublicGroupProof.graph
+		graph:   stagedPublicGroupProof.graph
 		binding: stagedPublicGroupProof.binding
 		payload: {
 			snapshot.header
@@ -150,7 +176,7 @@ stagedPublicGroupSeed: {
 	}
 	publication: {
 		schema_url: authoredRoot.schema_url
-		stability: *"development" | #V2SignalStability
+		stability:  *"development" | #V2SignalStability
 		for field, val in authoredRoot if field == "description" || field == "stability" {(field): val}
 	}
 }

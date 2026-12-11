@@ -6600,6 +6600,7 @@ version = "0.29.0"
 dependencies = [
  "log",
  "miette",
+ "regex",
  "rmcp",
  "schemars",
  "serde",

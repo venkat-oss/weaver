@@ -153,7 +153,7 @@ pub(super) fn staged_publication_snapshot(
     request: &Path,
     kind: StagedPublicationKind,
     policy: Option<&Path>,
-    package_projections: &[(&str, &str)],
+    resolved_registry_uri: &str,
 ) -> Result<(CueRegistry, DiagnosticMessages), DiagnosticMessages> {
     if !fs::symlink_metadata(request).map_err(cue_error)?.is_file() {
         return Err(cue_error(
@@ -185,11 +185,6 @@ pub(super) fn staged_publication_snapshot(
         ),
     };
     let relay_selectors = matches!(kind, StagedPublicationKind::BaseSelectors);
-    if relay_selectors && !matches!(authored.providers.len(), 2 | 5) {
-        return Err(cue_error(
-            "expected providers to be an array of length 2 or 5",
-        ));
-    }
     if !relay_selectors && authored.providers.len() != count {
         return Err(cue_error(format!(
             "expected providers to be an array of length {count}"
@@ -199,11 +194,35 @@ pub(super) fn staged_publication_snapshot(
     let stage = tempfile::tempdir().map_err(cue_error)?;
     let mut artifacts = Artifacts::new(base, stage.path());
     artifacts.load(&authored.root_manifest, &format!("{root_label}Manifest"))?;
-    artifacts.load(
+    let source = artifacts.load_decoded(
         &authored.root_definition,
         &format!("{root_label}Definition"),
     )?;
+    // Presence commits this request to the closed group grammar, even
+    // when the field is malformed. Never retry another publication lane.
+    let direct_group = relay_selectors
+        && source
+            .get("imports")
+            .and_then(|imports| imports.get("attribute_groups"))
+            .is_some();
+    if direct_group {
+        if policy.is_some() {
+            return Err(cue_error("staged public group requires policy skipping"));
+        }
+        if !(1..=16).contains(&authored.providers.len()) {
+            return Err(cue_error(
+                "staged public group accepts 1 to 16 exact artifact pairs",
+            ));
+        }
+    } else if relay_selectors && !matches!(authored.providers.len(), 2 | 5) {
+        return Err(cue_error(
+            "expected providers to be an array of length 2 or 5",
+        ));
+    }
     artifacts.load_providers(&authored.providers, "")?;
+    if direct_group {
+        return staged_public_group_snapshot(&mut artifacts, resolved_registry_uri);
+    }
     let needs_span_owner = matches!(
         kind,
         StagedPublicationKind::Span | StagedPublicationKind::Paired
@@ -262,8 +281,12 @@ pub(super) fn staged_publication_snapshot(
     let canonical = format!(
         "package registry\n_stagedPublication: {seed}\npublication: _stagedPublication.publication\n{canonical_fields}\n"
     );
-    let mut projections = package_projections.to_vec();
-    projections.push(("verified_staged_seed.cue", &canonical));
+    let uri = super::package::publication_uri(resolved_registry_uri)?;
+    let projections = [
+        super::package::PACKAGE_PROJECTION,
+        ("publication_uri.cue", &uri),
+        ("verified_staged_seed.cue", &canonical),
+    ];
     let snapshot = if let Some(path) = policy {
         let policy_data = staged_policy_data(&artifacts, path)?;
         let mut snapshot = CueRegistry::snapshot_offline(&[], Some(&policy_data), &projections)?;
@@ -273,6 +296,62 @@ pub(super) fn staged_publication_snapshot(
         CueRegistry::snapshot(&[], None, &projections)?
     };
     Ok((snapshot, warnings))
+}
+
+pub(super) const AUTHORED_V2_SOURCE: (&str, &str) = (
+    "import_v2.cue",
+    include_str!("../../cue-native/import-v2.cue"),
+);
+
+/// Process-private capability. Only this module can construct it, after
+/// verified import of the exact independently supplied artifact bytes.
+pub(super) struct VerifiedPublicGroupSeed(String);
+
+impl VerifiedPublicGroupSeed {
+    pub(super) fn as_json(&self) -> &str {
+        &self.0
+    }
+}
+
+fn staged_public_group_snapshot(
+    artifacts: &mut Artifacts<'_>,
+    resolved_registry_uri: &str,
+) -> Result<(CueRegistry, DiagnosticMessages), DiagnosticMessages> {
+    artifacts.attach_contracts(
+        std::iter::once(REGISTRY_CONTRACT)
+            .chain(STAGED_CONTRACTS)
+            .chain([
+                AUTHORED_V2_SOURCE,
+                (
+                    "staged_public_group_offer.cue",
+                    include_str!("../../cue-native/staged-public-group-offer.cue"),
+                ),
+                (
+                    "staged_authored_direct_group.cue",
+                    include_str!("../../cue-native/staged-authored-direct-group.cue"),
+                ),
+                (
+                    "staged_public_group_host.cue",
+                    include_str!("../../cue-native/staged-public-group-host.cue"),
+                ),
+            ]),
+    )?;
+    let seed = artifacts.run(
+        Command::new("cue")
+            .args([
+                "export",
+                "-e",
+                "stagedAuthoredDirectGroupSeed",
+                "--out",
+                "json",
+            ])
+            .args(&artifacts.inputs),
+        "could not verify authored staged public group",
+    )?;
+    let verified = VerifiedPublicGroupSeed(String::from_utf8(seed).map_err(cue_error)?);
+    let snapshot =
+        CueRegistry::snapshot_verified_staged_public_group(&verified, resolved_registry_uri)?;
+    Ok((snapshot, DiagnosticMessages::empty()))
 }
 
 #[derive(Deserialize)]
@@ -367,6 +446,14 @@ impl<'a> Artifacts<'a> {
     }
 
     fn load(&mut self, requested: &Path, name: &str) -> Result<(), DiagnosticMessages> {
+        self.load_decoded(requested, name).map(|_| ())
+    }
+
+    fn load_decoded(
+        &mut self,
+        requested: &Path,
+        name: &str,
+    ) -> Result<serde_json::Value, DiagnosticMessages> {
         let mut path = self.base.to_path_buf();
         let mut components = requested.components().peekable();
         while let Some(component) = components.next() {
@@ -398,7 +485,7 @@ impl<'a> Artifacts<'a> {
             .map_err(|err| cue_error(format!("could not read {}: {err}", path.display())))?;
         // Reject ambiguous YAML before CUE import, but preserve all original
         // bytes (including exact integers) as the source of witness values.
-        let _ = strict_yaml_preflight(&bytes)
+        let decoded = strict_yaml_preflight(&bytes)
             .map_err(|err| cue_error(format!("invalid YAML artifact {}: {err}", path.display())))?;
         if let Some(digests) = &mut self.exact_digests {
             let _ = digests.insert(name.to_owned(), format!("{:x}", Sha256::digest(&bytes)));
@@ -411,7 +498,7 @@ impl<'a> Artifacts<'a> {
             &format!("could not import {}", path.display()),
         )?;
         self.inputs.push(output);
-        Ok(())
+        Ok(decoded)
     }
 
     /// Complete carrier evidence for event reports, before stdout is touched.

@@ -6,6 +6,8 @@
 //! (Model Context Protocol) server exposing the semantic conventions registry
 //! to LLMs.
 
+mod exact;
+
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -42,6 +44,14 @@ pub struct RegistryMcpArgs {
     #[arg(long, conflicts_with = "registry")]
     #[config]
     pub cue_file: Option<Vec<PathBuf>>,
+
+    /// Explicit bounded native MCP advice from a standalone local CUE file.
+    #[arg(long)]
+    cue_advice_policy_file: Option<PathBuf>,
+
+    /// Optional exact-key JSON denylist for bounded native MCP advice.
+    #[arg(long, requires = "cue_advice_policy_file")]
+    cue_advice_data_file: Option<PathBuf>,
 
     /// Diagnostic arguments.
     #[command(flatten)]
@@ -111,6 +121,11 @@ pub(crate) fn command(
     vdir_loader: &VirtualDirectoryLoader,
 ) -> Result<ExitDirectives, DiagnosticMessages> {
     let mut cmd_config = load_config(args, cfg)?;
+    if args.cue_advice_policy_file.is_some() && args.cue_file.is_none() {
+        return Err(cue_error(
+            "bounded CUE MCP advice requires explicit --cue-file",
+        ));
+    }
     // The legacy server advertises a live_check tool that initializes Rego per
     // request. Refuse the whole legacy mode instead of deferring a broken tool
     // to its first request. Read-only CUE MCP explicitly omits that tool.
@@ -155,6 +170,21 @@ pub(crate) fn command(
         }
         if args.diagnostic.to_effective(cfg).diagnostic_stdout {
             return Err(cue_error("CUE MCP requires diagnostics on stderr"));
+        }
+        if let Some(policy) = args.cue_advice_policy_file.as_deref() {
+            let exact::ExactRegistry {
+                registry,
+                plan,
+                warnings,
+            } = exact::load(files, policy, args.cue_advice_data_file.as_deref())?;
+            let source = registry.schema_url.to_string();
+            let service = WeaverMcpService::new(source, registry, ServerConfig::default())
+                .with_cue_advice(plan);
+            weaver_mcp::run(service).map_err(DiagnosticMessages::from_error)?;
+            return Ok(ExitDirectives {
+                exit_code: 0,
+                warnings,
+            });
         }
         let (wire, warnings) = load_dependency_free_package(files, None, "MCP")?;
         let registry = forge_dependency_free_package(wire)?;

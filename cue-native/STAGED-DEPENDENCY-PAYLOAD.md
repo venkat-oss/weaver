@@ -74,3 +74,23 @@ bytes. The request names exact base metrics and spans, not wildcards or
 refinement IDs. The adapter writes no package files and prints no JSON on
 failure. It verifies graph/payload consistency rather than authenticating the
 publisher; the caller is responsible for obtaining trusted artifacts.
+
+## Package an exact direct public attribute group
+
+For a bounded V2 authored definition that imports one exact public attribute
+group, use the existing staged selectors package route:
+
+```sh
+weaver registry package --v2 --skip-policies \
+    --staged-base-selectors-request request.json \
+    --resolved-registry-uri resolved.yaml -o ./package
+```
+
+The request has `root_manifest`, `root_definition`, and the same
+`providers` artifact pairs as above, not a `symbols` list. The root
+definition names the group under `imports.attribute_groups`. One unambiguous
+direct provider must supply the complete ordered group. A locally authored
+attribute of the same name remains local; the group retains its provider's
+binding. Group wildcards, group re-exports, mixed selector kinds, and policy
+evaluation are outside this route. Invalid or ambiguous input does not write
+an output directory, and an existing destination is not overwritten.

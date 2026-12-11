@@ -635,6 +635,8 @@ The server communicates over stdio using JSON-RPC.
   Possible values: `true`, `false`
 
 * `--cue-file <CUE_FILE>` — Standalone local CUE registry source for read-only browsing (repeat for multiple files)
+* `--cue-advice-policy-file <CUE_ADVICE_POLICY_FILE>` — Explicit bounded native MCP advice from a standalone local CUE file
+* `--cue-advice-data-file <CUE_ADVICE_DATA_FILE>` — Optional exact-key JSON denylist for bounded native MCP advice
 * `--diagnostic-format <DIAGNOSTIC_FORMAT>` — Format used to render the diagnostic messages. Predefined formats are: ansi, json, gh_workflow_command. [default: ansi]
 * `--diagnostic-template <DIAGNOSTIC_TEMPLATE>` — Path to the directory where the diagnostic templates are located. [default: diagnostic_templates]
 * `--diagnostic-stdout <DIAGNOSTIC_STDOUT>` — Send the output to stdout instead of stderr. [default: false]
@@ -709,7 +711,7 @@ Packages a semantic convention registry into a self-contained artifact.
 * `--staged-metric-request <STAGED_METRIC_REQUEST>` — Publish one exact transitive metric from a local authored JSON request. Requires V2, CUE on PATH, and either policy skipping or --cue-policy-file
 * `--staged-span-request <STAGED_SPAN_REQUEST>` — Publish one exact span from a local authored staged dependency diamond. Requires V2, CUE on PATH, and either policy skipping or --cue-policy-file
 * `--staged-paired-request <STAGED_PAIRED_REQUEST>` — Publish one exact metric and span from a local authored staged diamond. Requires V2, CUE on PATH, and either policy skipping or --cue-policy-file
-* `--staged-base-selectors-request <STAGED_BASE_SELECTORS_REQUEST>` — Publish bounded metric and span selectors from exact local staged packages. Accepts two direct leaves or a five-provider relay. Requires V2, CUE on PATH, and an explicit policy skip
+* `--staged-base-selectors-request <STAGED_BASE_SELECTORS_REQUEST>` — Publish bounded selectors or an exact public group from local staged packages. Requires V2, CUE on PATH, and policy skipping
 * `--cue-policy-file <CUE_POLICY_FILE>` — Standalone CUE package policy. Cannot be combined with Rego policies or policy skipping
 * `-p`, `--policy <POLICIES>` — Optional list of policy files or directories to check against the files of the semantic convention registry.  If a directory is provided all `.rego` files in the directory will be loaded
 * `--skip-policies <SKIP_POLICIES>` — Skip the policy checks. A bare `--skip-policies` means `true`; use the `=` form (e.g. `--skip-policies=false`) to override a `.weaver.toml` value from the CLI. [default: false]
