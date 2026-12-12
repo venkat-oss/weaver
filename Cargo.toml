@@ -103,6 +103,8 @@ lru = "0.18.0"
 default = ["crypto-ring", "legacy-jinja", "legacy-jq", "legacy-rego"]
 # Select a crypto provider separately when disabling default features.
 legacy-compat = ["legacy-jinja", "legacy-jq", "legacy-rego"]
+# Separate native GNU amd64 installation profile; not in default features.
+paired-local-v2-stats = ["legacy-compat"]
 legacy-rego = ["weaver_checker/rego", "weaver_live_check/legacy-rego", "weaver_mcp/legacy-rego"]
 legacy-jinja = ["weaver_forge/jinja"]
 legacy-jq = ["weaver_forge/jq"]

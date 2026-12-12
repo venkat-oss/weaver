@@ -13,6 +13,7 @@ import platform
 import re
 import shutil
 import struct
+import subprocess
 import tarfile
 from tempfile import TemporaryDirectory
 
@@ -35,6 +36,20 @@ fi
 PATH="$pair/libexec${PATH:+:$PATH}"
 export PATH
 exec "$pair/libexec/weaver" "$@"
+"""
+
+
+PAIRED_STATS_PROFILE = "paired-local-v2-stats"
+PAIRED_STATS_ELF = "weaver-paired-local-v2-stats"
+PAIRED_STATS_PROBE = "--internal-probe-paired-local-v2-stats"
+PAIRED_STATS_LAUNCHER = b"""#!/bin/sh
+set -eu
+case "$0" in
+    */*) ;;
+    *) printf '%s\\n' 'Invoke the Weaver launcher by its installed path or PATH entry.' >&2; exit 126 ;;
+esac
+pair=$(CDPATH='' cd "${0%/*}" && pwd -P)
+exec "$pair/libexec/weaver-paired-local-v2-stats" "$@"
 """
 
 
@@ -120,6 +135,9 @@ def publish(staged, destination):
 
 def install(args):
     host_arch, machine, cue_archive_digest = TARGETS[args.target]
+    paired_stats = args.profile == PAIRED_STATS_PROFILE
+    if paired_stats and (args.target != "amd64" or args.stage_static_musl):
+        raise ValueError("paired-local-v2-stats requires a GNU Linux amd64 installation")
     if platform.system() != "Linux":
         raise ValueError("staging requires a Linux host for atomic no-replace publication")
     if not args.stage_static_musl and platform.machine() != host_arch:
@@ -137,7 +155,8 @@ def install(args):
         staged = scratch / "pair"
         libexec = staged / "libexec"
         libexec.mkdir(parents=True)
-        weaver, cue = libexec / "weaver", libexec / "cue"
+        weaver = libexec / (PAIRED_STATS_ELF if paired_stats else "weaver")
+        cue = libexec / "cue"
         shutil.copyfile(args.weaver, weaver)
         if digest(weaver) != args.weaver_sha256:
             raise ValueError("Weaver SHA-256 mismatch")
@@ -157,9 +176,16 @@ def install(args):
                     raise ValueError("Weaver license file is empty")
         verify_elf(cue, machine, static=args.stage_static_musl)
         launcher = staged / "weaver"
-        launcher.write_bytes(LAUNCHER)
+        launcher.write_bytes(PAIRED_STATS_LAUNCHER if paired_stats else LAUNCHER)
         for executable in (launcher, weaver, cue):
             executable.chmod(0o755)
+        if paired_stats:
+            probe = subprocess.run(
+                [weaver, PAIRED_STATS_PROBE], cwd=scratch, env={},
+                stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False,
+            )
+            if probe.returncode or probe.stderr or probe.stdout != b"weaver-paired-local-v2-stats/v1\n":
+                raise ValueError("Weaver executable does not support the requested paired-local-v2-stats profile")
         # Record exactly which bytes were installed. This is not a signature.
         receipt = {
             "format": "weaver-linux-pair/v1",
@@ -170,6 +196,8 @@ def install(args):
             "weaverSha256": args.weaver_sha256,
             "launcherSha256": digest(launcher),
         }
+        if paired_stats:
+            receipt["installationProfile"] = "paired-local-v2-stats/v1"
         if args.stage_static_musl:
             receipt["format"] = "weaver-static-linux-pair/v1"
             receipt["weaverElf"] = "static-no-interp-or-needed"
@@ -188,6 +216,7 @@ def main():
     parser.add_argument("--weaver", required=True, type=Path, help="trusted candidate ELF (not an archive)")
     parser.add_argument("--weaver-sha256", required=True, help="expected digest from your trusted build record")
     parser.add_argument("--cue-archive", required=True, type=Path, help=f"CUE {CUE_RELEASE} Linux release tar.gz")
+    parser.add_argument("--profile", choices=(PAIRED_STATS_PROFILE,), help="opt into a dedicated installed profile")
     parser.add_argument("--stage-static-musl", action="store_true",
                         help="stage a static Linux artifact for the given target, without executing it")
     parser.add_argument("--weaver-license", type=Path, help="license shipped with the Weaver executable")
@@ -199,7 +228,7 @@ def main():
         parser.error("--stage-static-musl and --weaver-license must be supplied together")
     try:
         install(args)
-    except (OSError, ValueError, tarfile.TarError) as error:
+    except (OSError, ValueError, tarfile.TarError, subprocess.SubprocessError) as error:
         parser.exit(1, f"Weaver installation failed: {error}\n")
 
 

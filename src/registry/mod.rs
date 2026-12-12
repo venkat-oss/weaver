@@ -483,12 +483,15 @@ pub fn semconv_registry(
     command: &RegistryCommand,
     cfg: Option<&weaver_config::WeaverConfig>,
     vdir_loader: &VirtualDirectoryLoader,
+    allow_paired_stats: bool,
 ) -> CmdResult {
     let diagnostic = command.command.diagnostic_args().to_effective(cfg);
     let result = match &command.command {
         RegistrySubCommand::Check(args) => check::command(args, cfg, vdir_loader),
         RegistrySubCommand::Generate(args) => generate::command(args, cfg, vdir_loader),
-        RegistrySubCommand::Stats(args) => stats::command(args, cfg, vdir_loader),
+        RegistrySubCommand::Stats(args) => {
+            stats::command(args, cfg, vdir_loader, allow_paired_stats)
+        }
         RegistrySubCommand::Resolve(args) => resolve::command(args, cfg, vdir_loader),
         RegistrySubCommand::Search(args) => search::command(args, cfg, vdir_loader),
         RegistrySubCommand::UpdateMarkdown(args) => {

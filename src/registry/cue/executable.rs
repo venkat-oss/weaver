@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! A command factory, shared by intake and snapshot stages. Only the
-//! opt-in Linux pilot test constructs an immutable executable in this draft.
+//! explicitly qualified Linux pilot or its opt-in test binds an executable.
 
 use std::process::Command;
 
 #[derive(Clone)]
 pub(in crate::registry) enum CueExecutable {
     Ambient,
-    #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(
+        any(test, all(feature = "paired-local-v2-stats", target_env = "gnu")),
+        target_os = "linux",
+        target_arch = "x86_64"
+    ))]
     Bound(std::sync::Arc<BoundCue>),
 }
 
@@ -16,9 +20,14 @@ impl CueExecutable {
     pub(in crate::registry) fn command(&self, subcommand: &str) -> Command {
         let mut command = match self {
             Self::Ambient => Command::new("cue"),
-            #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+            #[cfg(all(
+                any(test, all(feature = "paired-local-v2-stats", target_env = "gnu")),
+                target_os = "linux",
+                target_arch = "x86_64"
+            ))]
             Self::Bound(bound) => {
                 use std::os::fd::AsRawFd;
+                #[cfg(test)]
                 bound
                     .trace
                     .lock()
@@ -34,16 +43,28 @@ impl CueExecutable {
     pub(in crate::registry) fn is_bound(&self) -> bool {
         match self {
             Self::Ambient => false,
-            #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+            #[cfg(all(
+                any(test, all(feature = "paired-local-v2-stats", target_env = "gnu")),
+                target_os = "linux",
+                target_arch = "x86_64"
+            ))]
             Self::Bound(_) => true,
         }
     }
 }
 
-#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(
+    any(test, all(feature = "paired-local-v2-stats", target_env = "gnu")),
+    target_os = "linux",
+    target_arch = "x86_64"
+))]
 pub(in crate::registry) use bound::BoundCue;
 
-#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(
+    any(test, all(feature = "paired-local-v2-stats", target_env = "gnu")),
+    target_os = "linux",
+    target_arch = "x86_64"
+))]
 mod bound {
     use super::CueExecutable;
     use rustix::fs::{
@@ -54,20 +75,22 @@ mod bound {
     use std::fs::File;
     use std::io::{self, Read, Seek, SeekFrom};
     use std::path::Path;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
+    #[cfg(test)]
+    use std::sync::Mutex;
 
     const PIN: &str = "b1e73b13d87ed1812de7626108324600f478b9b862bc926f9a360ffd01d19297";
     const MAX_BYTES: u64 = 32 * 1024 * 1024;
 
     pub(in crate::registry) struct BoundCue {
         pub(super) file: File,
+        #[cfg(test)]
         pub(super) trace: Mutex<Vec<String>>,
     }
 
     impl CueExecutable {
-        // The pilot fixture supplies its actual installed executable path.
-        // A production profile would obtain this from current_exe(), not the
-        // environment, arguments, PATH, or receipt.
+        // The profile supplies its real current_exe(), never a user-selected
+        // program, PATH entry, or a receipt claim.
         pub(in crate::registry) fn bind_sibling(weaver: &Path) -> io::Result<Self> {
             let parent = weaver
                 .parent()
@@ -118,10 +141,12 @@ mod bound {
             }
             Ok(Self::Bound(Arc::new(BoundCue {
                 file,
+                #[cfg(test)]
                 trace: Mutex::new(Vec::new()),
             })))
         }
 
+        #[cfg(test)]
         pub(in crate::registry) fn launch_trace(&self) -> Vec<String> {
             match self {
                 Self::Ambient => panic!("a bound CUE test runner was required"),

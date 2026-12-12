@@ -140,6 +140,7 @@ const CUE_LOCAL_SCHEMA_URL_TEXT: &str = "cue-local-schema-url-text";
 const CUE_LOCAL_FLAT_FILES: &str = "cue-local-flat-files";
 const CUE_LOCAL_ATTRIBUTE_TREE: &str = "cue-local-attribute-tree";
 const CUE_LOCAL_METRIC_TREE: &str = "cue-local-metric-tree";
+const CUE_LOCAL_ENTITY_IDENTITY: &str = "cue-local-entity-identity";
 
 pub(crate) fn cue_otel_event_projections() -> Vec<(&'static str, &'static str)> {
     // The shared table/title helpers live with the span body. Do not add span
@@ -754,7 +755,11 @@ generatorAttributeNames: _groupedAttributeKeys
     clippy::create_dir,
     reason = "reserve a new directory without clobbering"
 )]
-fn publish_schema_url_text(output: &Path, text: &str) -> Result<(), DiagnosticMessages> {
+fn publish_single_text(
+    output: &Path,
+    filename: &str,
+    text: &str,
+) -> Result<(), DiagnosticMessages> {
     let write_error = |path: &Path, error: std::io::Error| Error::OutputWrite {
         path: path.to_path_buf(),
         error: error.to_string(),
@@ -769,13 +774,38 @@ fn publish_schema_url_text(output: &Path, text: &str) -> Result<(), DiagnosticMe
         .write_all(text.as_bytes())
         .map_err(|e| write_error(output, e))?;
     fs::create_dir(output).map_err(|e| write_error(output, e))?;
-    let artifact = output.join("mode.txt");
+    let artifact = output.join(filename);
     if let Err(error) = staged.persist_noclobber(&artifact) {
         let _ = fs::remove_dir(output);
         return Err(write_error(&artifact, error.error).into());
     }
     log_success(format!("Generated {}", artifact.display()));
     Ok(())
+}
+
+fn publish_schema_url_text(output: &Path, text: &str) -> Result<(), DiagnosticMessages> {
+    publish_single_text(output, "mode.txt", text)
+}
+
+fn generate_cue_local_entity_identity(
+    files: &[PathBuf],
+    output: &Path,
+) -> Result<ExitDirectives, DiagnosticMessages> {
+    let cue = CueRegistry::snapshot_offline(
+        files,
+        None,
+        &[(
+            "local_entity_identity.cue",
+            include_str!("../../cue-native/local-entity-identity.cue"),
+        )],
+    )?;
+    let warnings = cue.validate()?;
+    let text: String = cue.export("localEntityIdentity.text")?;
+    publish_single_text(output, "entity_identity.txt", &text)?;
+    Ok(ExitDirectives {
+        exit_code: 0,
+        warnings,
+    })
 }
 
 mod flat;
@@ -974,6 +1004,48 @@ pub(crate) fn command(
 ) -> Result<ExitDirectives, DiagnosticMessages> {
     let cmd_config = load_config(args, cfg)?;
     let config = &cmd_config.config;
+    if config.target == CUE_LOCAL_ENTITY_IDENTITY {
+        // This stock-shaped report is deliberately an explicit local lane,
+        // never a fallback or a replacement for a matching Forge target.
+        let (Some(files), Some(output)) = (&args.cue_file, &args.output) else {
+            return Err(cue_error(
+                "cue-local-entity-identity requires explicit --cue-file and an output directory",
+            ));
+        };
+        if args.target.as_deref() != Some(CUE_LOCAL_ENTITY_IDENTITY)
+            || args.registry.v2 != Some(true)
+            || args.policy.skip_policies != Some(true)
+            || cfg.is_some()
+            || args.templates.is_some()
+            || args.template_config.is_some()
+            || args.param.is_some()
+            || args.params.is_some()
+            || args.future
+            || weaver_common::diagnostic::is_future_mode_enabled()
+            || args.registry.follow_symlinks.is_some()
+            || args.registry.include_unreferenced.is_some()
+            || args.policy.policies.is_some()
+            || args.policy.policy_timeout.is_some()
+            || args.policy.display_policy_coverage.is_some()
+            || args.cue_policy_file.is_some()
+            || args.diagnostic.diagnostic_template.is_some()
+            || args.diagnostic.diagnostic_stdout == Some(true)
+        {
+            return Err(cue_error(
+                "cue-local-entity-identity requires explicit --v2 and --skip-policies; it does not accept project config, templates, parameters, policies, or resolution overrides",
+            ));
+        }
+        guard_cue_registry(
+            files,
+            None,
+            cmd_config.registry.v2,
+            &cmd_config.policy,
+            &args.registry,
+            &args.policy,
+            cfg,
+        )?;
+        return generate_cue_local_entity_identity(files, output);
+    }
     let local_generator = match config.target.as_str() {
         CUE_LOCAL_ATTRIBUTES => Some(LocalGenerator::Attributes),
         CUE_LOCAL_CONDITIONAL_MARKDOWN => Some(LocalGenerator::ConditionalMarkdown),
@@ -1073,7 +1145,7 @@ pub(crate) fn command(
     }
     if config.cue_file.is_some() || config.cue_policy_file.is_some() {
         return Err(cue_error(
-            "CUE inputs require cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, cue-otel-event-markdown, cue-otel-entity-markdown, cue-otel-attribute-markdown, cue-otel-metric-markdown, cue-otel-signals-markdown, cue-grouped-attributes, cue-local-attributes, cue-local-conditional-markdown, cue-local-text-markdown, cue-local-schema-url-text, cue-local-flat-files, cue-local-attribute-tree, or cue-local-metric-tree",
+            "CUE inputs require cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, cue-otel-event-markdown, cue-otel-entity-markdown, cue-otel-attribute-markdown, cue-otel-metric-markdown, cue-otel-signals-markdown, cue-grouped-attributes, cue-local-attributes, cue-local-conditional-markdown, cue-local-text-markdown, cue-local-schema-url-text, cue-local-flat-files, cue-local-attribute-tree, cue-local-metric-tree, or cue-local-entity-identity",
         ));
     }
     if !cfg!(feature = "legacy-jinja") {

@@ -25,6 +25,13 @@ use crate::diagnostic::DEFAULT_DIAGNOSTIC_TEMPLATES;
 mod cli;
 mod crypto;
 mod diagnostic;
+#[cfg(all(
+    feature = "paired-local-v2-stats",
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+mod paired_local_stats;
 mod registry;
 mod serve;
 mod weaver;
@@ -116,6 +123,15 @@ impl CmdResult {
 }
 
 fn main() -> Result<(), String> {
+    #[cfg(all(
+        feature = "paired-local-v2-stats",
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    ))]
+    if paired_local_stats::capability_probe() {
+        return Ok(());
+    }
     // Reusable crates deliberately leave Rustls's process-wide crypto provider
     // unspecified. The CLI owns that decision, so install the provider selected
     // by its crypto-* feature before any HTTP or Git client can initialize.
@@ -196,7 +212,9 @@ fn run_command(cli: &Cli) -> ExitDirectives {
     }
     let vdir_loader = resolve_vdir_loader(cli, cfg);
     let cmd_result = match &cli.command {
-        Some(Commands::Registry(params)) => semconv_registry(params, cfg, &vdir_loader),
+        Some(Commands::Registry(params)) => {
+            semconv_registry(params, cfg, &vdir_loader, cli.quiet && cli.debug == 0)
+        }
         Some(Commands::Diagnostic(params)) => diagnostic::diagnostic(params),
         Some(Commands::Serve(params)) => serve::command(params, cfg, &vdir_loader),
         Some(Commands::Completion(completions)) => {

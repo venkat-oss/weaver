@@ -2,7 +2,9 @@
 
 package registry
 
-import "list"
+import (
+	"list"
+)
 
 // Keep source declarations in lists until their identities have been checked.
 // CUE unifies identical values at a field, but Weaver rejects duplicate source
@@ -29,6 +31,26 @@ import "list"
 	#PublicAttributeGroupFields
 	visibility!: "public"
 }
+
+// Kept at the V2 metric authoring boundary; other signal and V1
+// bindings continue to use the canonical #AttributeUseAnnotations.
+#TaggedV2MetricAttributeRef: {
+	ref:                string & !=""
+	requirement_level?: #Requirement
+	brief?:             string & !=""
+	note?:              string
+	examples?:          #Examples
+	annotations!: {
+		code_generation?: #CodeGenerationExclusion
+		value?: {unbounded_size?: bool}
+		privacy_sensitivity!: string
+	}
+}
+
+// Keep the existing direct-reference shape as the default. An authored
+// privacy tag rejects that closed arm and selects the assertion arm.
+#V2MetricEntries: [...(#GroupRef | *#GroupAttributeRef | #TaggedV2MetricAttributeRef)]
+
 #SourceMetric: {
 	annotations?: #MetricPolicyAnnotations
 	deprecated?:  #V2Deprecation
@@ -40,7 +62,7 @@ import "list"
 	brief:              string & !=""
 	note?:              string
 	requirement_level?: #SignalRequirement
-	attributes: *[] | #GroupEntries
+	attributes: *[] | #V2MetricEntries
 }
 
 #SourceSpanAttribute: {
@@ -149,9 +171,46 @@ _refKeys: {
 	}
 }
 #NeedsGroupEntries: {
-	input: #GroupEntries
+	input: #V2MetricEntries
 	value: len([for entry in input
 		if entry.ref_group != _|_ || entry.brief != _|_ || entry.requirement_level == _|_ {true}]) > 0
+}
+
+// The only qualified use-site tag is an explicitly authored assertion
+// equal to the exact local definition. A new value would require a new
+// stock wire catalog variant and ordered allocation; refuse it here.
+let localPrivacyDefinitions = {for attr in source.attributes {
+	(attr.key): [for field, annotations in attr if field == "annotations"
+		for key, value in annotations if key == "privacy_sensitivity" {value}]
+}}
+#LowerV2MetricEntries: {
+	input: #V2MetricEntries
+	let groups = [for entry in input for key, _ in entry if key == "ref_group" {true}]
+	value: #GroupEntries & [for entry in input {
+		let tags = [for field, annotations in entry if field == "annotations"
+			for key, value in annotations if key == "privacy_sensitivity" {value}]
+		if len(tags) == 0 {entry}
+		if len(tags) == 1 {
+			if len(groups) > 0 {
+				error("V2 metric privacy_sensitivity assertions require direct references without groups")
+			}
+			let owners = [for key, tag in localPrivacyDefinitions if key == entry.ref {tag}]
+			if len(owners) != 1 {
+				error("V2 metric privacy_sensitivity assertion needs an exact local definition")
+			}
+			if len(owners) == 1 && tags != owners[0] {
+				error("V2 metric privacy_sensitivity changes are outside the qualified stock wire catalog")
+			}
+
+			// This lowered binding is direct, not an unresolved group arm.
+			ref_group?: _|_
+			for k, v in entry if k != "annotations" {(k): v}
+			for k, annotations in entry if k == "annotations" {
+				let other = {for field, value in annotations if field != "privacy_sensitivity" {(field): value}}
+				if len(other) > 0 {annotations: other}
+			}
+		}
+	}]
 }
 _sourceMetricRefinementIDs: [for r in source.metric_refinements {r.id}] & list.UniqueItems()
 _sourceEntityRefinementIDs: [for r in source.entity_refinements {r.id}] & list.UniqueItems()
@@ -212,12 +271,28 @@ registry: {
 				for k, v in m if k == "deprecated" {(k): v}
 				for k, refs in m if k == "entity_associations" {(k): refs}
 				for key, value in m if key == "annotations" {(key): value}
-				let ordered = (#NeedsGroupEntries & {input: m.attributes}).value
-				if ordered {attribute_entries: m.attributes}
-				if !ordered {
-					attributes: {
-						for j, key in _refKeys["\(i)"] {
-							(key): {for field, val in m.attributes[j] if field != "ref" {(field): val}}
+				let usesPrivacy = len([for entry in m.attributes for k, annotations in entry
+					if k == "annotations" for key, _ in annotations if key == "privacy_sensitivity" {true}]) > 0
+				if !usesPrivacy {
+					let ordered = (#NeedsGroupEntries & {input: m.attributes}).value
+					if ordered {attribute_entries: m.attributes}
+					if !ordered {
+						attributes: {
+							for j, key in _refKeys["\(i)"] {
+								(key): {for field, val in m.attributes[j] if field != "ref" {(field): val}}
+							}
+						}
+					}
+				}
+				if usesPrivacy {
+					let entries = (#LowerV2MetricEntries & {input: m.attributes}).value
+					let ordered = (#NeedsGroupEntries & {input: m.attributes}).value
+					if ordered {attribute_entries: entries}
+					if !ordered {
+						attributes: {
+							for j, key in _refKeys["\(i)"] {
+								(key): {for field, val in entries[j] if field != "ref" {(field): val}}
+							}
 						}
 					}
 				}

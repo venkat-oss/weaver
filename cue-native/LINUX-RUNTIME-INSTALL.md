@@ -145,3 +145,27 @@ libraries. It does not qualify OCI images, Alpine, a musl build,
 cross-architecture execution, or the linked-engine feature set.
 To check a no-Jinja/jaq/Rego build, supply that separately qualified
 candidate and its exact digest instead of a default build.
+
+## Opt-in installed CUE stats pilot
+
+On GNU Linux amd64, build with `--features paired-local-v2-stats` and
+select `--profile paired-local-v2-stats` when installing the verified pair.
+The standard build and standard launcher are unchanged. The pilot launcher
+selects the pinned companion for one built-in workflow:
+
+```sh
+./installed-pair/weaver --quiet registry stats --v2 -r ./flat-local-registry --format json
+```
+
+This is a stdout-only workflow for a flat local V2 directory containing a
+manifest and YAML definitions, with no dependencies, policies, source
+overrides, matching template target, or unrelated directory entries. The
+pilot requires explicit `--quiet` without `--debug`; normal and debug runs
+retain the compatibility path and its progress output. Other unsupported
+CLI options also take the compatibility path. Once the CUE workflow is selected,
+an unsupported source or an unavailable pinned companion returns an error
+without a report; it does not retry through compatibility or ambient CUE.
+The pilot requires executable memfd support. Its existing explicit CUE
+flags still use CUE from PATH; use the standard paired launcher to supply
+its companion for those flags. This does not qualify other platforms or
+retire compatibility engines.

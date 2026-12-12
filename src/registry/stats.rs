@@ -170,11 +170,61 @@ fn render_legacy_text(
     Ok(())
 }
 
+#[cfg(all(
+    feature = "paired-local-v2-stats",
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+fn paired_local_v2_json_stats(
+    path: &Path,
+    installed: &Path,
+) -> Result<ExitDirectives, DiagnosticMessages> {
+    use crate::registry::cue::CueExecutable;
+
+    run_selected_paired_stats(
+        path,
+        || CueExecutable::bind_sibling(installed),
+        |report| io::stdout().lock().write_all(report),
+    )
+}
+
+#[cfg(all(
+    feature = "paired-local-v2-stats",
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+fn run_selected_paired_stats(
+    path: &Path,
+    bind: impl FnOnce() -> io::Result<crate::registry::cue::CueExecutable>,
+    publish: impl FnOnce(&[u8]) -> io::Result<()>,
+) -> Result<ExitDirectives, DiagnosticMessages> {
+    use crate::registry::cue_directory_check::snapshot_local_for_stats_with;
+
+    info!("Weaver Registry Stats");
+    info!("Computing stats for registry `{}`", path.display());
+    let executable =
+        bind().map_err(|error| cue_error(format!("could not bind paired CUE: {error}")))?;
+    let (snapshot, _warnings) =
+        snapshot_local_for_stats_with(path, &[STATS_PROJECTION], &executable)?;
+    let _ = snapshot.validate()?;
+    let bytes = snapshot.export_raw("statsStructured", "json")?;
+    publish(&bytes).map_err(cue_error)?;
+    // Stock drops nonfatal resolution warnings after successful stats
+    // rendering; the existing explicit CUE route still returns them.
+    Ok(ExitDirectives {
+        exit_code: 0,
+        warnings: None,
+    })
+}
+
 /// Compute stats on a semantic convention registry.
 pub(crate) fn command(
     args: &RegistryStatsArgs,
     cfg: Option<&WeaverConfig>,
     vdir_loader: &VirtualDirectoryLoader,
+    _allow_paired_stats: bool,
 ) -> Result<ExitDirectives, DiagnosticMessages> {
     let cmd_config = load_config(args, cfg)?;
     if args.cue_local_directory {
@@ -237,6 +287,49 @@ pub(crate) fn command(
             &cmd_config.config.format,
             cmd_config.config.output.as_deref(),
         );
+    }
+    // Preserve stock progress/debug output outside explicit quiet mode.
+    #[cfg(all(
+        feature = "paired-local-v2-stats",
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    ))]
+    if let (true, Some(VirtualDirectoryPath::LocalFolder { path })) =
+        (_allow_paired_stats, &args.registry.registry)
+    {
+        if args.registry.v2 == Some(true)
+            && args.format.as_deref() == Some("json")
+            && args.templates.is_none()
+            && cmd_config.config.output.is_none()
+            && cmd_config.config.templates == Path::new("stats_templates")
+            && !args.diagnostic.to_effective(cfg).diagnostic_stdout
+            && !cmd_config.registry.follow_symlinks
+            && !cmd_config.registry.include_unreferenced
+            && cmd_config.resolve.schema_url_overrides.is_empty()
+            && !weaver_common::diagnostic::is_future_mode_enabled()
+            && !cfg.is_some_and(|config| {
+                config.registry.path.is_some()
+                    || config.policy.skip == Some(false)
+                    || config.policy.paths.is_some()
+                    || config.policy.timeout.is_some()
+                    || config.policy.display_policy_coverage.is_some()
+                    || config.policy.finding_filters.is_some()
+            })
+            && DEFAULT_STATS_TEMPLATES.get_dir("json").is_none()
+        {
+            if let Some(installed) = crate::paired_local_stats::installed_executable() {
+                // Forge treats even a regular matching file as an override.
+                // Uncertain metadata, symlinks, and any matching entry keep
+                // the compatibility path. Do not invoke the renderer to probe.
+                let matching = cmd_config.config.templates.join("json");
+                if fs::symlink_metadata(matching)
+                    .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+                {
+                    return paired_local_v2_json_stats(Path::new(path), &installed);
+                }
+            }
+        }
     }
     #[cfg(feature = "legacy-jinja")]
     let embedded = Some(&DEFAULT_STATS_TEMPLATES);
@@ -347,6 +440,41 @@ pub(crate) fn command(
 #[cfg(test)]
 mod tests {
     use crate::registry::stats::RegistryStatsArgs;
+
+    #[cfg(all(
+        feature = "paired-local-v2-stats",
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    ))]
+    #[test]
+    fn selected_paired_stats_memfd_denial_is_fatal_before_stdout() {
+        use super::run_selected_paired_stats;
+        use std::io;
+        use std::path::Path;
+
+        // Deterministically model Linux rejecting executable memfd setup.
+        // Invoke the selected route's actual runner, without changing the
+        // kernel, environment, PATH, or production bind implementation.
+        let eperm = io::Error::from_raw_os_error(1);
+        let code = eperm.to_string();
+        let result = run_selected_paired_stats(
+            Path::new("source-is-not-opened-before-the-bind"),
+            || Err(eperm),
+            |_| panic!("a failed paired CUE bind must not emit stats stdout"),
+        );
+        match result {
+            Ok(_) => panic!("a failed paired CUE bind must not return success"),
+            Err(diagnostics) => {
+                assert!(diagnostics.has_error());
+                let rendered = serde_json::to_string(&diagnostics).expect("bind diagnostic");
+                assert!(
+                    rendered.contains("could not bind paired CUE") && rendered.contains(&code),
+                    "{rendered}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn test_config_cli_consistency() {

@@ -179,6 +179,81 @@ with TemporaryDirectory(prefix="weaver-v2-privacy-sensitivity-") as tmp:
     rejected = subprocess.run([cue, "export", here / "registry.cue", here / "import-v2.cue",
         bad_use, "-l", "source:", "-e", "registry"], timeout=20, capture_output=True)
     assert rejected.returncode != 0 and not rejected.stdout and b"privacy_sensitivity" in rejected.stderr
+    # An explicit tag equal to the local owner is the no-new-slot lane.
+    asserted = work / "asserted"
+    asserted.mkdir()
+    (asserted / "manifest.yaml").write_bytes((source / "manifest.yaml").read_bytes())
+    same_source = authored.replace(b'ref: lab.annotated, annotations: {}',
+        b'ref: lab.annotated, annotations: {privacy_sensitivity: PII}')
+    (asserted / "model.yaml").write_bytes(same_source)
+    same_modules = [here / "registry.cue", here / "import-v2.cue",
+                    asserted / "model.yaml", "-l", "source:"]
+    raw_same = json.loads(cue_export(*same_modules, "-e", "source"))
+    metric = next(m for m in raw_same["metrics"] if m["name"] == "lab.empty")
+    assert metric["attributes"][0]["annotations"] == {"privacy_sensitivity": "PII"}
+    same_canonical = work / "same.cue"
+    same_canonical.write_bytes(b"package registry\nregistry: " + cue_export(*same_modules, "-e", "registry"))
+    same_native = work / "same-native"
+    same_stock = work / "same-stock"
+    package_stock(asserted, same_stock)
+    subprocess.run([here / "package.sh", same_native, same_canonical, publication], check=True, timeout=25,
+                   env=dict(os.environ, CUE=str(cue)))
+    assert decode(same_stock) == decode(same_native) == decode(reference)
+
+    if engine_free := os.getenv("WEAVER_ENGINE_FREE_CLI"):
+        cli = Path(engine_free).resolve(strict=True)
+        def built_package(input_dir, target):
+            return subprocess.run([cli, "--quiet", "--config", cfg, "registry", "package",
+                "--v2", "-r", input_dir, "--diagnostic-format", "json",
+                "--resolved-registry-uri", "resolved.yaml", "-o", target],
+                cwd=work, capture_output=True, timeout=35)
+        cli_equal = work / "built-owner-equal"
+        ran = built_package(asserted, cli_equal)
+        assert ran.returncode == 0 and not ran.stdout, ran
+        assert decode(cli_equal) == decode(same_stock)
+        changed = work / "changed-tag"
+        changed.mkdir()
+        (changed / "manifest.yaml").write_bytes((source / "manifest.yaml").read_bytes())
+        (changed / "model.yaml").write_bytes(same_source.replace(
+            b'ref: lab.annotated, annotations: {privacy_sensitivity: PII}',
+            b'ref: lab.annotated, annotations: {privacy_sensitivity: "PII + PHI"}', 1))
+        built_refusal = work / "built-refusal"
+        rejected = built_package(changed, built_refusal)
+        assert rejected.returncode != 0 and not rejected.stdout and not built_refusal.exists(), rejected
+        assert b"qualified stock wire catalog" in rejected.stderr, rejected
+        print("Built raw V2 metric privacy: admitted owner-equal wire; distinct tag withheld without writes.")
+
+
+    for label, source_variant, base_variant in (
+        ("map", same_source.replace(b'{ref: lab.annotated, annotations: {privacy_sensitivity: PII}}',
+            b'{ref: lab.annotated, requirement_level: recommended, annotations: {privacy_sensitivity: PII}}'),
+            authored.replace(b'{ref: lab.annotated, annotations: {}}',
+            b'{ref: lab.annotated, requirement_level: recommended}')),
+        ("empty-scalar", same_source.replace(b'privacy_sensitivity: PII\n', b'privacy_sensitivity: ""\n').replace(b'privacy_sensitivity: PII}}', b'privacy_sensitivity: ""}}'),
+            authored.replace(b'privacy_sensitivity: PII\n', b'privacy_sensitivity: ""\n').replace(b'privacy_sensitivity: PII}}', b'privacy_sensitivity: ""}}')),
+    ):
+        variants = []
+        for name, body in (("asserted", source_variant), ("inherit", base_variant)):
+            variant = work / (label + "-" + name + ".yaml")
+            variant.write_bytes(body)
+            variants.append(cue_export(here / "registry.cue", here / "import-v2.cue",
+                                       variant, "-l", "source:", "-e", "registry"))
+        if label == "map":
+            assert json.loads(variants[0]) == json.loads(variants[1])
+        else:
+            assert json.loads(variants[0])["metrics"]["lab.empty"]["attribute_entries"][0]["ref"] == "lab.annotated"
+    for label, replacement, expected in (
+        ("missing", b'{ref: lab.missing, annotations: {privacy_sensitivity: PII}}', b"exact local definition"),
+        ("absent", b'{ref: lab.absent, annotations: {privacy_sensitivity: ""}}', b"qualified stock wire catalog"),
+        ("group", b'{ref: lab.annotated, annotations: {privacy_sensitivity: PII}}\n      - {ref_group: lab.any}',
+         b"without groups"),
+    ):
+        reject = work / (label + ".yaml")
+        reject.write_bytes(same_source.replace(b'{ref: lab.annotated, annotations: {privacy_sensitivity: PII}}',
+                                               replacement))
+        result = subprocess.run([cue, "export", here / "registry.cue", here / "import-v2.cue",
+                                 reject, "-l", "source:", "-e", "registry"], timeout=20, capture_output=True)
+        assert result.returncode != 0 and not result.stdout and expected in result.stderr, (label, result)
     assert hashlib.sha256(yaml_model.read_bytes()).hexdigest() == source_sha
 print("V2 privacy strings preserve definition inheritance, enum order, and stock package/readback semantics.")
 PY

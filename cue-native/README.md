@@ -472,6 +472,17 @@ note is shown with stock's fallback text, and an explicitly empty note
 is displayed as empty. The canonical note and structured diff stay
 unchanged. The Jinja compatibility report retains its prior display behavior.
 
+### Generate a local span entity identity report
+
+`weaver registry generate cue-local-entity-identity REPORT-DIR --v2
+--skip-policies --cue-file registry.cue --cue-file publication.cue` renders
+`entity_identity.txt` for exactly one base span in a dependency-free CUE
+snapshot. The report follows the selected span's ordered local entity
+associations, including the identity of local entity refinements. Bring
+explicit CUE files; this target does not take a YAML registry path, custom
+templates or project config. It refuses an existing destination. It does not
+change the stock Forge `entity_lookup` target or ordinary generation defaults.
+
 ## Import base events from one pinned provider
 
 `read-event-catalog.sh PACKAGE_DIR` reads a dependency-free published
