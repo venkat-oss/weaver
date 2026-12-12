@@ -47,9 +47,25 @@ with tempfile.TemporaryDirectory(prefix="weaver-verified-local-brief-") as direc
     (source/ASSET).write_bytes(rego)
     raw=(HERE/"testdata/fixed-metric-naming-profile/model.yaml").read_text()
     assert "brief: Requests observed\n" in raw
-    helper=root/"facts.cue"
-    contract=tuple(HERE/(n+".cue") for n in ("registry","materialized","import-v2",
-        "directory-check","directory-manifest","package-policy","profiles/local-metric-brief"))
+    # Reproduce the Rust snapshot shape, not a combined seed at the end
+    # of the CLI arguments: whole-vet publication presence depends on it.
+    layout = (
+        ("registry.cue", "registry.cue"),
+        ("materialized.cue", "materialized.cue"),
+        ("unavailable_group_proof.cue", None),
+        ("model_input.cue", None),
+        ("import_v2.cue", "import-v2.cue"),
+        ("directory_check.cue", "directory-check.cue"),
+        ("directory_manifest.cue", "directory-manifest.cue"),
+        ("package_policy.cue", "package-policy.cue"),
+        ("brief_scope.cue", "profiles/local-metric-brief.cue"),
+    )
+    contract = tuple(root / name for name, _ in layout)
+    for name, original in layout:
+        if original:
+            (root / name).write_bytes((HERE / original).read_bytes())
+    (root / "unavailable_group_proof.cue").write_text("package registry\n_verifiedStagedPublicGroupImports: []\n")
+    helper = root / "model_input.cue"
     def run(*argv,override=None):
         return subprocess.run(argv,cwd=root,env=env if override is None else override,
                               capture_output=True,timeout=30)
@@ -57,9 +73,9 @@ with tempfile.TemporaryDirectory(prefix="weaver-verified-local-brief-") as direc
         return run(bin,"--quiet","--config",conf,"registry","check","--v2","-r",source,
                    "--diagnostic-format","json",*options,**kw)
     def pure(doc,man,mode):
-        helper.write_text('package registry\n_verifiedStagedPublicGroupImports: []\n_directoryDefinitions: {"model.yaml": ['+
+        helper.write_text('package registry\n_directoryDefinitions: {"model.yaml": ['+
              json.dumps(doc)+']}\n_directoryManifests: ['+json.dumps(man)+']\n')
-        flags=("vet","-c",*contract,helper) if mode=="vet" else ("export",*contract,helper,"-e","localMetricBriefFindings")
+        flags=("vet","-c",*contract) if mode=="vet" else ("export",*contract,"-e","localMetricBriefFindings")
         return run(CUE,*flags)
 
     cases={}

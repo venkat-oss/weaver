@@ -29,6 +29,14 @@ import (
 }
 _admittedLocalBrief: [for _, docs in _directoryDefinitions {[#LocalBriefDefinition] & json.Unmarshal(json.Marshal(docs))}] & [_]
 _admittedLocalBriefManifest: [#LocalBriefManifest] & json.Unmarshal(json.Marshal(_directoryManifests))
+// This closed profile always supplies one admitted publication. Bind it
+// directly as well as through the general directory manifest projection, so
+// whole vet does not discover publication presence through a late conditional.
+publication: {
+	schema_url: _admittedLocalBriefManifest[0].schema_url
+	stability:  _admittedLocalBriefManifest[0].stability
+}
+
 packagePolicy: metric_brief_period: true
 let Enabled = [for name, value in packagePolicy if json.Marshal(value) == "true" {name}] & ["metric_brief_period"]
 
