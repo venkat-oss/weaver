@@ -210,4 +210,30 @@ for implementation in native stock; do
     grep -F c.attr "$tmp/refused-$implementation.log" >/dev/null
     test ! -e "$tmp/refused-$implementation/resolved.yaml"
 done
+# Pure model guard for omitted/empty fields, nested annotation ordering, and
+# old wire-kind distinctions even when the numerical values are equal.
+"$cue" export cue-native/registry.cue cue-native/testdata/attribute-upgrade-presence/presence.cue \
+    -e rebindingPresence >"$tmp/rebind-presence.json"
+"$cue" export cue-native/registry.cue cue-native/testdata/attribute-upgrade-presence/precision.cue \
+    -e precision >"$tmp/rebind-precision.json"
+python3 - "$tmp/rebind-presence.json" "$tmp/rebind-precision.json" <<'PYTHON'
+from decimal import Decimal
+import json
+from pathlib import Path
+import sys
+
+presence, precision = (json.loads(Path(p).read_bytes(), parse_float=Decimal) for p in sys.argv[1:])
+assert len(presence) == len(precision) == 5
+assert [row.get("note") for row in presence] == ["Replacement note.", "", None, "Replacement note.", None]
+assert "note" not in presence[2] and "note" not in presence[4]
+assert presence[4]["annotations"] == {
+    "code_generation": {"exclude": True}, "value": {"unbounded_size": False},
+}
+assert [row["examples"] for row in precision] == [9, Decimal("9007199254740993.0"), 9, 9007199254740993,
+                                                [[Decimal("9007199254740993.0")]]]
+assert [type(row["examples"]) for row in precision] == [int, Decimal, int, int, list]
+assert type(precision[4]["examples"][0][0]) is Decimal
+assert all(row["requirement_level"] == "required" and row["stability"] == "stable"
+           and row["provenance"]["source"] == "https://example.test/leaf/1.1.0" for row in presence + precision)
+PYTHON
 printf '%s\n' 'CUE attribute upgrade: chosen-version provenance, per-field overrides, distinct catalog rows, exclusion refusal, and stock parity.'

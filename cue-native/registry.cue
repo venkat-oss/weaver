@@ -1668,6 +1668,19 @@ _catalogNoLocalCollision: {
 	}
 }
 
+// CUE 0.18 struct equality considers equal-valued integers and floats
+// interchangeable. Preserve the earlier wire-kind comparison for typed
+// examples, including nested arrays and floats written with an exponent.
+#RebindExampleFloatKinds: {
+	input: #Examples
+	if (input & [..._]) != _|_ {
+		value: [for item in input {(#RebindExampleFloatKinds & {input: item}).value}]
+	}
+	if (input & [..._]) == _|_ {
+		value: (input & float) != _|_
+	}
+}
+
 // Compare optional metadata as objects, so omission is never confused with
 // an explicit empty value. An explicit copy of the old value is inheritance.
 #RebindMetricAttribute: {
@@ -1685,10 +1698,21 @@ _catalogNoLocalCollision: {
 		requirement_level: use.requirement_level
 		provenance: source: selected.schema_url
 		for field in ["brief", "note", "examples", "annotations"] {
-			let originalField = {for k, v in inherited if k == field {(k): v}}
-			let useField = {for k, v in use if k == field {(k): v}}
-			if originalField != useField {useField}
-			if originalField == useField {
+			let originalField = close({for k, v in inherited if k == field {(k): v}})
+			let useField = close({for k, v in use if k == field {(k): v}})
+			// Force concrete comparison without using JSON string ordering
+			// or replacing the original typed values in the output.
+			let originalValue = json.Unmarshal(json.Marshal(originalField))
+			let useValue = json.Unmarshal(json.Marshal(useField))
+			let originalKinds = [for k, sample in inherited if k == field && field == "examples" {
+				(#RebindExampleFloatKinds & {input: sample}).value
+			}]
+			let useKinds = [for k, sample in use if k == field && field == "examples" {
+				(#RebindExampleFloatKinds & {input: sample}).value
+			}]
+			let same = originalValue == useValue && originalKinds == useKinds
+			if !same {useField}
+			if same {
 				for k, v in replacement if k == field {(k): v}
 			}
 		}
