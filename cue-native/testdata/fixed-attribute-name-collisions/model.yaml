@@ -1,0 +1,36 @@
+file_format: definition/2
+attributes:
+  - key: demo.parent
+    type: string
+    brief: Parent.
+    stability: stable
+  - key: demo.parent.child
+    type: string
+    brief: Child.
+    stability: stable
+  - key: demo.parent.child.deep
+    type: string
+    brief: Nested child.
+    stability: stable
+  - key: demo.parent_child
+    type: string
+    brief: Constant peer.
+    stability: stable
+  - key: demo.parentish.child
+    type: string
+    brief: Not a dot-boundary descendant.
+    stability: stable
+  - key: demo.retired
+    type: string
+    brief: Retired parent.
+    stability: stable
+    deprecated: {reason: obsoleted, note: Obsolete.}
+  - key: demo.retired.child
+    type: string
+    brief: Live child of retired parent.
+    stability: stable
+  - key: demo.parent.retired
+    type: string
+    brief: Retired child of live parent.
+    stability: stable
+    deprecated: {reason: obsoleted, note: Obsolete.}
