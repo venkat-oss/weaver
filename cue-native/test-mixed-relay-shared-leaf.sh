@@ -121,6 +121,43 @@ for flaw in ("wrong-owner", "mismatched-definition", "leaf-is-relay"):
                 row["owner"] = bad_leaf
                 row["payload"]["attributes"]["lab.code"]["provenance"]["source"] = bad_leaf
     save(flaw, bad)
+def both_attributes(model):
+    for relay in model["dependencyInputs"]["mixedRelayCatalogs"].values():
+        row, = relay["rows"].values()
+        yield row["payload"]["attributes"]["lab.code"]
+
+def with_tokens(name, model, tokens):
+    text = json.dumps(model)
+    for key, val in tokens.items():
+        token = json.dumps(key)
+        assert text.count(token) == 1, token
+        text = text.replace(token, val)
+    json.loads(text)
+    (tmp / f"{stem}-{name}.json").write_text(text)
+
+for name in ("example-kind", "note-presence", "enum-kind", "equivalent-floats", "equivalent-enum-floats"):
+    model = deepcopy(source)
+    first, second = both_attributes(model)
+    if name == "note-presence":
+        second["note"] = ""
+        save(name, model)
+    elif name == "example-kind":
+        first["type"] = second["type"] = "any"
+        second["examples"] = ["second-number"]
+        with_tokens(name, model, {"second-number": "9007199254740993e0"})
+    elif name in ("enum-kind", "equivalent-enum-floats"):
+        for ident, attr in enumerate((first, second)):
+            attr["type"] = {"members": [
+                {"id": "sample", "value": f"enum-{ident}", "stability": "stable"}
+            ]}
+            attr.pop("examples")
+        with_tokens(name, model, {"enum-0": "9007199254740993" if name == "enum-kind" else "9007199254740993.0",
+                                 "enum-1": "9007199254740993e0" if name == "enum-kind" else "9007199254740993.00"})
+    else:
+        for ident, attr in enumerate((first, second)):
+            attr["type"] = "any"
+            attr["examples"] = [f"float-{ident}"]
+        with_tokens(name, model, {"float-0": "9007199254740993.0", "float-1": "9007199254740993.00"})
 PY
     printf 'package registry\n_metricGlobMatches: [["lab.counter"]]\n_eventGlobMatches: [["lab.event"]]\n' >"$tmp/$stem-rows.cue"
     "$cue" import -p registry "$tmp/$stem-authored.json" -o "$tmp/$stem-authored.cue"
@@ -132,12 +169,20 @@ PY
             "$cue" export "$tmp/$stem-native-pkg/$file.yaml" >"$tmp/$stem-native-$file.json"
         done
     fi
-    for flaw in wrong-owner mismatched-definition leaf-is-relay; do
+    # Use the actual selector matches: absent matches must not be the reason
+    # a changed shared-leaf witness fails whole vet or expression export.
+    for flaw in wrong-owner mismatched-definition leaf-is-relay example-kind note-presence enum-kind; do
         "$cue" import -p registry "$tmp/$stem-$flaw.json" -o "$tmp/$stem-$flaw.cue"
-        if "$cue" vet -c "$module/registry.cue" "$tmp/$stem-$flaw.cue" >"$tmp/refusal" 2>&1; then
+        if "$cue" vet -c "$module/registry.cue" "$module/package.cue" "$tmp/$stem-$flaw.cue" "$tmp/$stem-rows.cue" >"$tmp/refusal" 2>&1; then
             echo "CUE accepted $flaw" >&2
             exit 1
         fi
+        if "$cue" export "$module/registry.cue" "$module/package.cue" "$tmp/$stem-$flaw.cue" "$tmp/$stem-rows.cue" \
+            -e publicationArtifacts >"$tmp/bad-output" 2>"$tmp/refusal"; then
+            echo "CUE projected $flaw" >&2
+            exit 1
+        fi
+        test ! -s "$tmp/bad-output"
         if [ "${1:-}" != '--projection-only' ]; then
             if "$cli" --quiet registry package --v2 --cue-file "$tmp/$stem-$flaw.cue" --skip-policies                 --resolved-registry-uri resolved.yaml -o "$tmp/$stem-$flaw-pkg" >"$tmp/refusal" 2>&1; then
                 echo "Native package accepted $flaw" >&2
@@ -145,6 +190,13 @@ PY
             fi
             test ! -e "$tmp/$stem-$flaw-pkg"
         fi
+    done
+    for control in equivalent-floats equivalent-enum-floats; do
+        "$cue" import -p registry "$tmp/$stem-$control.json" -o "$tmp/$stem-$control.cue"
+        "$cue" vet -c "$module/registry.cue" "$module/package.cue" "$tmp/$stem-$control.cue" "$tmp/$stem-rows.cue"
+        "$cue" export "$module/registry.cue" "$module/package.cue" "$tmp/$stem-$control.cue" "$tmp/$stem-rows.cue" \
+            -e publicationArtifacts >"$tmp/$stem-$control-output.json"
+        test -s "$tmp/$stem-$control-output.json"
     done
 done
 python3 - "$tmp" <<'PY'

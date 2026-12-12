@@ -1096,6 +1096,31 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	catalogs: [string]: #MixedRelayCatalog
 }
 
+// Keep numeric kinds from the original typed inputs; JSON can write a
+// floating-point exponent with integer spelling. Examples and concrete
+// enum member values are the only numeric fields in these definitions.
+#MixedRelayExampleFloatKinds: {
+	input: #Examples
+	if (input & [..._]) != _|_ {
+		value: [for item in input {(#MixedRelayExampleFloatKinds & {input: item}).value}]
+	}
+	if (input & [..._]) == _|_ {
+		value: (input & float) != _|_
+	}
+}
+
+#MixedRelayAttributeWitness: {
+	input: {type: #ConcreteAttributeType, examples?: #Examples, ...}
+	value: {
+		body: json.Unmarshal(json.Marshal(input))
+		exampleKinds: [for field, sample in input if field == "examples" {
+			(#MixedRelayExampleFloatKinds & {input: sample}).value
+		}]
+		memberKinds: [for field, kind in input if field == "type" && (kind & {...}) != _|_
+		for member in kind.members {(member.value & float) != _|_}]
+	}
+}
+
 #MixedRelaySelection: {
 	input: #MixedRelayInput
 	let urls = input.providers
@@ -1116,22 +1141,26 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 		packages: {
 			for branch in branches {
 				(branch.schema_url): {direct: branch.direct, wire_closure: branch.wire_closure}
-				(branch.direct[0]): {direct: [], wire_closure: []}
+				(branch.direct[0]):  {direct: [], wire_closure: []}
 			}
 		}
 	}
 	let selectedGraph = (#SelectDependencyGraph & {input: evidence}).output
 	let checks = {
-		pins: [for i, url in urls {url & branches[i].schema_url}]
-		exactCatalogs: list.SortStrings(urls) & list.SortStrings([for url, _ in input.catalogs {url}])
-		distinctNodes: list.Concat([urls, leafURLs]) & list.UniqueItems()
+		pins:           [for i, url in urls {url & branches[i].schema_url}]
+		exactCatalogs:  list.SortStrings(urls) & list.SortStrings([for url, _ in input.catalogs {url}])
+		distinctNodes:  list.Concat([urls, leafURLs]) & list.UniqueItems()
 		noSupersession: list.SortStrings(distinctNodes) & selectedGraph.closure
 		if sharedLeaf {
 			twoOppositeRelays: 2 & len(branches)
 			oneLeaf:           1 & len(leafURLs)
 			sharedAttributeDefinitions: [
 				for i, first in uses for j, second in uses if i < j && first.key == second.key {
-					true & (first.definition == second.definition)
+					let firstWitness = (#MixedRelayAttributeWitness & {input: close(first.definition)}).value
+					let secondWitness = (#MixedRelayAttributeWitness & {input: close(second.definition)}).value
+					true & (firstWitness.body == secondWitness.body &&
+						firstWitness.exampleKinds == secondWitness.exampleKinds &&
+						firstWitness.memberKinds == secondWitness.memberKinds)
 				},
 			]
 		}
