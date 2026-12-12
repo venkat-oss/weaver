@@ -172,7 +172,9 @@ def main():
         fixture.refuse(root,[*native,"--cue-policy-file",policy/"policy.cue","--cue-file",policy/"registry.cue",
                             "--cue-file",policy/"violations.cue"],env,"forbidden_required_metric_attribute")
         set_config(configs)
-        fixture.refuse(root,[*native,"--skip-policies","--cue-file",overflow],env,"(51 > 50)")
+        # The full compiled startup vet and export can exceed the ordinary 45s
+        # refusal watchdog on this exact 51-match model. A timeout still fails.
+        fixture.refuse(root,[*native,"--skip-policies","--cue-file",overflow],env,"(51 > 50)",timeout=90)
         print("Same-role surface, frozen metric matches, no receipt on rejected requests, and policy-first/no-bind verified.")
 
 

@@ -95,9 +95,9 @@ def select(expr):
     return FILTER + "?" + urlencode({"filter": expr})
 
 
-def refuse(root, args, env, diagnostic):
+def refuse(root, args, env, diagnostic, *, timeout=45):
     result = subprocess.run([*args, "--bind", "127.0.0.1:0", "--diagnostic-format", "json"],
-                            cwd=root, env=env, capture_output=True, text=True, timeout=45)
+                            cwd=root, env=env, capture_output=True, text=True, timeout=timeout)
     decoder = json.JSONDecoder()
     messages = []
     for stream in (result.stdout, result.stderr):
