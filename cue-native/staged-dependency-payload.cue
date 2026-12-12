@@ -3,7 +3,10 @@
 
 package registry
 
-import "list"
+import (
+	"encoding/json"
+	"list"
+)
 
 // A readback projection, not a second schema for semantic payloads. All
 // returned fields are checked against the canonical resolved types.
@@ -195,7 +198,7 @@ _stagedPayloadPackages: {
 		document: wire
 	}
 	if view.owner != aliasView.owner || view.payload != aliasView.payload ||
-		view.binding_order != aliasView.binding_order || view.wire_requirement != aliasView.wire_requirement {
+		view.binding_order != aliasView.binding_order || json.Marshal(view.wire_requirement) != json.Marshal(aliasView.wire_requirement) {
 		error("staged same-ID \(key.kind) refinement differs from base: \(key.id)")
 	}
 	result: {
@@ -258,7 +261,7 @@ _stagedPayloadPackages: {
 				if (#IsExcluded & {input: inputRow}).value {
 					error("original staged symbol is excluded: \(key.id)")
 				}
-				if offer.read.payload != defining.payload || offer.read.binding_order != defining.binding_order || offer.read.wire_requirement != defining.wire_requirement {
+				if offer.read.payload != defining.payload || offer.read.binding_order != defining.binding_order || json.Marshal(offer.read.wire_requirement) != json.Marshal(defining.wire_requirement) {
 					error("staged offer payload differs from defining owner: \(key.id)")
 				}
 			}
