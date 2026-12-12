@@ -3,7 +3,7 @@
 """Record complete, isolated runs of the CUE shell scenarios against explicit binaries."""
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import json
 import os
@@ -14,6 +14,7 @@ import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from time import monotonic_ns
 
 ROOT = Path(__file__).resolve().parent.parent
 PINNED_PACKAGES = "40f160908195fe8042daeaddfdc6e7e2036aa986"
@@ -92,6 +93,36 @@ def executable(name):
     if value is None:
         raise ValueError(f"no executable found: {name}")
     return Path(value).resolve(strict=True)
+
+
+def collect_scenarios(cases, exclusive, jobs, invoke, record):
+    """Report finished cases promptly; retain deterministic final receipt order."""
+    result = []
+
+    def timed(path):
+        started = monotonic_ns()
+        row = invoke(path)
+        return row, monotonic_ns() - started
+
+    def complete(row, elapsed):
+        result.append(row)
+        record({"kind": "case", "elapsedNanoseconds": elapsed, **row})
+
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        futures = [pool.submit(timed, case) for case in cases if case.name not in exclusive]
+        for future in as_completed(futures):
+            complete(*future.result())
+    # Do not let a large case share memory with any other test child.
+    for case in cases:
+        if case.name in exclusive:
+            complete(*timed(case))
+    return sorted(result, key=lambda row: row["scenario"])
+
+
+def write_progress(stream, record):
+    """A complete line is a provisional observation, not a qualification."""
+    stream.write(json.dumps(record, separators=(",", ":"), sort_keys=True) + "\n")
+    stream.flush()
 
 
 def main():
@@ -195,7 +226,9 @@ def main():
     # Some scenarios consume files from the package checkout directly, while
     # others use git archive/show. Resolve both against the same clean pinned
     # tree, not the caller's (possibly modified) working directory.
-    with TemporaryDirectory(prefix="weaver-package-oracle-") as directory:
+    with TemporaryDirectory(prefix="weaver-package-oracle-") as directory, (
+        evidence / "progress.jsonl"
+    ).open("x", encoding="utf-8") as progress:
         snapshot = Path(directory) / "packages"
         manifest["packagesTree"] = pinned_checkout(args.packages, snapshot, PINNED_PACKAGES)
         env["WEAVER_PACKAGES"] = str(snapshot)
@@ -207,12 +240,13 @@ def main():
                 "tree": pinned_checkout(args.semconv_v140, semconv, PINNED_SEMCONV_V140),
             }
             env["WEAVER_SEMCONV_V140"] = str(semconv)
-        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            rows = list(pool.map(invoke, (case for case in cases if case.name not in exclusive)))
-        # Large independent CUE presentations can each use several GiB. Wait
-        # for the pool to drain and run these without competing child jobs.
-        rows.extend(invoke(case) for case in cases if case.name in exclusive)
-        rows.sort(key=lambda row: row["scenario"])
+        write_progress(progress, {
+            "kind": "scope", "schema": "weaver-shell-progress/1",
+            "verified": False, "expectedScenarioCount": len(cases),
+            "jobs": args.jobs, **manifest,
+        })
+        rows = collect_scenarios(cases, exclusive, args.jobs, invoke,
+                                 lambda item: write_progress(progress, item))
         package_drift = oracle_drift(snapshot, PINNED_PACKAGES)
         semconv_drift = semconv is not None and oracle_drift(semconv, PINNED_SEMCONV_V140)
     drift = []
@@ -234,7 +268,13 @@ def main():
     manifest["inputDrift"] = drift
     manifest["cases"] = rows
     manifest["verifiedScenarioCount"] = 0 if drift else sum(row["status"] == 0 for row in rows)
-    (evidence / "result.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    result_path = evidence / "result.json"
+    result_path.write_text(json.dumps(manifest, indent=2) + "\n")
+    # Open only after the final source/oracle drift check and complete receipt.
+    # The authoritative result is still result.json, not any progress line.
+    with (evidence / "progress.jsonl").open("a", encoding="utf-8") as progress:
+        write_progress(progress, {"kind": "complete", "resultSha256": sha(result_path),
+                                  "verifiedScenarioCount": manifest["verifiedScenarioCount"]})
     failed = [row for row in rows if row["status"] != 0]
     print(f"Shell scenarios: {len(rows) - len(failed)} of {len(cases)} passed.")
     for row in failed:
