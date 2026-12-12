@@ -1,0 +1,67 @@
+# Plan a bounded OTLP metric rename offline
+Use CUE 0.17.1 and two local JSON files. This command reads data only and emits
+one JSON plan on stdout. It does not connect to a receiver, apply a change,
+write files, or fetch schema URLs.
+
+```sh
+CUE_REGISTRY=none cue export cue-native/otlp-schema-plan.cue \
+  batch.json map.json -e otlpSchemaContextPlanJSON --out text
+```
+
+`map.json` is an explicit application-owned map, not an OpenTelemetry schema document:
+
+```json
+{
+  "otlpMapping": {
+    "version": "otlp-metric-name-map/v1",
+    "scopes": {
+      "https://example.org/metrics/1.2.3": {
+        "target_schema_url": "https://example.org/metrics/2.0.0",
+        "metric_names": {"queue.wait": "queue.delay"}
+      }
+    }
+  }
+}
+```
+
+`batch.json` is a normalized input, not OTLP wire JSON or protobuf:
+
+```json
+{
+  "otlpContextInput": {
+    "resource_metrics": [{
+      "schema_url": "https://example.org/resource/1.0.0",
+      "resource": {"attributes": [{"name": "service.name", "type": "string", "value": "scheduler"}]},
+      "scope_metrics": [{
+        "schema_url": "https://example.org/metrics/1.2.3",
+        "metrics": [{
+          "name": "queue.wait", "unit": "ms",
+          "point": {
+            "end_time_unix_nano": 1730000000100000001,
+            "value": {"kind": "as_int", "data": 9007199254740993}
+          }
+        }]
+      }]
+    }]
+  }
+}
+```
+
+The plan keeps resource and scope groups and metric rows in order, with zero-based
+ordinals. The resource schema URL is preserved and never picks a mapping. An
+absent scope object is allowed only with a mapped, explicit scope schema URL.
+The plan retains the source URL/name and adds the target URL/name. Units,
+timestamps and signed int64 values are unchanged. Use an integer-safe JSON
+reader: a reader that coerces values to binary floating point may round them.
+
+The bounded v1 contract accepts up to four resource groups, eight scopes per
+resource, eight one-point signed-integer metrics per scope, 16 string/int
+attributes per resource/scope, eight schema routes, and 16 source names per
+route. URL tokens are restricted to HTTPS URLs ending in a numeric
+major.minor.patch path. This checks the declared mapping; it does not infer
+SemVer order, schema content, compatibility, reverse mappings or rollback.
+Unknown/empty scope URLs, unmapped names, a malformed map, duplicate target
+names within a route, unsupported shapes, and loss-prone numeric input refuse
+the entire plan with no stdout. A target URL must differ from its source.
+Do not pre-create a final output file with shell redirection if a no-clobber
+workflow is needed; capture stdout separately and publish only on exit 0.

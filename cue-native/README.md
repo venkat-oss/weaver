@@ -834,3 +834,6 @@ original definition and selected canonical attribute must agree. It emits only
 `attributes/error.rs` with a fresh Linux atomic no-replace output tree. General
 enum sets, Markdown/Jinja behavior and jq-configured Forge generation are
 not replaced; explicit native generation still rejects those overrides.
+
+For offline, explicit metric schema rename plans with no receiver or deployment
+effects, see [OTLP schema plan](OTLP-SCHEMA-PLAN.md).
