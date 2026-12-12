@@ -170,7 +170,13 @@ fn run_serve(
         }
         drop(bytes);
         if let Some(path) = cue_views {
-            projections.caller_views = caller_views::prepare(&mut cue, path)?;
+            let views = caller_views::prepare(&mut cue, path)?;
+            // Both the catalog and individual responses come from the same
+            // successful CUE view export. No parsing or evaluation on GET.
+            let names: Vec<_> = views.keys().collect();
+            projections.caller_view_catalog =
+                Some(serde_json::to_vec(&names).map_err(cue_error)?.into());
+            projections.caller_views = views;
         }
         let stats = wire.stats();
         let registry = forge_dependency_free_package(wire)?;

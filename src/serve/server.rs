@@ -8,6 +8,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::{
+    extract::State,
     http::{header, StatusCode},
     response::{Html, IntoResponse},
     routing::get,
@@ -101,6 +102,7 @@ impl From<serde_json::Error> for Error {
         handlers::search_registry,
         handlers::filter_registry,
         handlers::project_registry,
+        handlers::list_configured_views,
     ),
     components(
         schemas(
@@ -134,6 +136,7 @@ pub struct ApiDoc;
 async fn openapi_spec() -> Json<utoipa::openapi::OpenApi> {
     let mut api = ApiDoc::openapi();
     let _ = api.paths.paths.remove("/api/v1/registry/projection/{name}");
+    let _ = api.paths.paths.remove("/api/v1/registry/projection");
     Json(api)
 }
 
@@ -143,9 +146,16 @@ async fn no_jq_openapi_spec() -> Json<utoipa::openapi::OpenApi> {
     Json(api)
 }
 
-async fn cue_openapi_spec() -> Json<utoipa::openapi::OpenApi> {
+async fn cue_openapi_spec(State(state): State<Arc<AppState>>) -> Json<utoipa::openapi::OpenApi> {
     let mut api = ApiDoc::openapi();
     let _ = api.paths.paths.remove("/api/v1/registry/filter");
+    if !state
+        .browse_projections
+        .as_ref()
+        .is_some_and(|p| p.caller_view_catalog.is_some())
+    {
+        let _ = api.paths.paths.remove("/api/v1/registry/projection");
+    }
     Json(api)
 }
 
@@ -191,6 +201,9 @@ pub(super) async fn run_server(
         ServeMode::Legacy => None,
     };
     let cue_browse = browse_projections.is_some();
+    let has_configured_views = browse_projections
+        .as_ref()
+        .is_some_and(|p| p.caller_view_catalog.is_some());
     let state = Arc::new(AppState {
         registry,
         search_ctx,
@@ -244,6 +257,13 @@ pub(super) async fn run_server(
         app.route("/api/v1/registry/filter", get(build_filter_unavailable))
             .route("/api/v1/openapi.json", get(no_jq_openapi_spec))
     };
+
+    if has_configured_views {
+        app = app.route(
+            "/api/v1/registry/projection",
+            get(handlers::list_configured_views),
+        );
+    }
 
     // Configure CORS if origins are specified
     if let Some(origins) = cors_origins {

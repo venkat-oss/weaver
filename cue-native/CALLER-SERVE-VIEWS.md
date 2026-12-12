@@ -51,6 +51,16 @@ operations. Run `test-serve-cli.sh` with stock and the separately built
 default/all-off candidate for runtime HTTP tests; direct CUE comparisons
 alone do not qualify the compiled route.
 
+### Discover configured views
+
+`GET /api/v1/registry/projection` returns a JSON array containing only the
+configured names in sorted order. It is advertised in OpenAPI and served
+only when a view file was successfully loaded at startup. It never lists
+built-ins or exposes input paths, selectors or response bodies. It accepts
+no query parameters and does not evaluate CUE. Its snapshot header is the
+same as the named views; there is no individual view ID. Legacy and plain
+CUE browse are unchanged.
+
 ### Browse snapshot readback
 
 A configured-view success identifies the exact configured name in

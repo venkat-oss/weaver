@@ -109,6 +109,7 @@ The process exits with a code of 0 if the registry validation is successful.
 
 * `--baseline-registry <BASELINE_REGISTRY>` — Parameters to specify the baseline semantic convention registry
 * `--cue-file <CUE_FILE>` — Standalone CUE registry source (repeat for multiple files)
+* `--cue-local-event-check` — Opt in to CUE check for one flat V2 event document, without policy overrides
 * `--cue-authoring-enum-file <CUE_AUTHORING_ENUM_FILE>` — Check enum member collisions in one authored V2 enum-only YAML definition
 * `--cue-authoring-policy-file <CUE_AUTHORING_POLICY_FILE>` — CUE policy to enforce on raw definitions in a flat local V2 registry
 * `--cue-v1-directory` — Check flat local V1 authored YAML through the V2 CUE model. Requires effective policy skipping; does not change default input routing

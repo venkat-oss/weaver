@@ -2,9 +2,11 @@
 
 //! A build script to generate the gRPC OTLP receiver API (client and server stubs.
 
+use sha2::{Digest, Sha256};
 use std::{path::Path, time::SystemTime};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    emit_legacy_helper_digest();
     // The gRPC OTLP Receiver is vendored in `src/otlp_receiver/receiver` to avoid
     // depending on protoc in GitHub Actions.
     //
@@ -31,6 +33,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     check_ui()?;
 
     Ok(())
+}
+
+// The opt-in event route admits only the source-reviewed helper library.
+// Embed its digest, not Rego source bytes, in the restricted CLI.
+fn emit_legacy_helper_digest() {
+    // The host-only build script tracks this literal in Rust dep-info.
+    let digest = Sha256::digest(include_bytes!("defaults/rego/semconv.rego"));
+    println!("cargo::rustc-env=WEAVER_EMBEDDED_HELPER_DIGEST={digest:x}");
 }
 
 fn timestamp(dir: walkdir::DirEntry) -> Result<SystemTime, Box<dyn std::error::Error>> {

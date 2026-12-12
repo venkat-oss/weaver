@@ -365,6 +365,51 @@ pub async fn filter_registry(
     }
 }
 
+const BROWSE_DIGEST: HeaderName = HeaderName::from_static("weaver-browse-snapshot-sha256");
+const VIEW_ID: HeaderName = HeaderName::from_static("weaver-view-id");
+
+fn configured_query_unavailable() -> axum::response::Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({"error": "Configured CUE views do not accept query parameters"})),
+    )
+        .into_response()
+}
+
+/// List only configured CUE view names from the startup snapshot.
+#[utoipa::path(
+    get,
+    path = "/api/v1/registry/projection",
+    responses(
+        (status = 200, description = "Configured view names, sorted by name", body = [String],
+            headers(("Weaver-Browse-Snapshot-Sha256" = String, description = "Exact browse export fingerprint"))),
+        (status = 400, description = "Configured views do not accept query parameters")
+    ),
+    tag = "registry"
+)]
+pub async fn list_configured_views(
+    State(state): State<Arc<AppState>>,
+    axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
+) -> impl IntoResponse {
+    if uri.query().is_some() {
+        return configured_query_unavailable();
+    }
+    let Some((catalog, digest)) = state.browse_projections.as_ref().and_then(|p| {
+        p.caller_view_catalog
+            .as_ref()
+            .zip(p.browse_snapshot_digest.as_ref())
+    }) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let mut response = (
+        [(axum::http::header::CONTENT_TYPE, "application/json")],
+        catalog.clone(),
+    )
+        .into_response();
+    let _ = response.headers_mut().insert(BROWSE_DIGEST, digest.clone());
+    response
+}
+
 /// Serve a named, precomputed CUE registry projection.
 #[utoipa::path(
     get,
@@ -387,9 +432,6 @@ pub async fn project_registry(
     Path(name): Path<String>,
     axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
 ) -> impl IntoResponse {
-    const BROWSE_DIGEST: HeaderName = HeaderName::from_static("weaver-browse-snapshot-sha256");
-    const VIEW_ID: HeaderName = HeaderName::from_static("weaver-view-id");
-
     if let Some(projections) = &state.browse_projections {
         match name.as_str() {
             "schema-url" => {
@@ -405,11 +447,7 @@ pub async fn project_registry(
         }
         if let Some((configured_name, bytes)) = projections.caller_views.get_key_value(&name) {
             if uri.query().is_some() {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    Json(json!({"error": "Configured CUE views do not accept query parameters"})),
-                )
-                    .into_response();
+                return configured_query_unavailable();
             }
             let mut response = (
                 [(axum::http::header::CONTENT_TYPE, "application/json")],

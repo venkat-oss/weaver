@@ -92,6 +92,8 @@ pub(super) struct BrowseProjections {
     #[serde(skip)]
     pub(super) caller_views: std::collections::BTreeMap<String, axum::body::Bytes>,
     #[serde(skip)]
+    pub(super) caller_view_catalog: Option<axum::body::Bytes>,
+    #[serde(skip)]
     pub(super) browse_snapshot_digest: Option<axum::http::HeaderValue>,
 }
 

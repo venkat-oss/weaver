@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Test-only single-document diagnostic pilot. No production dispatch.
+//! Single-document requirement diagnostics for narrowly admitted CUE modes.
 
 use super::{cue_error, snapshot_local_with_policy, DiagnosticMessages};
 use serde::Deserialize;
+#[cfg(test)]
 use sha2::{Digest, Sha256};
-use std::path::{Component, Path, PathBuf};
-use std::{fs, process::Command};
+use std::path::{Component, Path};
+#[cfg(test)]
+use std::{fs, path::PathBuf, process::Command};
 
 pub(in crate::registry) const PROJECTION: (&str, &str) = (
     "check_requirement_warning_pilot.cue",
@@ -20,6 +22,36 @@ struct RequirementWarnings {
     missing: Vec<String>,
 }
 
+const EVENT_ADMISSION: (&str, &str) = (
+    "local_event_check_admission.cue",
+    include_str!("../../../cue-native/local-event-check-admission.cue"),
+);
+
+pub(in crate::registry) fn check_event_directory(
+    path: &Path,
+) -> Result<DiagnosticMessages, DiagnosticMessages> {
+    // This explicit mode omits only the proven helper-only policy library.
+    // If Weaver's embedded Rego changes, do not accidentally bypass a new
+    // built-in deny rule; re-qualify the route and its oracle first.
+    if env!("WEAVER_EMBEDDED_HELPER_DIGEST")
+        != "a4cd5f818f34382d0fec7d0c2195821b6e9f7f97a80a9f6c434fb83e0ad0e71a"
+    {
+        return Err(cue_error(
+            "CUE local event check requires the qualified embedded Rego helper library",
+        ));
+    }
+    let (registry, warnings) = snapshot_local_with_policy(
+        path,
+        true,
+        None,
+        &[PROJECTION, EVENT_ADMISSION],
+        Some("CUE local event check"),
+    )?;
+    let extra = registry.validate()?;
+    attach_requirement_warnings(path, &registry, warnings, extra)
+}
+
+#[cfg(test)]
 fn pilot(path: &Path) -> Result<DiagnosticMessages, DiagnosticMessages> {
     let (registry, warnings) = snapshot_local_with_policy(
         path,

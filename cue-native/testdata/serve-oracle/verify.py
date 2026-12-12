@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """Compare stock and CUE-backed registry browse over loopback HTTP."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -41,7 +42,25 @@ def metric_query(instrument, stability):
 def filter_url(filter_text):
     return "/api/v1/registry/filter?" + urlencode({"filter": filter_text})
 
-def browse(root, args, use_cue, disabled_build=False, caller_view=None, named_oracle=None):
+# Pass raw request-target variants, not URL-encoded values from a parsed dict.
+# These should all be rejected before the same immutable named/catalog bytes
+# are selected; unknown parameter names must not bypass the opt-in boundary.
+refused_queries = (
+    "?filter=.",
+    "?filter=.&filter=%2E",
+    "?%66ilter=%2E",
+    "?unused=sentinel%20value",
+    "?filter",
+)
+refusal_body = {"error": "Configured CUE views do not accept query parameters"}
+restart_name = "zz-restart-only"
+restart_view_document = ('package view\nviews: ' + json.dumps({
+    restart_name: {"source": "event-summary", "stability": "stable"},
+}) + '\n')
+
+
+def browse(root, args, use_cue, disabled_build=False, caller_view=None, named_oracle=None,
+           restart=False, surface=None):
     # Native prints its actual listener address; pinned stock needs a concrete port.
     if use_cue:
         address = "127.0.0.1:0"
@@ -52,14 +71,19 @@ def browse(root, args, use_cue, disabled_build=False, caller_view=None, named_or
     base = "http://" + address
     logfile = root / ("native.log" if use_cue else "stock.log")
 
-    def request(path, *, expected=200, method="GET", raw=False, receipt=None):
+    def request(path, *, expected=200, method="GET", raw=False, receipt=None, media=None, capture=None):
         try:
             response = opener.open(Request(base + path, method=method), timeout=2)
         except HTTPError as e:
             response = e
         with response:
-            assert response.status == expected, (path, response.status, expected)
+            accepted = (expected,) if isinstance(expected, int) else expected
+            assert response.status in accepted, (path, response.status, accepted)
+            if media is not None:
+                media.append(response.headers.get("Content-Type", ""))
             body = response.read()
+            if capture is not None:
+                capture.append((response.status, response.headers.get("Content-Type"), body))
             if receipt is not None:
                 observed_headers = (response.headers.get("Weaver-View-Id"),
                                     response.headers.get("Weaver-Browse-Snapshot-Sha256"))
@@ -91,6 +115,22 @@ def browse(root, args, use_cue, disabled_build=False, caller_view=None, named_or
                     raise AssertionError(log)
                 time.sleep(0.05)
 
+            projection = "/api/v1/registry/projection"
+            if restart:
+                receipts = []
+                assert request(projection, raw=True, receipt=receipts) == json.dumps(
+                    [restart_name], separators=(",", ":")).encode()
+                listing_id, digest = receipts[0]
+                assert listing_id is None and re.fullmatch(r"[a-f0-9]{64}", digest)
+                assert request(projection + "/schema-url", receipt=receipts) == schema_url
+                assert request(projection + "/" + restart_name, raw=True, receipt=receipts) == (
+                    b'[{"name":"app.completed","stability":"stable"}]')
+                assert request(projection + "/stable-events", expected=404, receipt=receipts) == {
+                    "error": "Unknown CUE registry projection"}
+                assert receipts == [(None, digest), (None, digest),
+                                    (restart_name, digest), (None, None)]
+                return
+
             stats = request("/api/v1/registry/stats")
             assert stats["schema_url"] == schema_url
             assert stats["version"] == "v2"
@@ -117,11 +157,23 @@ def browse(root, args, use_cue, disabled_build=False, caller_view=None, named_or
                 "error": "Event not found", "name": "app.missing"}
             assert request("/api/v1/registry/event/app.completed", expected=405, method="POST") == b""
 
-            api = request("/api/v1/openapi.json")
+            api_response = request("/api/v1/openapi.json", raw=True)
+            api = json.loads(api_response)
             jq_path = "/api/v1/registry/filter"
             jq = jq_path + "?filter=.schema_url"
-            projection = "/api/v1/registry/projection"
             projection_doc = projection + "/{name}"
+            if caller_view is None:
+                assert projection not in api["paths"]
+                media = []
+                # Legacy, no-JQ legacy and plain CUE keep the existing SPA
+                # fallback (or 404 when index assets are not bundled).
+                catalog_fallback = []
+                request(projection, expected=(200, 404), media=media, capture=catalog_fallback)
+                assert not media[0].startswith("application/json")
+                if surface is not None:
+                    surface["unconfigured_catalog"] = catalog_fallback[0]
+            if surface is not None:
+                surface["openapi"] = api_response
             expected_summary = [
                 {"name": "app.completed", "stability": "stable"},
                 {"name": "app.started", "stability": "development"},
@@ -158,8 +210,19 @@ def browse(root, args, use_cue, disabled_build=False, caller_view=None, named_or
                     view_id, digest = receipts[0]
                     assert view_id == "stable-events" and re.fullmatch(r"[a-f0-9]{64}", digest)
                     assert request(projection + "/schema-url", receipt=receipts) == schema_url
-                    assert request(url + "?filter=.", expected=400, receipt=receipts) == {
-                        "error": "Configured CUE views do not accept query parameters"}
+                    assert projection in api["paths"]
+                    del api["paths"][projection]
+                    catalog_receipts = []
+                    expected_catalog = json.dumps(
+                        sorted(["stable-events", *named_selectors]), separators=(",", ":")
+                    ).encode()
+                    assert request(projection, raw=True, receipt=catalog_receipts) == expected_catalog
+                    for protected in (projection, url):
+                        for encoded in refused_queries:
+                            controls = []
+                            assert request(protected + encoded, expected=400, receipt=controls) == refusal_body
+                            assert controls == [(None, None)], (protected, encoded, controls)
+                    assert request(projection, expected=405, method="POST", receipt=catalog_receipts) == b""
                     assert request(url, expected=405, method="POST", receipt=receipts) == b""
                     metric_payloads = {}
                     assert named_oracle is not None
@@ -171,23 +234,30 @@ def browse(root, args, use_cue, disabled_build=False, caller_view=None, named_or
                         projected = json.loads(body)
                         assert isinstance(projected, list) and len(projected) == len(expected_names)
                         assert [row["name"] for row in projected] == expected_names
-                        assert request(metric_url + "?filter=.", expected=400, receipt=metric_receipts) == {
-                            "error": "Configured CUE views do not accept query parameters"}
+                        for encoded in refused_queries:
+                            assert request(metric_url + encoded, expected=400, receipt=metric_receipts) == refusal_body
                         assert request(metric_url, expected=405, method="POST", receipt=metric_receipts) == b""
-                        assert metric_receipts == [(key, digest), (None, None), (None, None)]
+                        assert metric_receipts == [(key, digest)] + [(None, None)] * (len(refused_queries) + 1)
                         metric_payloads[key] = body
                     neighboring = filter_url(metric_query(*named_selectors["development-gauges"][:2]))
                     for path in (neighboring, jq_path):
                         assert request(path, expected=501) == {
                             "error": "jq filters are unavailable in CUE browse mode"}
-                    caller_view.write_text("changed after startup")
-                    for key, body in metric_payloads.items():
-                        metric_receipts = []
-                        assert request(projection + "/" + key, raw=True, receipt=metric_receipts) == body
-                        assert metric_receipts == [(key, digest)]
-                    assert request(url, raw=True, receipt=receipts) == payload
+                    for replacement in ("malformed after startup", restart_view_document):
+                        caller_view.write_text(replacement)
+                        assert request(projection, raw=True, receipt=catalog_receipts) == expected_catalog
+                        for key, body in metric_payloads.items():
+                            metric_receipts = []
+                            assert request(projection + "/" + key, raw=True, receipt=metric_receipts) == body
+                            assert metric_receipts == [(key, digest)]
+                        assert request(url, raw=True, receipt=receipts) == payload
+                        new_receipt = []
+                        assert request(projection + "/" + restart_name, expected=404, receipt=new_receipt) == {
+                            "error": "Unknown CUE registry projection"}
+                        assert new_receipt == [(None, None)]
+                    assert catalog_receipts == [(None, digest), (None, None), (None, digest), (None, digest)]
                     assert receipts == [(view_id, digest), (None, digest), (None, None),
-                                        (None, None), (view_id, digest)]
+                                        (view_id, digest), (view_id, digest)]
             elif disabled_build:
                 assert jq_path not in api["paths"]
                 assert projection_doc not in api["paths"]
@@ -279,6 +349,20 @@ with tempfile.TemporaryDirectory() as directory:
     if sys.argv[2:] == ["--stock-only"]:
         print("Verified pinned stock jq projections, bracketed metric arrays, and neighboring controls.")
         sys.exit(0)
+    if sys.argv[2:] == ["--unconfigured-only"]:
+        bare = {}
+        for label, args, mode, no_jq in (
+            ("legacy", args_for(native, cfg, "--skip-policies", "-r", source), False,
+             os.environ.get("WEAVER_NO_JQ") == "1"),
+            ("plain-cue", [*local, "--skip-policies"], True, False),
+        ):
+            surface = {}
+            browse(root, args, mode, disabled_build=no_jq, surface=surface)
+            status, media_type, payload = surface["unconfigured_catalog"]
+            bare[label] = {"openapi_sha256": hashlib.sha256(surface["openapi"]).hexdigest(),
+                           "catalog_fallback": [status, media_type, hashlib.sha256(payload).hexdigest()]}
+        print(json.dumps(bare, sort_keys=True))
+        sys.exit(0)
     views = root / "views.cue"
     event_document = {'source': 'event-summary', 'stability': 'stable'}
     view_document = "package view\nviews: " + json.dumps({
@@ -287,17 +371,42 @@ with tempfile.TemporaryDirectory() as directory:
            for key, (instrument, stability, _) in named_selectors.items()},
     }) + "\n"
     views.write_text(view_document)
-    observed = browse(root, [*local, "--skip-policies", "--cue-view-file", views], True,
-                      caller_view=views, named_oracle=named_oracle)
+    configured_surface = {}
+    configured_args = [*local, "--skip-policies", "--cue-view-file", views]
+    observed = browse(root, configured_args, True, caller_view=views, named_oracle=named_oracle,
+                      surface=configured_surface)
+    # The same view file that produced a frozen live catalog must be validated
+    # afresh on cold start. A malformed replacement refuses before listen.
+    views.write_text('package view\nviews: invalid: {source: "metric-inventory", stability: "stable"}\n')
+    refused([*configured_args, "--bind", "127.0.0.1:0"], "could not evaluate CUE serve view")
+    views.write_text(restart_view_document)
+    browse(root, configured_args, True, restart=True)
     views.write_text(view_document)
     # The generated schema reflects current Rust types (including today's
     # deprecation vocabulary), not the historical stock JSON Schema.
+    legacy_surface, plain_surface = {}, {}
+    no_jq = os.environ.get("WEAVER_NO_JQ") == "1"
     baseline = browse(
         root, args_for(native, cfg, "--skip-policies", "-r", source), False,
-        disabled_build=os.environ.get("WEAVER_NO_JQ") == "1",
+        disabled_build=no_jq, surface=legacy_surface,
     )
     assert semantic(expected[:-1]) == semantic(observed[:-1])
     assert semantic(baseline) == semantic(observed)
+    plain = browse(root, [*local, "--skip-policies"], True, surface=plain_surface)
+    assert semantic(plain) == semantic(observed)
+    plain_api, configured_api = (json.loads(surface["openapi"]) for surface in (plain_surface, configured_surface))
+    assert configured_api["paths"].pop("/api/v1/registry/projection")["get"]["responses"]["200"]
+    assert configured_api == plain_api
+    # When a verified predecessor of this feature profile is available,
+    # require *unconfigured* OpenAPI and SPA-fallback bytes to be identical.
+    if prior := os.environ.get("WEAVER_SERVE_COMPAT_BASELINE"):
+        prior_legacy, prior_plain = {}, {}
+        browse(root, args_for(prior, cfg, "--skip-policies", "-r", source), False,
+               disabled_build=no_jq, surface=prior_legacy)
+        browse(root, [prior, *local[1:], "--skip-policies"], True, surface=prior_plain)
+        assert legacy_surface == prior_legacy
+        assert plain_surface == prior_plain
+        print("Unconfigured HTTP surface and OpenAPI are byte-identical to the same-profile predecessor.")
 
     refused([*local, "--bind", "127.0.0.1:0"], "cannot enforce Weaver policies")
     refused([*local, "--skip-policies", "--bind", "0.0.0.0:0"], "requires a loopback bind")
@@ -368,4 +477,4 @@ dependencyInputs: attributeProvider: {
             "registries without dependencies")
     print("Verified stock/CUE HTTP browse, typed stats, fixed projections, jq refusal and startup guards.")
     print("Verified frozen caller-defined event and 0/1/2 metric CUE arrays against exact stock HTTP, "
-          "pre-bind refusal, and name-only HTTP retrieval.")
+          "raw query/receipt fencing, opt-in name discovery, and live-versus-cold startup readback.")

@@ -46,6 +46,8 @@ mod live_check;
 mod mcp;
 mod otlp;
 mod package;
+#[cfg(all(test, target_os = "linux"))]
+mod producer_bound_fixture;
 mod resolve;
 mod search;
 mod stats;
