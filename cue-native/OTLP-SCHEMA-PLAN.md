@@ -114,3 +114,57 @@ normalized entry remains unchanged and accepts exact integer literals.
 CUE parses quoted decimals directly to exact integers, checks signed/unsigned
 64-bit bounds, then uses the same normalized planner. No binary protobuf
 parser, transport listener, or live migration is introduced.
+
+## Check a rollback candidate against post-rollout data
+
+Use the optional inverse adapter with **data written after rollout**, not a
+copy of the pre-rollout batch. For example, the published OpenTelemetry
+1.40.0 schema renames `system.memory.shared` from 1.39.0 to
+`system.memory.linux.shared` in 1.40.0. Both declarations use bytes (`By`).
+
+```sh
+CUE_REGISTRY=none cue export cue-native/otlp-schema-plan.cue \
+  cue-native/otlp-schema-plan-reverse.cue post-rollout.json rollback-map.json \
+  -e otlpSchemaReversePlanJSON --out text
+```
+
+Use the normalized input shape above. The observed scope should carry the
+**new** schema URL and metric name. Place the original forward map in
+`otlpForwardMapping` and explicitly declare the unchanged unit for each
+included old metric in the inverse policy:
+
+```json
+{
+  "otlpForwardMapping": {
+    "version": "otlp-metric-name-map/v1",
+    "scopes": {
+      "https://opentelemetry.io/schemas/1.39.0": {
+        "target_schema_url": "https://opentelemetry.io/schemas/1.40.0",
+        "metric_names": {"system.memory.shared": "system.memory.linux.shared"}
+      }
+    }
+  },
+  "otlpInversePolicy": {
+    "version": "otlp-metric-name-inverse-policy/v1",
+    "source_units": {
+      "https://opentelemetry.io/schemas/1.39.0": {"system.memory.shared": "By"}
+    }
+  }
+}
+```
+
+The command emits an inverse **plan** only if every target schema uniquely
+identifies its original scope schema, every observed metric is in the image
+of that map, and its unit equals the reviewed source unit. The planner
+refuses nonempty/dropped scope attributes because this mapping knows only
+metric names, not how to interpret those attributes under the old schema.
+Resource metadata and its separate URL are left intact; point values and
+nanoseconds are unchanged. An ambiguous map with two source schemas
+converging on one target can still be used for rollout but is **forward-only**
+here. A new post-rollout metric outside the declared map also prevents an
+inverse for the whole batch; no bytes are emitted.
+
+The inverse policy is a caller-supplied assertion that the selected change
+is name-only. The planner does not infer semantic equivalence from equal
+units, prove compatibility for unseen records, fetch schema URLs, or execute
+a rollback.
