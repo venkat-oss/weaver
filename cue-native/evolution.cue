@@ -251,9 +251,9 @@ _evolutionReady: _rolloutReady &
 	(len(_unsupportedEvolutionMetricRefinements) == 0) &
 	list.UniqueItems([for change in _metricRenames {change.from}]) &
 	list.UniqueItems([for change in _metricRenames {change.to}]) &
-	(_unmappedEvolutionMetrics.baseline == _unmappedEvolutionMetrics.head) &
-	(_unmappedEvolutionRequirements.baseline == _unmappedEvolutionRequirements.head) &
-	(_evolutionBaselineFields == _evolutionHeadFields) &
+	(close(_unmappedEvolutionMetrics.baseline) == close(_unmappedEvolutionMetrics.head)) &
+	(close(_unmappedEvolutionRequirements.baseline) == close(_unmappedEvolutionRequirements.head)) &
+	(close(_evolutionBaselineFields) == close(_evolutionHeadFields)) &
 	!list.Contains([for c in _metricRenameChecks {
 		c.sourceExists && c.targetExists && !c.targetIsNew && !c.sourceRemoved &&
 		c.sameDefinition && c.sameRequirementPresence
