@@ -1,9 +1,12 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // SPDX-License-Identifier: Apache-2.0
 
 package registry
 
-import "strings"
+import (
+	"list"
+	"strings"
+)
 
 #MissingNamespaceFinding: {
 	id:    "missing_namespace"
@@ -28,7 +31,7 @@ let namespacePolicyPrefixes = {
 	for key, _ in resolvedRegistry.attributes.visible
 	let parts = strings.Split(key, ".")
 	for i, _ in parts if i > 0 {
-		(strings.Join(parts[:i], ".")): true
+		(strings.Join(list.Take(parts, i), ".")): true
 	}
 }
 
@@ -43,15 +46,17 @@ let namespacePolicyPrefixes = {
 	boundExtensions: []
 	let matches = [
 		for i, _ in parts if i > 0
-		let prefix = strings.Join(parts[:i], ".")
+		let prefix = strings.Join(list.Take(parts, i), ".")
 		if namespacePolicyPrefixes[prefix] != _|_ {prefix},
 	]
 	unboundExtensions: [
 		if len(matches) > 0 {
-			#ExtendsNamespaceFinding & {context: {
-				attribute_key: attributeKey
-				namespace:     matches[len(matches)-1]
-			}}
+			#ExtendsNamespaceFinding & {
+				context: {
+					attribute_key: attributeKey
+					namespace:     matches[len(matches)-1]
+				}
+			}
 		},
 	]
 }
