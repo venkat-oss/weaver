@@ -287,6 +287,7 @@ metrics:
     unit: "1"
     stability: stable
     brief: Peer requests.
+    requirement_level: recommended
     attributes: [{ref: lab.id, requirement_level: required}]
 """)
     peer_pair = work / "published-peer"
@@ -309,6 +310,28 @@ metrics:
         exact_cli = work / "metrics-only-cli"
         assert cli(exact_cli, exact_pairs) == stock_scope
         assert {n: decode(exact_cli / n) for n in files} == {n: decode(exact_native / n) for n in files}
+
+    # Omitted and explicit recommended resolve to the same default, but
+    # are not the same stock wire requirement and cannot prove a base alias.
+    for index, (name, advertises) in enumerate((("lab.request", True), ("lab.peer", False))):
+        forged_requirement = work / f"metrics-only-forged-requirement-{index}"
+        shutil.copytree(exact_pairs[index], forged_requirement)
+        wire_with_alias = decode(forged_requirement / "resolved.yaml")
+        base_row, = [row for row in wire_with_alias["registry"]["metrics"] if row["name"] == name]
+        alias_row, = [row for row in wire_with_alias["refinements"]["metrics"] if row["id"] == name]
+        assert ("requirement_level" in base_row) is not advertises
+        assert ("requirement_level" in alias_row) is not advertises
+        if advertises:
+            alias_row["requirement_level"] = "recommended"
+        else:
+            assert alias_row.pop("requirement_level") == "recommended"
+        (forged_requirement / "resolved.yaml").write_text(json.dumps(wire_with_alias))
+        crossed_requirements = list(exact_pairs)
+        crossed_requirements[index] = forged_requirement
+        publish(forbidden, crossed_requirements, failure="staged same-ID metric refinement differs from base")
+        if candidate:
+            cli(forbidden, crossed_requirements, failure="staged same-ID metric refinement differs from base")
+        assert not forbidden.exists()
 
     exact_wildcard = work / "metrics-only-wildcard.yaml"
     exact_wildcard.write_text("file_format: definition/2\nimports: {metrics: ['lab.*']}\n")
