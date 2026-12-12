@@ -3,6 +3,8 @@
 //! Command to manage diagnostic messages
 
 mod init;
+#[cfg(not(feature = "paired-local-v2-stats-native-only"))]
+pub(crate) mod packages_compact;
 pub(crate) mod preflight;
 
 use crate::CmdResult;

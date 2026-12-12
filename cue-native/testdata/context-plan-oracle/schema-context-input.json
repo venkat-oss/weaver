@@ -1,0 +1,145 @@
+{
+  "otlpContextInput": {
+    "resource_metrics": [
+      {
+        "schema_url": "https://example.test/telemetry/a/1.0.0",
+        "resource": {
+          "attributes": [
+            {
+              "name": "service.name",
+              "type": "string",
+              "value": "svc.α"
+            }
+          ]
+        },
+        "scope_metrics": [
+          {
+            "schema_url": "https://example.test/telemetry/a/1.0.0",
+            "scope": {
+              "name": "single.scope",
+              "version": "v1",
+              "dropped_attributes_count": 0,
+              "attributes": [
+                {
+                  "name": "scope.count",
+                  "type": "int",
+                  "value": 9007199254740993
+                }
+              ]
+            },
+            "metrics": [
+              {
+                "name": "demo.current",
+                "unit": "1",
+                "point": {
+                  "end_time_unix_nano": 1700000000123456789,
+                  "value": {
+                    "kind": "as_int",
+                    "data": 9007199254740993
+                  }
+                }
+              },
+              {
+                "name": "demo.current",
+                "unit": "1",
+                "point": {
+                  "end_time_unix_nano": 1700000000123456790,
+                  "value": {
+                    "kind": "as_int",
+                    "data": -7
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "schema_url": "https://example.test/telemetry/b/1.0.0",
+            "scope": {
+              "name": "single.scope",
+              "version": "v1",
+              "dropped_attributes_count": 0,
+              "attributes": [
+                {
+                  "name": "scope.count",
+                  "type": "int",
+                  "value": 9007199254740993
+                }
+              ]
+            },
+            "metrics": [
+              {
+                "name": "demo.current",
+                "unit": "1",
+                "point": {
+                  "end_time_unix_nano": 1700000000234567890,
+                  "value": {
+                    "kind": "as_int",
+                    "data": 9007199254740994
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "schema_url": "https://example.test/telemetry/b/1.0.0",
+            "metrics": [
+              {
+                "name": "demo.current",
+                "unit": "1",
+                "point": {
+                  "end_time_unix_nano": 1700000000345678901,
+                  "value": {
+                    "kind": "as_int",
+                    "data": 17
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "schema_url": "https://example.test/telemetry/a/1.0.0",
+        "resource": {
+          "attributes": [
+            {
+              "name": "service.name",
+              "type": "string",
+              "value": "svc.β"
+            }
+          ]
+        },
+        "scope_metrics": [
+          {
+            "schema_url": "https://example.test/telemetry/a/1.0.0",
+            "scope": {
+              "name": "other.scope",
+              "version": "v2",
+              "dropped_attributes_count": 0,
+              "attributes": [
+                {
+                  "name": "scope.count",
+                  "type": "int",
+                  "value": -3
+                }
+              ]
+            },
+            "metrics": [
+              {
+                "name": "demo.current",
+                "unit": "1",
+                "point": {
+                  "end_time_unix_nano": 1700000000456789012,
+                  "value": {
+                    "kind": "as_int",
+                    "data": -9
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

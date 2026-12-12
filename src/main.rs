@@ -267,16 +267,13 @@ fn run_command(cli: &Cli) -> ExitDirectives {
         }
     };
     let cfg = weaver_config.as_ref();
-    if !weaver_forge::JINJA_AVAILABLE {
-        if let Err(error) = diagnostic::preflight::validate(cli, cfg) {
-            // Use stderr directly: the requested renderer is unavailable, and
-            // --quiet must still report why no command effects took place.
-            diagnostic::preflight::report(&error);
-            return ExitDirectives {
-                exit_code: 1,
-                warnings: None,
-            };
-        }
+    if let Err(error) = diagnostic::preflight::validate(cli, cfg, weaver_forge::JINJA_AVAILABLE) {
+        // An unavailable renderer must stop before any command effects.
+        diagnostic::preflight::report(&error);
+        return ExitDirectives {
+            exit_code: 1,
+            warnings: None,
+        };
     }
     let vdir_loader = resolve_vdir_loader(cli, cfg);
     let cmd_result = match &cli.command {
@@ -634,6 +631,10 @@ fn print_diagnostics(
 /// Render the diagnostic messages based on the diagnostic configuration and return the exit
 /// directives based on the diagnostic messages and the CmdResult quiet mode.
 fn process_diagnostics(cmd_result: CmdResult) -> ExitDirectives {
+    #[cfg(not(feature = "paired-local-v2-stats-native-only"))]
+    if cmd_result.diagnostics.diagnostic_format == diagnostic::packages_compact::FORMAT {
+        return diagnostic::packages_compact::process(cmd_result);
+    }
     let diagnostics = &cmd_result.diagnostics;
     let mut exit_directives = if let Ok(exit_directives) = &cmd_result.command_result {
         exit_directives.clone()

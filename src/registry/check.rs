@@ -98,6 +98,44 @@ pub struct RegistryCheckArgs {
     pub diagnostic: DiagnosticArgs,
 }
 
+#[cfg(not(feature = "paired-local-v2-stats-native-only"))]
+impl RegistryCheckArgs {
+    /// Only these command branches return diagnostics without emitting any
+    /// other payload. Refuse new/alternate selectors before command dispatch.
+    pub(crate) fn admits_fixed_diagnostics(&self, cfg: Option<&WeaverConfig>) -> bool {
+        if self.cue_policy_profile.is_some() {
+            // Separate bounded policies and presentation are not implicitly
+            // composable. Refuse named-profile effects before model intake.
+            return false;
+        }
+        let Ok(effective) = load_config(self, cfg) else {
+            return false;
+        };
+        self.registry.v2 == Some(true)
+            && matches!(
+                &self.registry.registry,
+                Some(VirtualDirectoryPath::LocalFolder { .. })
+            )
+            && self.baseline_registry.is_none()
+            && !self.cue_v1_directory
+            && !self.cue_v1_recursive
+            && self.cue_v1_source_archive.is_none()
+            && self.cue_v1_event_body_preview.is_none()
+            && self.cue_authoring_enum_file.is_none()
+            && self.cue_authoring_policy_file.is_none()
+            && effective.config.cue_file.is_none()
+            && effective.config.cue_policy_file.is_none()
+            && effective.config.cue_baseline_file.is_none()
+            && !effective.registry.follow_symlinks
+            && !effective.policy.display_policy_coverage
+            && effective
+                .policy
+                .policies
+                .iter()
+                .all(|policy| matches!(policy, VirtualDirectoryPath::LocalFolder { .. }))
+    }
+}
+
 /// Check a semantic convention registry.
 pub(crate) fn command(
     args: &RegistryCheckArgs,
