@@ -141,6 +141,7 @@ const CUE_LOCAL_FLAT_FILES: &str = "cue-local-flat-files";
 const CUE_LOCAL_ATTRIBUTE_TREE: &str = "cue-local-attribute-tree";
 const CUE_LOCAL_METRIC_TREE: &str = "cue-local-metric-tree";
 const CUE_LOCAL_RUST_ATTRIBUTE_INDEX: &str = "cue-local-rust-attribute-index";
+const CUE_LOCAL_RUST_METRIC_INDEX: &str = "cue-local-rust-metric-index";
 const CUE_LOCAL_RUST_ATTRIBUTE_NAMESPACE: &str = "cue-local-rust-attribute-namespace";
 const CUE_LOCAL_ENTITY_IDENTITY: &str = "cue-local-entity-identity";
 
@@ -791,7 +792,7 @@ fn publish_schema_url_text(output: &Path, text: &str) -> Result<(), DiagnosticMe
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct FixedRustAttributePlan {
+struct FixedRustArtifactPlan {
     version: String,
     files: Vec<LocalGeneratedFile>,
 }
@@ -810,12 +811,39 @@ fn generate_cue_local_rust_attribute_index(
         )],
     )?;
     let warnings = cue.validate()?;
-    let plan: FixedRustAttributePlan = cue.export("rustAttributeIndexPlan")?;
+    let plan: FixedRustArtifactPlan = cue.export("rustAttributeIndexPlan")?;
     flat::publish(
         output,
         Some(&plan.version),
         &plan.files,
         flat::OutputLayout::RustAttributeIndex,
+    )?;
+    Ok(ExitDirectives {
+        exit_code: 0,
+        warnings,
+    })
+}
+
+fn generate_cue_local_rust_metric_index(
+    files: &[PathBuf],
+    output: &Path,
+) -> Result<ExitDirectives, DiagnosticMessages> {
+    flat::require_supported_if(true)?;
+    let cue = flat::snapshot_registry(
+        files,
+        None,
+        &[(
+            "rust_metric_index.cue",
+            include_str!("../../cue-native/rust-metric-index.cue"),
+        )],
+    )?;
+    let warnings = cue.validate()?;
+    let plan: FixedRustArtifactPlan = cue.export("rustMetricIndexPlan")?;
+    flat::publish(
+        output,
+        Some(&plan.version),
+        &plan.files,
+        flat::OutputLayout::RustMetricIndex,
     )?;
     Ok(ExitDirectives {
         exit_code: 0,
@@ -838,7 +866,7 @@ fn generate_cue_local_rust_attribute_namespace(
         ],
     )?;
     let warnings = cue.validate()?;
-    let plan: FixedRustAttributePlan = cue.export("rustAttributeNamespacePlan")?;
+    let plan: FixedRustArtifactPlan = cue.export("rustAttributeNamespacePlan")?;
     flat::publish(
         output,
         Some(&plan.version),
@@ -1070,7 +1098,9 @@ pub(crate) fn command(
     let config = &cmd_config.config;
     if matches!(
         config.target.as_str(),
-        CUE_LOCAL_RUST_ATTRIBUTE_INDEX | CUE_LOCAL_RUST_ATTRIBUTE_NAMESPACE
+        CUE_LOCAL_RUST_ATTRIBUTE_INDEX
+            | CUE_LOCAL_RUST_ATTRIBUTE_NAMESPACE
+            | CUE_LOCAL_RUST_METRIC_INDEX
     ) {
         let namespace_target = config.target == CUE_LOCAL_RUST_ATTRIBUTE_NAMESPACE;
         // A fixed artifact, never the Forge Rust target or its fallback.
@@ -1121,11 +1151,16 @@ pub(crate) fn command(
                     Some("error") => flat::RustAttributeNamespace::Error,
                     _ => return Err(cue_error("namespace must be client, server, or error")),
                 },
-                _ => return Err(cue_error(
-                    "cue-local-rust-attribute-namespace requires exactly one --param namespace=client|server|error",
-                )),
+                _ => {
+                    return Err(cue_error(
+                        "cue-local-rust-attribute-namespace requires exactly one --param namespace=client|server|error",
+                    ));
+                }
             };
             return generate_cue_local_rust_attribute_namespace(files, output, namespace);
+        }
+        if config.target == CUE_LOCAL_RUST_METRIC_INDEX {
+            return generate_cue_local_rust_metric_index(files, output);
         }
         return generate_cue_local_rust_attribute_index(files, output);
     }
@@ -1273,7 +1308,7 @@ pub(crate) fn command(
     }
     if config.cue_file.is_some() || config.cue_policy_file.is_some() {
         return Err(cue_error(
-            "CUE inputs require cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, cue-otel-event-markdown, cue-otel-entity-markdown, cue-otel-attribute-markdown, cue-otel-metric-markdown, cue-otel-signals-markdown, cue-grouped-attributes, cue-local-attributes, cue-local-conditional-markdown, cue-local-text-markdown, cue-local-schema-url-text, cue-local-flat-files, cue-local-attribute-tree, cue-local-metric-tree, cue-local-entity-identity, cue-local-rust-attribute-index, or cue-local-rust-attribute-namespace",
+            "CUE inputs require cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, cue-otel-event-markdown, cue-otel-entity-markdown, cue-otel-attribute-markdown, cue-otel-metric-markdown, cue-otel-signals-markdown, cue-grouped-attributes, cue-local-attributes, cue-local-conditional-markdown, cue-local-text-markdown, cue-local-schema-url-text, cue-local-flat-files, cue-local-attribute-tree, cue-local-metric-tree, cue-local-entity-identity, cue-local-rust-attribute-index, cue-local-rust-attribute-namespace, or cue-local-rust-metric-index",
         ));
     }
     if !cfg!(feature = "legacy-jinja") {

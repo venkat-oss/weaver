@@ -194,6 +194,7 @@ impl RustAttributeNamespace {
 pub(super) enum OutputLayout<'a> {
     Flat,
     RustAttributeIndex,
+    RustMetricIndex,
     RustAttributeNamespace(RustAttributeNamespace),
     AttributeTree {
         namespaces: &'a [String],
@@ -209,6 +210,7 @@ impl OutputLayout<'_> {
         match self {
             Self::Flat => "weaver.generator.files/v1",
             Self::RustAttributeIndex => "weaver.generator.rust-attribute-index/v1",
+            Self::RustMetricIndex => "weaver.generator.rust-metric-index/v1",
             Self::RustAttributeNamespace(_) => "weaver.generator.rust-attribute-namespace/v1",
             Self::AttributeTree { .. } => "weaver.generator.attribute-tree/v1",
             Self::MetricTree { .. } => "weaver.generator.metric-tree/v1",
@@ -221,7 +223,7 @@ impl OutputLayout<'_> {
             Self::RustAttributeIndex
             | Self::RustAttributeNamespace(_)
             | Self::AttributeTree { .. } => Some("attributes"),
-            Self::MetricTree { .. } => Some("metrics"),
+            Self::RustMetricIndex | Self::MetricTree { .. } => Some("metrics"),
         }
     }
 }
@@ -247,6 +249,7 @@ fn validate(
     }
     let fixed_rust_path = match layout {
         OutputLayout::RustAttributeIndex => Some("attributes/mod.rs"),
+        OutputLayout::RustMetricIndex => Some("metrics/mod.rs"),
         OutputLayout::RustAttributeNamespace(namespace) => Some(namespace.path()),
         _ => None,
     };
@@ -293,6 +296,7 @@ fn validate(
         let authorization = match layout {
             OutputLayout::Flat
             | OutputLayout::RustAttributeIndex
+            | OutputLayout::RustMetricIndex
             | OutputLayout::RustAttributeNamespace(_) => None,
             OutputLayout::AttributeTree {
                 namespaces,
@@ -533,6 +537,35 @@ mod tests {
         )
         .is_err());
         assert!(validate_flat(version, &[file("attributes/mod.rs", 1)]).is_err());
+    }
+
+    #[test]
+    fn rust_metric_index_layout_grants_only_its_fixed_bounded_path() {
+        let layout = OutputLayout::RustMetricIndex;
+        let version = Some("weaver.generator.rust-metric-index/v1");
+        assert!(validate(version, &[file("metrics/mod.rs", 1)], layout).is_ok());
+        assert!(validate(version, &[file("metrics/mod.rs", 0)], layout).is_err());
+        assert!(validate(version, &[file("metrics/mod.rs", 65_537)], layout).is_err());
+        for wrong in [
+            "attributes/mod.rs",
+            "metrics/../mod.rs",
+            "metrics/extra.rs",
+            "metrics/mod.md",
+        ] {
+            assert!(validate(version, &[file(wrong, 1)], layout).is_err());
+        }
+        assert!(validate(
+            version,
+            &[file("metrics/mod.rs", 1), file("metrics/mod.rs", 1)],
+            layout
+        )
+        .is_err());
+        assert!(validate(
+            Some("weaver.generator.rust-attribute-index/v1"),
+            &[file("metrics/mod.rs", 1)],
+            layout
+        )
+        .is_err());
     }
 
     #[test]
