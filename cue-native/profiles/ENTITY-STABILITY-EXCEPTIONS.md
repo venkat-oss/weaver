@@ -28,3 +28,8 @@ Use the existing --v2 --cue-file MODEL.cue --cue-policy-file POLICY.cue
 check or package path. This slice covers local base entities and their
 resolved bindings, not arbitrary Rego or automatic policy discovery.
 Ordinary policy defaults are unchanged.
+
+The exception cannot waive entity shape validation. Listing the same
+attribute in both identity and description is invalid even on an exempted
+entity. Repeated exception strings are kept in the authored order in the
+package; evaluation checks membership, not the number of occurrences.

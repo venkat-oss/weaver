@@ -78,11 +78,14 @@ def main(stock, cue, packages, *native):
                              if k!="type" and v is not None}
                             for row in json.loads(proc.stderr or b"[]") if "violation" in row["error"]])
 
-        def fixture(*, annotation=None, opt_in=False, peer=False, development=False):
+        def fixture(*, annotation=None, opt_in=False, peer=False, development=False,
+                    overlap=False, wrong_subject=False):
             e = dict(type="demo.host", stability="development" if development else "stable",
                      brief="A host.", identity=[{"ref":"demo.id"}],
                      description=[{"ref":"demo.detail",
                                    "requirement_level":"opt_in" if opt_in else "recommended"}])
+            if overlap:
+                e["description"].append({"ref":"demo.id","requirement_level":"recommended"})
             if annotation is not None:
                 e["annotations"] = annotation
             entities = [e]
@@ -90,9 +93,15 @@ def main(stock, cue, packages, *native):
                 entities.append(dict(type="demo.host.peer", stability="stable", brief="Neighbor.",
                                      identity=[{"ref":"demo.id"}],
                                      description=[{"ref":"demo.detail", "requirement_level":"recommended"}]))
-            return dict(file_format="definition/2", entities=entities,
+            data = dict(file_format="definition/2", entities=entities,
                         attributes=[dict(key=k, type="string", stability="development", brief=k+".")
                                     for k in ("demo.id","demo.detail")])
+            if wrong_subject:
+                data["metrics"] = [dict(name="demo.z.measure", brief="Measurement.", instrument="gauge",
+                                       stability="stable", unit="1", requirement_level="recommended",
+                                       annotations={"stability":{"policy_exceptions":[EXCEPTION]}},
+                                       attributes=[{"ref":"demo.detail","requirement_level":"recommended"}])]
+            return data
 
         def import_model(data, status=0):
             source_file.write_text(json.dumps(data))
@@ -108,10 +117,15 @@ def main(stock, cue, packages, *native):
             return records(json.loads(run(cue,"export",*inputs,path,"-e","packageFindings").stdout))
 
         proper = {"stability":{"policy_exceptions":[EXCEPTION]}}
+        duplicates = {"stability":{"policy_exceptions":["unrelated",EXCEPTION,EXCEPTION]}}
         expected_plain = [("demo.host","demo.detail"),("demo.host","demo.id")]
         cases = (
             ("ordinary", {}, expected_plain),
             ("authored-exception", {"annotation":proper}, []),
+            ("repeated-exceptions", {"annotation":duplicates}, []),
+            ("wrong-subject", {"annotation":{"stability":{
+                "policy_exceptions":["metric_lower_stability_attribute"]}},"wrong_subject":True},
+             [*expected_plain,("demo.z.measure","demo.detail")]),
             ("empty", {"annotation":{"stability":{"policy_exceptions":[]}}}, expected_plain),
             ("wrong-key", {"annotation":{"stability":{"policy_exceptions":[EXCEPTION+"s"]}}}, expected_plain),
             ("wrong-namespace", {"annotation":{"compatibility":{"policy_exceptions":[EXCEPTION]}}}, expected_plain),
@@ -123,7 +137,8 @@ def main(stock, cue, packages, *native):
         for label, options, want in cases:
             import_model(fixture(**options))
             expected = findings(cmd(stock,"check","-r",source,"-p",rules,status=int(bool(want))))
-            assert all(row["id"]==ID for row in expected)
+            assert all(row["id"] == (ID if row["signal_type"]=="entity"
+                       else "stability_metric_lower_stability_attribute") for row in expected)
             assert [(r["signal_name"],r["context"]["attribute_key"]) for r in expected] == want, expected
             assert findings(cmd(stock,"check","-r",source)) == []
             assert projected() == expected
@@ -149,7 +164,7 @@ def main(stock, cue, packages, *native):
             else:
                 assert findings(cmd(binary,"package",*common,"-o",denied,status=1))==test_results["ordinary"]
             assert not denied.exists() and not list(root.glob(".weaver-cue.*"))
-            import_model(fixture(annotation=proper))
+            import_model(fixture(annotation=duplicates))
             if binary is None:
                 assert not run(HERE/"package.sh",allowed,*argv[2:]).stdout
             else:
@@ -157,13 +172,49 @@ def main(stock, cue, packages, *native):
             return [json.loads(run(cue,"export",allowed/leaf).stdout)
                     for leaf in ("manifest.yaml","resolved.yaml")]
 
-        model_snapshot = fixture(annotation=proper)
+        model_snapshot = fixture(annotation=duplicates)
         expected_package = package("stock", stock, root/"stock-allowed")
         assert package("pure-cue", None, root/"cue-allowed") == expected_package
         for i, binary in enumerate(native):
             assert package(f"native-{i}", binary, root/f"native-allowed-{i}") == expected_package
         entity = expected_package[1]["registry"]["entities"][0]
-        assert entity["annotations"] == proper and len(entity["identity"]) == len(entity["description"]) == 1
+        assert entity["annotations"] == duplicates and len(entity["identity"]) == len(entity["description"]) == 1
+        overlap_checks = {}
+        for label, annotations in (("plain-overlap",None),("excepted-overlap",proper)):
+            if model.exists():
+                model.unlink()
+            overlap = fixture(annotation=annotations, overlap=True)
+            import_model(overlap,status=1)
+            for command in ("check","package"):
+                target=root/f"stock-{label}-{command}"
+                output=("--resolved-registry-uri","resolved.yaml","-o",target) if command=="package" else ()
+                failed=cmd(stock,command,"-r",source,"-p",rules,*output,status=1)
+                assert findings(failed)==[] and not target.exists()
+                payload=json.loads(failed.stderr)
+                diagnoses=[entry["error"]["Resolver"]["FailToResolveDefinition"]["CompoundError"]
+                           for entry in payload if "Resolver" in entry["error"]]
+                [shape]=[e["AttributeInIdentityAndDescription"] for group in diagnoses for e in group]
+                assert shape["group_id"]=="demo.host" and shape["attribute_id"]=="demo.id"
+                assert shape["path_or_url"]==str(source_file)
+            # A caller cannot evade authoring preflight by providing a direct
+            # CUE model; the same canonical local-entity constraint rejects it.
+            import_model(fixture(annotation=annotations))
+            with model.open("a") as f:
+                f.write('\nregistry: entities: "demo.host": description: "demo.id": requirement_level: "recommended"\n')
+            failed=run(cue,"vet","-c",*inputs,contract,status=1)
+            assert not failed.stdout and b"both identity and description" in failed.stderr
+            target=root/f"cue-{label}"
+            failed=run(HERE/"package.sh",target,model,publication,policy,HERE/"materialized.cue",
+                       contract,finish,status=1)
+            assert not failed.stdout and b"both identity and description" in failed.stderr and not target.exists()
+            for i,binary in enumerate(native):
+                target=root/f"native-{label}-{i}"
+                failed=cmd(binary,"package","--cue-file",model,"--cue-file",publication,
+                           "--cue-policy-file",policy,"--resolved-registry-uri","resolved.yaml",
+                           "-o",target,status=1)
+                assert findings(failed)==[] and b"both identity and description" in failed.stderr
+                assert not target.exists()
+            overlap_checks[label]="refused by stock source resolution and CUE before report or package"
         model.unlink()
         import_model(fixture(annotation={"stability":{"policy_exceptions":EXCEPTION}}),status=1)
         import_model(fixture())
@@ -182,7 +233,7 @@ def main(stock, cue, packages, *native):
             assert findings(rejected)==[] and not target.exists()
             assert b"policy_exceptions" in rejected.stderr
         print(json.dumps(dict(cases=test_results, native_binaries=len(native),
-                              exact_package=True, malformed_typed_refused=True,
+                              exact_package=True, malformed_typed_refused=True, invalid_overlap_checks=overlap_checks,
                               fixture=model_snapshot, policy_source_sha256=POLICY_SHA),
                          sort_keys=True))
 

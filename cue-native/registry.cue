@@ -538,6 +538,11 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	requirement_level?: #SignalRequirement
 	identity: [string & !="", ...string & !=""] & list.UniqueItems()
 	description: [string]: #Reference
+	// Reject invalid base entity bindings before a policy exception can
+	// suppress their findings or an artifact can publish.
+	for key, _ in description if list.Contains(identity, key) {
+		error("attribute \(key) appears in both identity and description")
+	}
 }
 
 #EntityIdentityPatch: {
