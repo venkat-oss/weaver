@@ -11,6 +11,10 @@ import "list"
 	source!:     "metric-inventory"
 	instrument!: #Instrument
 	stability!:  "development" | "stable"
+} | {
+	source!:    "span-summary"
+	kind!:      #SpanKind
+	stability!: "development" | "stable"
 }
 
 _serveCallerViews: [string]: #ServeCallerView
@@ -26,6 +30,17 @@ serveCallerViewResults: close({
 		(name): [
 			for row in serveBrowseSnapshot.projections.metric_inventory
 			if row.instrument == spec.instrument && row.stability == spec.stability {row},
+		] & list.MaxItems(50)
+	}
+	for name, spec in _serveCallerViews if spec.source == "span-summary" {
+		(name): [
+			for spanType in list.SortStrings([for key, _ in resolvedRegistry.spans {key}])
+			let span = resolvedRegistry.spans[spanType]
+			if span.kind == spec.kind && span.stability == spec.stability {
+				kind:      span.kind
+				stability: span.stability
+				type:      spanType
+			},
 		] & list.MaxItems(50)
 	}
 })

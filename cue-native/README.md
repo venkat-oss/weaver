@@ -803,3 +803,24 @@ parameters, or policy overrides are used. Only `attributes/mod.rs` is written;
 the namespace implementation files and legacy Rust target remain separate.
 Linux requires an existing caller-owned, non-group-writable output parent.
 The complete file tree is published using no-replace atomic rename.
+
+### Fixed Rust attribute namespace child
+
+The separate explicit namespace target emits exactly one tested child module:
+
+```sh
+cue-native/import-mixed.sh --with-sources client.yaml > client.cue
+weaver registry generate --v2 --skip-policies --cue-file client.cue \
+  -D namespace=client cue-local-rust-attribute-namespace out
+```
+
+Select exactly one of `client` or `server`. The typed CUE slice accepts the
+two original stable scalar definitions for the selected namespace, with
+closed local authored shapes and exact canonical/source-fact agreement.
+The independently checked host capability is one literal
+`attributes/client.rs` or `attributes/server.rs` artifact, published in
+a fresh Linux output tree without replacing existing output. Use the
+separate explicit index target for `attributes/mod.rs`. This does not
+substitute either partial tree for Forge's full Rust target, and rejects
+project/template overrides, nonselected namespaces, and unsupported
+comment/attribute shapes.

@@ -157,9 +157,32 @@ pub(super) fn require_supported_if(enabled: bool) -> Result<(), DiagnosticMessag
 }
 
 #[derive(Clone, Copy)]
+pub(super) enum RustAttributeNamespace {
+    Client,
+    Server,
+}
+
+impl RustAttributeNamespace {
+    pub(super) fn selection(self) -> &'static str {
+        match self {
+            Self::Client => "package registry\nrustAttributeNamespace: \"client\"\n",
+            Self::Server => "package registry\nrustAttributeNamespace: \"server\"\n",
+        }
+    }
+
+    fn path(self) -> &'static str {
+        match self {
+            Self::Client => "attributes/client.rs",
+            Self::Server => "attributes/server.rs",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(super) enum OutputLayout<'a> {
     Flat,
     RustAttributeIndex,
+    RustAttributeNamespace(RustAttributeNamespace),
     AttributeTree {
         namespaces: &'a [String],
         selected: Option<&'a str>,
@@ -174,6 +197,7 @@ impl OutputLayout<'_> {
         match self {
             Self::Flat => "weaver.generator.files/v1",
             Self::RustAttributeIndex => "weaver.generator.rust-attribute-index/v1",
+            Self::RustAttributeNamespace(_) => "weaver.generator.rust-attribute-namespace/v1",
             Self::AttributeTree { .. } => "weaver.generator.attribute-tree/v1",
             Self::MetricTree { .. } => "weaver.generator.metric-tree/v1",
         }
@@ -182,7 +206,9 @@ impl OutputLayout<'_> {
     fn directory(self) -> Option<&'static str> {
         match self {
             Self::Flat => None,
-            Self::RustAttributeIndex | Self::AttributeTree { .. } => Some("attributes"),
+            Self::RustAttributeIndex
+            | Self::RustAttributeNamespace(_)
+            | Self::AttributeTree { .. } => Some("attributes"),
             Self::MetricTree { .. } => Some("metrics"),
         }
     }
@@ -207,17 +233,19 @@ fn validate(
     if version != Some(layout.version()) || !(1..=16).contains(&files.len()) {
         return Err(cue_error("expected one bounded v1 generated file plan"));
     }
-    if matches!(layout, OutputLayout::RustAttributeIndex) {
+    let fixed_rust_path = match layout {
+        OutputLayout::RustAttributeIndex => Some("attributes/mod.rs"),
+        OutputLayout::RustAttributeNamespace(namespace) => Some(namespace.path()),
+        _ => None,
+    };
+    if let Some(expected) = fixed_rust_path {
         return match files {
-            [file]
-                if file.path == "attributes/mod.rs"
-                    && (1..=65_536).contains(&file.contents.len()) =>
-            {
+            [file] if file.path == expected && (1..=65_536).contains(&file.contents.len()) => {
                 Ok(())
             }
-            _ => Err(cue_error(
-                "expected exactly one bounded attributes/mod.rs artifact",
-            )),
+            _ => Err(cue_error(format!(
+                "expected exactly one bounded {expected} artifact"
+            ))),
         };
     }
     let mut paths = BTreeSet::new();
@@ -251,7 +279,9 @@ fn validate(
             return Err(cue_error("invalid generated flat filename"));
         }
         let authorization = match layout {
-            OutputLayout::Flat | OutputLayout::RustAttributeIndex => None,
+            OutputLayout::Flat
+            | OutputLayout::RustAttributeIndex
+            | OutputLayout::RustAttributeNamespace(_) => None,
             OutputLayout::AttributeTree {
                 namespaces,
                 selected,
@@ -395,7 +425,7 @@ fn install(
 
 #[cfg(test)]
 mod tests {
-    use super::{validate, LocalGeneratedFile, OutputLayout};
+    use super::{validate, LocalGeneratedFile, OutputLayout, RustAttributeNamespace};
 
     fn validate_flat(
         version: Option<&str>,
@@ -491,6 +521,42 @@ mod tests {
         )
         .is_err());
         assert!(validate_flat(version, &[file("attributes/mod.rs", 1)]).is_err());
+    }
+
+    #[test]
+    fn rust_namespace_layout_requires_the_independently_selected_fixed_path() {
+        let version = Some("weaver.generator.rust-attribute-namespace/v1");
+        let client = OutputLayout::RustAttributeNamespace(RustAttributeNamespace::Client);
+        let server = OutputLayout::RustAttributeNamespace(RustAttributeNamespace::Server);
+        assert!(validate(version, &[file("attributes/client.rs", 5)], client).is_ok());
+        assert!(validate(version, &[file("attributes/server.rs", 5)], server).is_ok());
+        for path in [
+            "attributes/server.rs",
+            "attributes/client.rs/leaf",
+            "attributes/../client.rs",
+            "attributes//client.rs",
+            "attributes/mod.rs",
+        ] {
+            assert!(
+                validate(version, &[file(path, 5)], client).is_err(),
+                "{path}"
+            );
+        }
+        assert!(validate(
+            Some("weaver.generator.rust-attribute-index/v1"),
+            &[file("attributes/client.rs", 5)],
+            client
+        )
+        .is_err());
+        assert!(validate(
+            version,
+            &[
+                file("attributes/client.rs", 5),
+                file("attributes/server.rs", 5)
+            ],
+            client
+        )
+        .is_err());
     }
 
     #[test]

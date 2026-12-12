@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Startup-only declarative event and metric views for the frozen local CUE registry.
+//! Startup-only declarative event, metric and span views for the frozen local CUE registry.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -17,7 +17,7 @@ use weaver_common::diagnostic::DiagnosticMessages;
 use crate::registry::cue::{cue_error, CueRegistry};
 
 use super::types::{EventSummary, MetricInventoryRow};
-use weaver_semconv::v2::metric::InstrumentSpec;
+use weaver_semconv::v2::{metric::InstrumentSpec, span::SpanKindSpec};
 
 const CONFIG_BYTES: u64 = 32 * 1024;
 const VIEW_BYTES: usize = 16 * 1024;
@@ -40,6 +40,10 @@ enum NamedView {
         instrument: InstrumentSpec,
         stability: Stability,
     },
+    SpanSummary {
+        kind: SpanKindSpec,
+        stability: Stability,
+    },
 }
 
 #[derive(Deserialize, Serialize)]
@@ -47,6 +51,15 @@ enum NamedView {
 enum Stability {
     Stable,
     Development,
+}
+
+// Serialize in the pinned jq projection's lexical key order.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SpanSummary {
+    kind: SpanKindSpec,
+    stability: Stability,
+    r#type: String,
 }
 
 fn load(path: &Path) -> Result<ViewFile, DiagnosticMessages> {
@@ -149,6 +162,10 @@ pub(super) fn prepare(
             NamedView::EventSummary { .. } => {
                 let rows: Vec<EventSummary> = serde_json::from_value(rows).map_err(cue_error)?;
                 encode_rows(&rows, |row| &row.name)?
+            }
+            NamedView::SpanSummary { .. } => {
+                let rows: Vec<SpanSummary> = serde_json::from_value(rows).map_err(cue_error)?;
+                encode_rows(&rows, |row| &row.r#type)?
             }
             NamedView::MetricInventory { .. } => {
                 let rows: Vec<MetricInventoryRow> =

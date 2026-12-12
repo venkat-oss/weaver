@@ -141,6 +141,7 @@ const CUE_LOCAL_FLAT_FILES: &str = "cue-local-flat-files";
 const CUE_LOCAL_ATTRIBUTE_TREE: &str = "cue-local-attribute-tree";
 const CUE_LOCAL_METRIC_TREE: &str = "cue-local-metric-tree";
 const CUE_LOCAL_RUST_ATTRIBUTE_INDEX: &str = "cue-local-rust-attribute-index";
+const CUE_LOCAL_RUST_ATTRIBUTE_NAMESPACE: &str = "cue-local-rust-attribute-namespace";
 const CUE_LOCAL_ENTITY_IDENTITY: &str = "cue-local-entity-identity";
 
 pub(crate) fn cue_otel_event_projections() -> Vec<(&'static str, &'static str)> {
@@ -790,7 +791,7 @@ fn publish_schema_url_text(output: &Path, text: &str) -> Result<(), DiagnosticMe
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RustAttributeIndexPlan {
+struct FixedRustAttributePlan {
     version: String,
     files: Vec<LocalGeneratedFile>,
 }
@@ -809,12 +810,43 @@ fn generate_cue_local_rust_attribute_index(
         )],
     )?;
     let warnings = cue.validate()?;
-    let plan: RustAttributeIndexPlan = cue.export("rustAttributeIndexPlan")?;
+    let plan: FixedRustAttributePlan = cue.export("rustAttributeIndexPlan")?;
     flat::publish(
         output,
         Some(&plan.version),
         &plan.files,
         flat::OutputLayout::RustAttributeIndex,
+    )?;
+    Ok(ExitDirectives {
+        exit_code: 0,
+        warnings,
+    })
+}
+
+fn generate_cue_local_rust_attribute_namespace(
+    files: &[PathBuf],
+    output: &Path,
+    namespace: flat::RustAttributeNamespace,
+) -> Result<ExitDirectives, DiagnosticMessages> {
+    flat::require_supported_if(true)?;
+    let cue = flat::snapshot_registry(
+        files,
+        None,
+        &[
+            (
+                "rust_attribute_namespace.cue",
+                include_str!("../../cue-native/rust-attribute-namespace.cue"),
+            ),
+            ("rust_attribute_selection.cue", namespace.selection()),
+        ],
+    )?;
+    let warnings = cue.validate()?;
+    let plan: FixedRustAttributePlan = cue.export("rustAttributeNamespacePlan")?;
+    flat::publish(
+        output,
+        Some(&plan.version),
+        &plan.files,
+        flat::OutputLayout::RustAttributeNamespace(namespace),
     )?;
     Ok(ExitDirectives {
         exit_code: 0,
@@ -1039,20 +1071,25 @@ pub(crate) fn command(
 ) -> Result<ExitDirectives, DiagnosticMessages> {
     let cmd_config = load_config(args, cfg)?;
     let config = &cmd_config.config;
-    if config.target == CUE_LOCAL_RUST_ATTRIBUTE_INDEX {
+    if matches!(
+        config.target.as_str(),
+        CUE_LOCAL_RUST_ATTRIBUTE_INDEX | CUE_LOCAL_RUST_ATTRIBUTE_NAMESPACE
+    ) {
+        let namespace_target = config.target == CUE_LOCAL_RUST_ATTRIBUTE_NAMESPACE;
         // A fixed artifact, never the Forge Rust target or its fallback.
         let (Some(files), Some(output)) = (&args.cue_file, &args.output) else {
-            return Err(cue_error(
-                "cue-local-rust-attribute-index requires explicit --cue-file and an output directory",
-            ));
+            return Err(cue_error(format!(
+                "{} requires explicit --cue-file and an output directory",
+                config.target
+            )));
         };
-        if args.target.as_deref() != Some(CUE_LOCAL_RUST_ATTRIBUTE_INDEX)
+        if args.target.as_deref() != Some(config.target.as_str())
             || args.registry.v2 != Some(true)
             || args.policy.skip_policies != Some(true)
             || cfg.is_some()
             || args.templates.is_some()
             || args.template_config.is_some()
-            || args.param.is_some()
+            || (!namespace_target && args.param.is_some())
             || args.params.is_some()
             || args.future
             || weaver_common::diagnostic::is_future_mode_enabled()
@@ -1065,9 +1102,10 @@ pub(crate) fn command(
             || args.diagnostic.diagnostic_template.is_some()
             || args.diagnostic.diagnostic_stdout == Some(true)
         {
-            return Err(cue_error(
-                "cue-local-rust-attribute-index requires explicit --v2 and --skip-policies; it does not accept project config, templates, parameters, policies, or resolution overrides",
-            ));
+            return Err(cue_error(format!(
+                "{} requires explicit --v2 and --skip-policies; it does not accept project config, templates, legacy parameters, policies, or resolution overrides",
+                config.target
+            )));
         }
         guard_cue_registry(
             files,
@@ -1078,6 +1116,19 @@ pub(crate) fn command(
             &args.policy,
             cfg,
         )?;
+        if namespace_target {
+            let namespace = match args.param.as_deref() {
+                Some([(name, value)]) if name == "namespace" => match value.as_str() {
+                    Some("client") => flat::RustAttributeNamespace::Client,
+                    Some("server") => flat::RustAttributeNamespace::Server,
+                    _ => return Err(cue_error("namespace must be client or server")),
+                },
+                _ => return Err(cue_error(
+                    "cue-local-rust-attribute-namespace requires exactly one --param namespace=client|server",
+                )),
+            };
+            return generate_cue_local_rust_attribute_namespace(files, output, namespace);
+        }
         return generate_cue_local_rust_attribute_index(files, output);
     }
     if config.target == CUE_LOCAL_ENTITY_IDENTITY {
@@ -1221,7 +1272,7 @@ pub(crate) fn command(
     }
     if config.cue_file.is_some() || config.cue_policy_file.is_some() {
         return Err(cue_error(
-            "CUE inputs require cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, cue-otel-event-markdown, cue-otel-entity-markdown, cue-otel-attribute-markdown, cue-otel-metric-markdown, cue-otel-signals-markdown, cue-grouped-attributes, cue-local-attributes, cue-local-conditional-markdown, cue-local-text-markdown, cue-local-schema-url-text, cue-local-flat-files, cue-local-attribute-tree, cue-local-metric-tree, cue-local-entity-identity, or cue-local-rust-attribute-index",
+            "CUE inputs require cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, cue-otel-event-markdown, cue-otel-entity-markdown, cue-otel-attribute-markdown, cue-otel-metric-markdown, cue-otel-signals-markdown, cue-grouped-attributes, cue-local-attributes, cue-local-conditional-markdown, cue-local-text-markdown, cue-local-schema-url-text, cue-local-flat-files, cue-local-attribute-tree, cue-local-metric-tree, cue-local-entity-identity, cue-local-rust-attribute-index, or cue-local-rust-attribute-namespace",
         ));
     }
     if !cfg!(feature = "legacy-jinja") {

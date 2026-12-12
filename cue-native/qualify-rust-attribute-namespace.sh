@@ -73,3 +73,8 @@ Path(sys.argv[2]).write_text(left+'mixedInputSources:'+right.replace('10.1.2.80'
 PY
 refuse split-authored-example client "$t/split-witness.cue"
 test ! -e "$t/attributes"
+
+if [ -n "${WEAVER_NAMESPACE_CLI:-}" ]; then
+    tested=$(realpath "$(command -v "$WEAVER_NAMESPACE_CLI")")
+    python3 "$proof/qualify-rust-attribute-namespace-host.py" "$tested" "$t" "$t/$templates"
+fi

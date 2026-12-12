@@ -34,6 +34,19 @@ named_selectors = {
     "development-gauges": ("gauge", "development", ["app.throughput"]),
 }
 
+named_span_selectors = {
+    "stable-server-spans": ("server", "stable", ["http.alpha", "http.example"]),
+    "stable-client-spans": ("client", "stable", []),
+    "development-internal-spans": ("internal", "development", ["internal.task"]),
+}
+all_selectors = {**named_selectors, **named_span_selectors}
+
+
+def span_query(kind, stability):
+    return (f'.registry.spans[] | select(.stability == "{stability}" and .kind == "{kind}") | '
+            '{kind, stability, type}')
+
+
 def metric_query(instrument, stability):
     return (f'.registry.metrics[] | select(.stability == "{stability}" and .instrument == "{instrument}") | '
             '{name, instrument, unit, stability, required_attributes: ((.attributes // []) | '
@@ -214,7 +227,7 @@ def browse(root, args, use_cue, disabled_build=False, caller_view=None, named_or
                     del api["paths"][projection]
                     catalog_receipts = []
                     expected_catalog = json.dumps(
-                        sorted(["stable-events", *named_selectors]), separators=(",", ":")
+                        sorted(["stable-events", *all_selectors]), separators=(",", ":")
                     ).encode()
                     assert request(projection, raw=True, receipt=catalog_receipts) == expected_catalog
                     for protected in (projection, url):
@@ -224,32 +237,34 @@ def browse(root, args, use_cue, disabled_build=False, caller_view=None, named_or
                             assert controls == [(None, None)], (protected, encoded, controls)
                     assert request(projection, expected=405, method="POST", receipt=catalog_receipts) == b""
                     assert request(url, expected=405, method="POST", receipt=receipts) == b""
-                    metric_payloads = {}
+                    typed_payloads = {}
                     assert named_oracle is not None
-                    for key, (_, _, expected_names) in named_selectors.items():
-                        metric_url = projection + "/" + key
-                        metric_receipts = []
-                        body = request(metric_url, raw=True, receipt=metric_receipts)
+                    for key, (_, _, expected_names) in all_selectors.items():
+                        typed_url = projection + "/" + key
+                        typed_receipts = []
+                        body = request(typed_url, raw=True, receipt=typed_receipts)
                         assert body == named_oracle[key], (key, body, named_oracle[key])
                         projected = json.loads(body)
                         assert isinstance(projected, list) and len(projected) == len(expected_names)
-                        assert [row["name"] for row in projected] == expected_names
+                        identity_field = "type" if key in named_span_selectors else "name"
+                        assert [row[identity_field] for row in projected] == expected_names
                         for encoded in refused_queries:
-                            assert request(metric_url + encoded, expected=400, receipt=metric_receipts) == refusal_body
-                        assert request(metric_url, expected=405, method="POST", receipt=metric_receipts) == b""
-                        assert metric_receipts == [(key, digest)] + [(None, None)] * (len(refused_queries) + 1)
-                        metric_payloads[key] = body
+                            assert request(typed_url + encoded, expected=400, receipt=typed_receipts) == refusal_body
+                        assert request(typed_url, expected=405, method="POST", receipt=typed_receipts) == b""
+                        assert typed_receipts == [(key, digest)] + [(None, None)] * (len(refused_queries) + 1)
+                        typed_payloads[key] = body
                     neighboring = filter_url(metric_query(*named_selectors["development-gauges"][:2]))
-                    for path in (neighboring, jq_path):
+                    span_neighbor = filter_url(span_query(*named_span_selectors["development-internal-spans"][:2]))
+                    for path in (neighboring, span_neighbor, jq_path):
                         assert request(path, expected=501) == {
                             "error": "jq filters are unavailable in CUE browse mode"}
                     for replacement in ("malformed after startup", restart_view_document):
                         caller_view.write_text(replacement)
                         assert request(projection, raw=True, receipt=catalog_receipts) == expected_catalog
-                        for key, body in metric_payloads.items():
-                            metric_receipts = []
-                            assert request(projection + "/" + key, raw=True, receipt=metric_receipts) == body
-                            assert metric_receipts == [(key, digest)]
+                        for key, body in typed_payloads.items():
+                            typed_receipts = []
+                            assert request(projection + "/" + key, raw=True, receipt=typed_receipts) == body
+                            assert typed_receipts == [(key, digest)]
                         assert request(url, raw=True, receipt=receipts) == payload
                         new_receipt = []
                         assert request(projection + "/" + restart_name, expected=404, receipt=new_receipt) == {
@@ -288,6 +303,18 @@ def browse(root, args, use_cue, disabled_build=False, caller_view=None, named_or
                         filter_url(metric_query(*named_selectors["development-gauges"][:2])), raw=True)
                     assert isinstance(json.loads(unbracketed), dict)
                     assert named_oracle["development-gauges"] == b"[" + unbracketed + b"]"
+                    for label, (kind, stability, expected_types) in named_span_selectors.items():
+                        exact_query = f"[{span_query(kind, stability)}] | sort_by(.type)"
+                        payload = request(filter_url(exact_query), raw=True)
+                        rows = json.loads(payload)
+                        assert isinstance(rows, list) and len(rows) == len(expected_types)
+                        assert [row["type"] for row in rows] == expected_types
+                        assert all(set(row) == {"kind", "stability", "type"} for row in rows)
+                        named_oracle[label] = payload
+                    single_span = request(
+                        filter_url(span_query(*named_span_selectors["development-internal-spans"][:2])), raw=True)
+                    assert isinstance(json.loads(single_span), dict)
+                    assert named_oracle["development-internal-spans"] == b"[" + single_span + b"]"
                     identity = request(jq_path, raw=True)
                     assert request(filter_url("."), raw=True) == identity
                     assert json.loads(identity)["schema_url"] == schema_url
@@ -321,9 +348,25 @@ def refused(args, diagnostic):
     # unwrapped message while still requiring refusal before binding.
     result = subprocess.run([*args, "--diagnostic-format", "json"],
                             cwd=repo, capture_output=True, text=True, timeout=15)
-    combined = result.stdout + result.stderr
-    assert result.returncode != 0 and diagnostic in combined, result
-    assert "HTTP server listening on" not in combined, result
+    messages = []
+    decoder = json.JSONDecoder()
+    for stream in (result.stdout, result.stderr):
+        # Progress lines can surround the JSON report. Parse complete arrays
+        # and inspect diagnostic text, not its escaped or wrapped encoding.
+        for start in re.finditer(r"^\[", stream, re.MULTILINE):
+            try:
+                report, _ = decoder.raw_decode(stream, start.start())
+            except json.JSONDecodeError:
+                continue
+            if isinstance(report, list):
+                for entry in report:
+                    if isinstance(entry, dict) and isinstance(entry.get("diagnostic"), dict):
+                        message = entry["diagnostic"].get("message")
+                        if isinstance(message, str):
+                            messages.append(message)
+    assert result.returncode != 0 and any(diagnostic in message for message in messages), result
+    assert all("HTTP server listening on" not in line
+               for line in [result.stdout, result.stderr, *messages]), result
 
 
 with tempfile.TemporaryDirectory() as directory:
@@ -337,17 +380,18 @@ with tempfile.TemporaryDirectory() as directory:
         encoding="utf-8")
     (source / "model.yaml").write_bytes((fixture / "model.yaml").read_bytes())
     (source / "metrics.yaml").write_bytes((metrics / "metrics.yaml").read_bytes())
+    (source / "spans.yaml").write_bytes((metrics / "spans.yaml").read_bytes())
     publication = root / "publication.cue"
     publication.write_text(
         f'package registry\npublication: {{schema_url: "{schema_url}", stability: "stable"}}\n',
         encoding="utf-8")
     exemplar = args_for(stock, cfg, "--skip-policies", "-r", source)
     local = args_for(native, cfg, "--cue-file", fixture / "registry.cue", "--cue-file", metrics / "metrics.cue",
-                     "--cue-file", publication)
+                     "--cue-file", metrics / "spans.cue", "--cue-file", publication)
     named_oracle = {}
     expected = browse(root, exemplar, False, named_oracle=named_oracle)
     if sys.argv[2:] == ["--stock-only"]:
-        print("Verified pinned stock jq projections, bracketed metric arrays, and neighboring controls.")
+        print("Verified pinned stock jq projections, bracketed metric/span arrays, and neighboring controls.")
         sys.exit(0)
     if sys.argv[2:] == ["--unconfigured-only"]:
         bare = {}
@@ -357,7 +401,8 @@ with tempfile.TemporaryDirectory() as directory:
             ("plain-cue", [*local, "--skip-policies"], True, False),
         ):
             surface = {}
-            browse(root, args, mode, disabled_build=no_jq, surface=surface)
+            probe = browse(root, args, mode, disabled_build=no_jq, surface=surface)
+            assert semantic(expected[:-1]) == semantic(probe[:-1])
             status, media_type, payload = surface["unconfigured_catalog"]
             bare[label] = {"openapi_sha256": hashlib.sha256(surface["openapi"]).hexdigest(),
                            "catalog_fallback": [status, media_type, hashlib.sha256(payload).hexdigest()]}
@@ -369,6 +414,8 @@ with tempfile.TemporaryDirectory() as directory:
         'stable-events': event_document,
         **{key: {'source': 'metric-inventory', 'instrument': instrument, 'stability': stability}
            for key, (instrument, stability, _) in named_selectors.items()},
+        **{key: {'source': 'span-summary', 'kind': kind, 'stability': stability}
+           for key, (kind, stability, _) in named_span_selectors.items()},
     }) + "\n"
     views.write_text(view_document)
     configured_surface = {}
@@ -450,7 +497,39 @@ with tempfile.TemporaryDirectory() as directory:
     refused(args_for(native, cfg, "--skip-policies", "-r", source, "--bind", "127.0.0.1:0",
                      "--cue-view-file", views), "requires CUE registry files")
 
+    span_view = {'source': 'span-summary', 'kind': 'server', 'stability': 'stable'}
+    for label, view in {
+        'span-missing-kind': {'source': 'span-summary', 'stability': 'stable'},
+        'span-invalid-kind': {**span_view, 'kind': 'not-a-span-kind'},
+        'span-invalid-stability': {**span_view, 'stability': 'alpha'},
+        'span-extra-expression': {**span_view, 'expression': '.'},
+        'span-metric-field': {**span_view, 'instrument': 'counter'},
+        'event-span-field': {**event_document, 'kind': 'server'},
+    }.items():
+        invalid = root / (label + '.cue')
+        invalid.write_text('package view\nviews: invalid: ' + json.dumps(view))
+        refused([*local, "--skip-policies", "--bind", "127.0.0.1:0", "--cue-view-file", invalid],
+                'could not evaluate CUE serve view')
+    too_many = root / "too-many-spans.cue"
+    too_many.write_text(
+        'package registry\nregistry: spans: {\n' + '\n'.join(
+            f'"lab.span{i:02d}": {{kind:"server", name:{{note:"Generated."}}, stability:"stable", '
+            f'brief:"Generated {i}.", attributes:{{}}}}'
+            for i in range(51)) + '\n}\n')
+    too_many_view = root / "too-many-view.cue"
+    too_many_view.write_text('package view\nviews: "over-limit": ' + json.dumps(span_view) + '\n')
+    refused([*local, "--skip-policies", "--bind", "127.0.0.1:0", "--cue-file", too_many,
+             "--cue-view-file", too_many_view], 'list.MaxItems(50)')
+
     policy = repo / "cue-native/testdata/package-policy"
+    allowed_args = [*local, "--cue-view-file", views, "--cue-policy-file", policy / "policy.cue"]
+    allowed = browse(root, allowed_args, True, caller_view=views, named_oracle=named_oracle)
+    assert semantic(allowed) == semantic(observed)
+    views.write_text(view_document)
+    refused([*allowed_args, "--skip-policies", "--bind", "127.0.0.1:0"],
+            'cannot combine a CUE policy with policy skipping')
+    refused([*allowed_args, "--policy", root / "legacy.rego", "--bind", "127.0.0.1:0"],
+            "CUE registry policies do not support Weaver's Rego policy paths")
     refused([*local, "--bind", "127.0.0.1:0", "--cue-policy-file", policy / "policy.cue",
              "--cue-file", policy / "registry.cue", "--cue-file", policy / "violations.cue"],
             "forbidden_required_metric_attribute")
@@ -476,5 +555,5 @@ dependencyInputs: attributeProvider: {
     refused([*local, "--skip-policies", "--bind", "127.0.0.1:0", "--cue-file", dep],
             "registries without dependencies")
     print("Verified stock/CUE HTTP browse, typed stats, fixed projections, jq refusal and startup guards.")
-    print("Verified frozen caller-defined event and 0/1/2 metric CUE arrays against exact stock HTTP, "
+    print("Verified frozen caller-defined event and 0/1/2 metric and span CUE arrays against exact stock HTTP, "
           "raw query/receipt fencing, opt-in name discovery, and live-versus-cold startup readback.")

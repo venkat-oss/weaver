@@ -1,0 +1,17 @@
+file_format: definition/2
+spans:
+  - type: http.example
+    kind: server
+    name: {note: HTTP request.}
+    stability: stable
+    brief: Server span.
+  - type: internal.task
+    kind: internal
+    name: {note: Task.}
+    stability: development
+    brief: Internal task.
+  - type: http.alpha
+    kind: server
+    name: {note: Another HTTP request.}
+    stability: stable
+    brief: Second server span.

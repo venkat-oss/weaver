@@ -30,6 +30,11 @@ an array, including zero or one result. Rows are ordered by name and
 contain instrument, name, required attribute keys, stability and unit.
 Required keys are ordered, and do not include conditionally required keys.
 
+Use `source: "span-summary"` with one base span kind (`internal`,
+`client`, `server`, `producer`, or `consumer`) and one stability. The
+array contains kind, stability and type, ordered by type. Refinements,
+span-name templates, attributes and other span details are not included.
+
 Configured views are not arbitrary
 jq, and the existing jq endpoint still refuses requests in CUE serve.
 
