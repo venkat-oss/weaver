@@ -25,6 +25,10 @@ import (
 	source!:    "attribute-key-inventory"
 	namespace!: string & =~"^[a-z][a-z0-9_]{0,31}$"
 	stability!: "development" | "stable"
+} | {
+	source!:    "event-required-keys"
+	stability!: "development" | "stable"
+	namespace!: string & =~"^[a-z][a-z0-9_]{0,31}$"
 }
 
 _serveCallerViews: [string]: #ServeCallerView
@@ -72,6 +76,20 @@ serveCallerViewResults: close({
 				!(#IsExcluded & {input: attribute}).value {
 				key:       attributeKey
 				stability: attribute.stability
+			},
+		] & list.MaxItems(50)
+	}
+	for name, spec in _serveCallerViews if spec.source == "event-required-keys" {
+		(name): [
+			for eventName in list.SortStrings([for key, _ in resolvedRegistry.events {key}])
+			let event = resolvedRegistry.events[eventName]
+			if strings.HasPrefix(eventName, spec.namespace+".") && event.stability == spec.stability &&
+				!(#IsExcluded & {input: event}).value {
+				name: eventName
+				required_attributes: list.SortStrings([
+					for key, binding in event.attributes if binding.requirement_level == "required" {key},
+				]) & list.MaxItems(32)
+				stability: event.stability
 			},
 		] & list.MaxItems(50)
 	}

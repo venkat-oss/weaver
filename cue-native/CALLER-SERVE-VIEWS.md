@@ -63,6 +63,15 @@ digits, or underscores), not a regex or wildcard. The separator is
 literal: `http` matches `http.request.method` but not `https.example` or
 a bare key named `http`.
 
+Use `source: "event-required-keys"` with one namespace segment and one
+stability to discover the attribute keys every occurrence of a local base
+event requires. It returns sorted `name`, sorted `required_attributes`,
+and `stability` rows. Namespace matching uses the same literal dot
+boundary as attribute inventory. Excluded events, refinements,
+conditionally required or recommended attributes, and attribute values
+are not returned. More than 32 required keys on any selected event fails
+startup; no rows are truncated.
+
 Configured views are not arbitrary
 jq, and the existing jq endpoint still refuses requests in CUE serve.
 

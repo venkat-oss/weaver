@@ -20,6 +20,10 @@ package view
 	source!:    "attribute-key-inventory"
 	namespace!: string & =~"^[a-z][a-z0-9_]{0,31}$"
 	stability!: "development" | "stable"
+} | {
+	source!:    "event-required-keys"
+	stability!: "development" | "stable"
+	namespace!: string & =~"^[a-z][a-z0-9_]{0,31}$"
 }
 #NamedViews: {
 	[=~"^[a-z][a-z0-9-]{0,47}$"]: #View

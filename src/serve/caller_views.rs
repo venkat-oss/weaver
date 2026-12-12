@@ -44,6 +44,10 @@ enum NamedView {
         kind: SpanKindSpec,
         stability: Stability,
     },
+    EventRequiredKeys {
+        namespace: String,
+        stability: Stability,
+    },
     AttributeKeyInventory {
         namespace: String,
         stability: Stability,
@@ -84,6 +88,15 @@ struct EntityIdentitySummary {
 #[serde(deny_unknown_fields)]
 struct AttributeKeyInventoryRow {
     key: String,
+    stability: Stability,
+}
+
+// Required binding identities only; conditional and recommended keys are omitted.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct EventRequiredKeysRow {
+    name: String,
+    required_attributes: Vec<String>,
     stability: Stability,
 }
 
@@ -202,6 +215,17 @@ pub(super) fn prepare(
                     return Err(cue_error("CUE serve entity identity key limit exceeded"));
                 }
                 encode_rows(&rows, |row| &row.r#type)?
+            }
+            NamedView::EventRequiredKeys { .. } => {
+                let rows: Vec<EventRequiredKeysRow> =
+                    serde_json::from_value(rows).map_err(cue_error)?;
+                if rows.iter().any(|row| {
+                    row.required_attributes.len() > 32
+                        || row.required_attributes.iter().any(|key| key.len() > 256)
+                }) {
+                    return Err(cue_error("CUE serve event required key limit exceeded"));
+                }
+                encode_rows(&rows, |row| &row.name)?
             }
             NamedView::AttributeKeyInventory { .. } => {
                 let rows: Vec<AttributeKeyInventoryRow> =
