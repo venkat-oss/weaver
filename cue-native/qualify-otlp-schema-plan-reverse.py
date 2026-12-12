@@ -70,8 +70,8 @@ with tempfile.TemporaryDirectory(prefix="weaver-otlp-inverse-") as tmp:
         inp=put("batch.json",batch)
         mp=put("map.json",{field:map,**({"otlpInversePolicy":review} if reverse else {})})
         return run(CUE,"export",*model,inp,mp,"-e",label,"--out","text")
-    def result(batch,map,reverse):
-        r=assess(batch,map,reverse)
+    def result(batch,map,reverse,review=policy):
+        r=assess(batch,map,reverse,review)
         assert r.returncode==0 and not r.stderr,r
         return json.loads(r.stdout)
     fwd=result(pre,forward,False)
@@ -129,6 +129,74 @@ with tempfile.TemporaryDirectory(prefix="weaver-otlp-inverse-") as tmp:
     extra=deepcopy(policy); extra["source_units"][oldurl]["other.source"]="By"
     deny("converged-name-map-is-not-invertible",mapping=ambiguous,review=extra)
 
+    # The JSON ingress must reject ambiguity before CUE, because CUE itself
+    # intentionally unifies duplicate labels with disjoint values.
+    ingress=HERE/"plan-otlp-schema-reverse.py"
+    def strict(batchfile,mapfile,*args,cue=CUE):
+        return run(sys.executable,ingress,batchfile,mapfile,"--cue",cue,*args)
+    observed=put("observed.json",post)
+    review={"otlpForwardMapping":forward,"otlpInversePolicy":policy}
+    reviewfile=put("review.json",review)
+    assert json.loads(strict(observed,reviewfile).stdout)==checked
+    # Same name only in the *explicit* target coordinate, with declared unit.
+    late_old=deepcopy(post); change_point(late_old)["name"]=old
+    deny("old-name-at-new-schema-was-not-declared",late_old)
+    identity=deepcopy(forward)
+    identity["scopes"][oldurl]["metric_names"]={old:old}
+    identity_post=batch(newurl,old,[9007199254740993,2**63-1])
+    ident=result(identity_post,identity,True)
+    assert all(m["name"]==m["target_name"]==old for m in scope(ident["plan"])["metrics"])
+    wrong_schema=deepcopy(identity_post)
+    wrong_schema["otlpContextInput"]["resource_metrics"][0]["scope_metrics"][0]["schema_url"]=oldurl
+    deny("same-name-at-undeclared-target-schema",wrong_schema,mapping=identity)
+
+    # Independent narrow canonical ProtoJSON gauge input (not the official
+    # updowncounter case), checked against the same typed inverse.
+    stable={"version":forward["version"],"scopes":{oldurl:{
+        "target_schema_url":newurl,"metric_names":{"queue.wait":"queue.delay"}}}}
+    gauge_policy={"version":policy["version"],"source_units":{oldurl:{"queue.wait":"By"}}}
+    gauge_map=put("gauge-map.json",{"otlpForwardMapping":stable,"otlpInversePolicy":gauge_policy})
+    gauge_sources=put("gauge-wire.json",{"otlpProtoJSON":{"resourceMetrics":[{
+        "resource":{"attributes":[]},"schemaUrl":resource,"scopeMetrics":[{"schemaUrl":newurl,
+        "metrics":[{"unit":"By","name":"queue.delay","gauge":{"dataPoints":[
+            {"asInt":str(n),"timeUnixNano":str(t)}]}} for n,t in zip((9007199254740993,2**63-1),stamps,strict=True)]}]}]}})
+    gauge=strict(gauge_sources,gauge_map,"--protojson")
+    assert gauge.returncode==0 and not gauge.stderr,gauge
+    assert json.loads(gauge.stdout)==result(batch(newurl,"queue.delay",[9007199254740993,2**63-1]),
+                                             stable,True,gauge_policy)
+
+    trap=root/"must-not-start-cue"
+    trap.write_text("#!/bin/sh\ntouch '"+str(root/"cue-was-started")+"'\nexit 90\n")
+    trap.chmod(0o755)
+    selector=json.dumps(oldurl)+": "+json.dumps(forward["scopes"][oldurl])
+    split=json.dumps(oldurl)+": "+json.dumps({"target_schema_url":newurl})+", "+json.dumps(oldurl)+": "+json.dumps({"metric_names":rename})
+    split_raw=json.dumps(review).replace(selector,split,1)
+    assert split_raw!=json.dumps(review)
+    map_duplicate=root/"split.json"; map_duplicate.write_text(split_raw)
+    # Actual original raw CUE behavior is a positive control for the bug.
+    direct=run(CUE,"export",HERE/"otlp-schema-plan.cue",HERE/"otlp-schema-plan-reverse.cue",observed,map_duplicate,
+               "-e","otlpSchemaReversePlanJSON","--out","text")
+    assert direct.returncode==0 and json.loads(direct.stdout)==checked,direct
+    injection=put("injection.json",{**post,"otlpSchemaReversePlanJSON":"untrusted"})
+    policy_injection=put("extra-wrapper.json",{**review,"otlpMapping":forward})
+    duplicate_key=root/"map-identical.json"
+    duplicate_key.write_text(json.dumps(review).replace(selector,selector+", "+selector,1))
+    duplicate_scope=root/"duplicate-scope-key.json"
+    duplicate_scope.write_text(json.dumps(post).replace('"schema_url": '+json.dumps(newurl),
+        '"schema_url": '+json.dumps(newurl)+', "schema_\\u0075rl": '+json.dumps(newurl),1))
+    ingress_denials={}
+    for case,src,mapping,needle in (
+        ("split-duplicate-selector",observed,map_duplicate,b"duplicate JSON field"),
+        ("identical-duplicate-selector",observed,duplicate_key,b"duplicate JSON field"),
+        ("escaped-duplicate-field",duplicate_scope,reviewfile,b"duplicate JSON field"),
+        ("injected-result-field",injection,reviewfile,b"unexpected top-level JSON fields"),
+        ("injected-alternate-map",observed,policy_injection,b"unexpected top-level JSON fields"),
+    ):
+        r=strict(src,mapping,cue=trap)
+        assert r.returncode==1 and not r.stdout and needle in r.stderr,r
+        assert not (root/"cue-was-started").exists()
+        ingress_denials[case]=True
+
     # Stock reads back actual name, unit, i64 and nanos at each version's
     # separately authored declaration. It does not implement this inverse.
     def stock(plan):
@@ -164,5 +232,5 @@ with tempfile.TemporaryDirectory(prefix="weaver-otlp-inverse-") as tmp:
         return url
     print(json.dumps({"SemConv_source":PIN,"stock_readback_versions":[stock(fwd),stock(checked["plan"])],
           "record_values_written_after_rollout":[9007199254740993,2**63-1],
-          "whole_batch_refusals":controls,"converged_scope_still_usable_forward":True,
+          "whole_batch_refusals":controls,"strict_ingress_refusals":ingress_denials,"converged_scope_still_usable_forward":True,
           "transportAdmission":False},indent=2))

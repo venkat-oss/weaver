@@ -123,9 +123,7 @@ copy of the pre-rollout batch. For example, the published OpenTelemetry
 `system.memory.linux.shared` in 1.40.0. Both declarations use bytes (`By`).
 
 ```sh
-CUE_REGISTRY=none cue export cue-native/otlp-schema-plan.cue \
-  cue-native/otlp-schema-plan-reverse.cue post-rollout.json rollback-map.json \
-  -e otlpSchemaReversePlanJSON --out text
+python3 cue-native/plan-otlp-schema-reverse.py post-rollout.json rollback-map.json
 ```
 
 Use the normalized input shape above. The observed scope should carry the
@@ -168,3 +166,19 @@ The inverse policy is a caller-supplied assertion that the selected change
 is name-only. The planner does not infer semantic equivalence from equal
 units, prove compatibility for unseen records, fetch schema URLs, or execute
 a rollback.
+
+For external JSON files, use the Python 3.11+ ingress command shown above.
+It rejects repeated object keys at any depth (including JSON-escaped aliases),
+unknown top-level fields, non-integer numeric tokens, and inputs larger than
+512 KiB per file before it runs CUE. This is intentional: CUE can unify
+repeated object labels when given source files directly. Use the CUE
+expression directly only with trusted data already checked for duplicate keys.
+An optional `--protojson` flag uses the same canonical quoted-64-bit gauge
+input described above. The numeric parsing guard does not change the existing
+forward commands.
+
+An explicitly reviewed same-name entry can carry an unchanged metric between
+the declared schema URLs. A matching name under a different scope schema is
+not enough. Conversely, a different semantic signal with exactly the same
+schema URL, name and unit cannot be distinguished by a name-only map: the
+operator is responsible for choosing trustworthy post-rollout inputs.
