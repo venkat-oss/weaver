@@ -124,7 +124,7 @@ def main():
             result = export(c/"serve-caller-view-config.cue", conf)
             assert result.returncode and not result.stdout, result
         def widen(n):
-            kv={f"lab.key{i:02d}":{"sampling_relevant":True} for i in range(n)}
+            kv={f"lab.key{i:02d}":{"sampling_relevant":True,"requirement_level":"opt_in"} for i in range(n)}
             overflow.write_bytes(b"package registry\nregistry: " + codec(dict(
                 attributes={key:attr for key in kv}, spans={"app.wide":span("server","stable",kv)})))
         widen(32)
