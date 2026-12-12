@@ -23,6 +23,6 @@ pub(crate) fn capability_probe() -> bool {
     {
         return false;
     }
-    println!("weaver-paired-local-v2-stats/v1");
+    crate::paired_cue_identity::print_probe(EXE);
     true
 }

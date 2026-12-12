@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 pub(crate) const ENABLED: bool = true;
 const EXE: &str = "weaver-native-local-v2-stats";
 const PROBE: &str = "--internal-probe-native-local-v2-stats";
-pub(crate) const CONTRACT: &str = "weaver-native-local-v2-stats/v1";
+pub(crate) const CONTRACT: &str = "weaver-native-local-v2-stats";
 
 pub(crate) enum Request {
     Probe,

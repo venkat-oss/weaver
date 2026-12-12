@@ -26,6 +26,28 @@ mod cli;
 mod crypto;
 mod diagnostic;
 #[cfg(all(
+    any(
+        test,
+        all(
+            any(
+                feature = "paired-local-v2-stats",
+                all(
+                    feature = "paired-local-v2-stats-native-only",
+                    not(any(
+                        feature = "legacy-jinja",
+                        feature = "legacy-jq",
+                        feature = "legacy-rego"
+                    ))
+                )
+            ),
+            target_env = "gnu"
+        )
+    ),
+    target_os = "linux",
+    target_arch = "x86_64"
+))]
+mod paired_cue_identity;
+#[cfg(all(
     feature = "paired-local-v2-stats",
     target_os = "linux",
     target_arch = "x86_64",
@@ -222,7 +244,7 @@ fn run_native_local_stats() -> Result<(), String> {
     use paired_local_stats_native::{request, Request};
     let installed = std::env::current_exe().map_err(|error| error.to_string())?;
     match request(&installed, std::env::args_os().skip(1)) {
-        Ok(Request::Probe) => println!("{}", paired_local_stats_native::CONTRACT),
+        Ok(Request::Probe) => paired_cue_identity::print_probe(paired_local_stats_native::CONTRACT),
         Ok(Request::Stats(path)) => {
             let result = (|| {
                 let cwd = std::env::current_dir().map_err(registry::cue::cue_error)?;

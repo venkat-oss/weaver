@@ -197,9 +197,9 @@ def install(args):
                 [weaver, dedicated[1]], cwd=scratch, env={},
                 stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False,
             )
-            expected = f"{dedicated[0]}/v1\n".encode()
+            expected = f"{dedicated[0]}/v2\ncue-sha256:{NATIVE_STATS_CUE_SHA256}\n".encode()
             if probe.returncode or probe.stderr or probe.stdout != expected:
-                raise ValueError(f"Weaver executable does not support the requested {args.profile} profile")
+                raise ValueError(f"Weaver executable does not support the requested {args.profile} profile with the pinned CUE release")
         # Record exactly which bytes were installed. This is not a signature.
         receipt = {
             "format": "weaver-linux-pair/v1",

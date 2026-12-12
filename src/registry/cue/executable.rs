@@ -159,7 +159,6 @@ mod bound {
     #[cfg(test)]
     use std::sync::Mutex;
 
-    const PIN: &str = "602b58e9e6573f5b0523dd7584027341ce70c6d397b75cb8b50913f4c008e296";
     const MAX_BYTES: u64 = 32 * 1024 * 1024;
 
     pub(in crate::registry) struct BoundCue {
@@ -214,7 +213,7 @@ mod bound {
                 }
                 hash.update(&bytes[..count]);
             }
-            if format!("{:x}", hash.finalize()) != PIN {
+            if format!("{:x}", hash.finalize()) != crate::paired_cue_identity::SHA256 {
                 return Err(io::Error::other(
                     "paired CUE digest does not match the compiled executable pin",
                 ));

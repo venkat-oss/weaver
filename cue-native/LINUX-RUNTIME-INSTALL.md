@@ -190,3 +190,10 @@ The check prints one JSON report on success and no stdout on refusal. It does
 not run Weaver or CUE, write files, access a registry, change which launcher is
 active, or attest to future contents of a mutable directory. The runtime's
 existing sidecar verification still applies when stats is later requested.
+
+
+Native and legacy-paired stats installs require a same-generation Weaver
+binary built for the pinned CUE release. The install probe checks the compiled
+evaluator identity before publishing the pair. It does not execute CUE or
+read a registry. Older independently pinned Weaver/CUE combinations need an
+older matching installer; the new installer will not mix generations.
