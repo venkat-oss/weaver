@@ -23,7 +23,7 @@ packagePolicy: rules: sampled_path: {
 ```
 
 Run `test-span-sampling-presence-policy.sh` with stock Weaver 0.29.0 and CUE
-0.17.1. It packages the source diamond independently with pinned stock and
+0.18.0. It packages the source diamond independently with pinned stock and
 checks full decoded package equality with the native publisher, then passes
 the actual verified CUE handoff to `vet -c` and `packageFindings`. It covers
 all state/binding combinations, older owner, unknown span, unknown binding,

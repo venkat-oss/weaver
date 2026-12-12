@@ -21,7 +21,7 @@ annotations, and V1 source import are outside this slice. The bounded
 attribute-upgrade witness also refuses a definition tag rather than
 dropping it from a comparison.
 
-Run test-v2-privacy-sensitivity.sh with stock Weaver 0.29.0 and CUE 0.17.1.
+Run test-v2-privacy-sensitivity.sh with stock Weaver 0.29.0 and CUE 0.18.0.
 It checks original source presence/order, canonical bound metadata, complete
 decoded stock-native package equality, and identical actual stock downstream
 readback from both packages. Wrong-typed or out-of-scope tags are rejected.

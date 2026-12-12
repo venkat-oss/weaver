@@ -25,7 +25,7 @@ stock reader with explicit local overrides. Separate controls prove preservation
 of the supplied wire binding order, no fallback to a superseded span, and
 no overwrite.
 
-This scoped shell adapter needs CUE v0.17.1 and GNU file tools. It makes no
+This scoped shell adapter needs CUE v0.18.0 and GNU file tools. It makes no
 claim of arbitrary dependency or named refinement support, remote fetch,
 policy execution, or general strict YAML parser parity. The shell follows
 CUE's authored YAML decode. Use the strict host staging seam when extending

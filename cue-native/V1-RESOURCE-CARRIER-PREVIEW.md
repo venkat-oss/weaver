@@ -26,7 +26,7 @@ and cannot supply an inverse for newly added distribution identity.
 
 ## Qualification
 
-Run with Python 3.11+, PyYAML, and the checked pinned Linux amd64 CUE 0.17.1:
+Run with Python 3.11+, PyYAML, and the checked pinned Linux amd64 CUE 0.18.0:
 
 ```sh
 CUE=/path/to/pinned/cue cue-native/qualify-v1-resource-carrier-preview.py

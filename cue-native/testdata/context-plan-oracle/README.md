@@ -7,7 +7,7 @@ CUE=/absolute/path/to/cue WEAVER=/absolute/path/to/stock/weaver \
   python3 cue-native/qualify-cue-otlp-context-plan.py
 ```
 
-Uses CUE v0.17.1 and the exact stock Weaver v0.29.0 qualification binary
+Uses CUE v0.18.0 and the exact stock Weaver v0.29.0 qualification binary
 (SHA-256 in the runner). No fork binary, Cargo build, or remote endpoint is
 needed. Stock starts on ephemeral loopback ports with an isolated registry.
 The test runner sends protobuf from the observed half of `input.cue`; the

@@ -6,7 +6,7 @@ provider headers and independently supplied provider wire documents), with
 `stagedDependencySymbols` narrowed to exactly one named base span. It evaluates
 the existing CUE graph and payload selector, then rereads the selected provider,
 its original defining provider, and each offering direct provider. Use pinned
-CUE v0.17.1, GNU tools, and a new report path whose parent exists. The command
+CUE v0.18.0, GNU tools, and a new report path whose parent exists. The command
 does not fetch providers. It writes only a report; an existing destination
 is never replaced.
 

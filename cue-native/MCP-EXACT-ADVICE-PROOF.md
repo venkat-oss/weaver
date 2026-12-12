@@ -25,7 +25,7 @@ projection. This proof has no production listener, output path, or policy
 file lookup from the request.
 
 Run test-mcp-exact-advice-oracle.sh using pinned stock Weaver 0.29.0 and
-CUE 0.17.1. It exercises actual stock MCP JSON-RPC with the unchanged
+CUE 0.18.0. It exercises actual stock MCP JSON-RPC with the unchanged
 custom.rego and denylist.json fixtures and compares full compact reports,
 internal typed findings, stock ordering, repeat occurrences, and clean
 sample omission. It also checks refusal of unsupported request fields,
