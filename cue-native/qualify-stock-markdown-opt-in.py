@@ -154,10 +154,24 @@ with tempfile.TemporaryDirectory(prefix="weaver-typed-stock-markdown-") as work:
             occupied=root/f"protected-{role}";occupied.mkdir()
             marker=occupied/"diff.md";marker.write_bytes(b"keep")
             mtime=marker.stat().st_mtime_ns
-            for tail in (("--output",occupied),("--output",root/"new-destination"),("--templates",custom),
-                         ("--cue-evolution-map",root/"mapping-do-not-open.json")):
+            for tail in (("--output",occupied),("--output",root/"new-destination"),("--templates",custom)):
                 rejected=run(binary,missing,base,opt,*tail)
                 assert rejected.returncode==1 and not rejected.stdout and b"source-must-not-open" not in rejected.stderr,rejected
+            # CLI conflicts stop in Clap, before the scoped host is even
+            # called. Separately exercise the host gate through TOML, where
+            # there is no parser-level argument collision to hide its logic.
+            mapping=root/f"mapping-do-not-open-{role}.json"
+            os.mkfifo(mapping)
+            rejected=run(binary,missing,base,opt,"--cue-evolution-map",mapping)
+            assert rejected.returncode==2 and not rejected.stdout,rejected
+            assert b"'--registry <REGISTRY>' cannot be used with '--cue-evolution-map <CUE_EVOLUTION_MAP>'" in rejected.stderr,rejected
+            assert b"source-must-not-open" not in rejected.stderr and b"mapping-do-not-open" not in rejected.stderr,rejected
+            alt_cfg=root/f"evolution-{role}.toml"
+            alt_cfg.write_text(f'[diff]\ncue_evolution_map = {json.dumps(str(mapping))}\n')
+            rejected=run(binary,missing,base,opt,cfg=alt_cfg)
+            assert rejected.returncode==1 and not rejected.stdout,rejected
+            assert b"no alternate resolution or output path" in rejected.stderr,rejected
+            assert b"source-must-not-open" not in rejected.stderr and b"mapping-do-not-open" not in rejected.stderr,rejected
             assert marker.read_bytes()==b"keep" and marker.stat().st_mtime_ns==mtime and not (root/"new-destination").exists()
             cfg=root/"configured.toml"
             cfg.write_text(f'[diff]\ntemplates = {json.dumps(str(custom))}\n')
