@@ -40,6 +40,10 @@ enum NamedView {
         instrument: InstrumentSpec,
         stability: Stability,
     },
+    SpanSamplingKeys {
+        kind: SpanKindSpec,
+        stability: Stability,
+    },
     SpanSummary {
         kind: SpanKindSpec,
         stability: Stability,
@@ -98,6 +102,16 @@ struct EventRequiredKeysRow {
     name: String,
     required_attributes: Vec<String>,
     stability: Stability,
+}
+
+// Only exact sampling_relevant=true binding keys; no attribute data is sent.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SpanSamplingKeysRow {
+    kind: SpanKindSpec,
+    sampling_keys: Vec<String>,
+    stability: Stability,
+    r#type: String,
 }
 
 fn load(path: &Path) -> Result<ViewFile, DiagnosticMessages> {
@@ -200,6 +214,17 @@ pub(super) fn prepare(
             NamedView::EventSummary { .. } => {
                 let rows: Vec<EventSummary> = serde_json::from_value(rows).map_err(cue_error)?;
                 encode_rows(&rows, |row| &row.name)?
+            }
+            NamedView::SpanSamplingKeys { .. } => {
+                let rows: Vec<SpanSamplingKeysRow> =
+                    serde_json::from_value(rows).map_err(cue_error)?;
+                if rows.iter().any(|row| {
+                    row.sampling_keys.len() > 32
+                        || row.sampling_keys.iter().any(|key| key.len() > 256)
+                }) {
+                    return Err(cue_error("CUE serve span sampling key limit exceeded"));
+                }
+                encode_rows(&rows, |row| &row.r#type)?
             }
             NamedView::SpanSummary { .. } => {
                 let rows: Vec<SpanSummary> = serde_json::from_value(rows).map_err(cue_error)?;

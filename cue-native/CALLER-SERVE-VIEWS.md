@@ -72,6 +72,16 @@ conditionally required or recommended attributes, and attribute values
 are not returned. More than 32 required keys on any selected event fails
 startup; no rows are truncated.
 
+Use `source: "span-sampling-keys"` with one span kind and one stability
+to find the attribute keys that a local base span marks
+`sampling_relevant: true`. This is useful when deciding which attributes
+to include at span creation for sampling. The sorted array contains only
+`kind`, `sampling_keys`, `stability`, and `type`. Explicit false and
+omitted sampling flags do not select a key, regardless of its
+requirement level. Spans without selected keys have an empty array.
+The view includes no refinements, values, or annotations. More than
+32 sampling keys on any selected span refuses startup.
+
 Configured views are not arbitrary
 jq, and the existing jq endpoint still refuses requests in CUE serve.
 

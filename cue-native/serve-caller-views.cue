@@ -29,6 +29,10 @@ import (
 	source!:    "event-required-keys"
 	stability!: "development" | "stable"
 	namespace!: string & =~"^[a-z][a-z0-9_]{0,31}$"
+} | {
+	source!:    "span-sampling-keys"
+	kind!:      #SpanKind
+	stability!: "development" | "stable"
 }
 
 _serveCallerViews: [string]: #ServeCallerView
@@ -90,6 +94,22 @@ serveCallerViewResults: close({
 					for key, binding in event.attributes if binding.requirement_level == "required" {key},
 				]) & list.MaxItems(32)
 				stability: event.stability
+			},
+		] & list.MaxItems(50)
+	}
+	for name, spec in _serveCallerViews if spec.source == "span-sampling-keys" {
+		(name): [
+			for spanType in list.SortStrings([for key, _ in resolvedRegistry.spans {key}])
+			let span = resolvedRegistry.spans[spanType]
+			if span.kind == spec.kind && span.stability == spec.stability {
+				kind: span.kind
+				sampling_keys: list.SortStrings([
+					for key, binding in span.attributes
+					for field, flag in binding if field == "sampling_relevant"
+					if flag == true {key},
+				]) & list.MaxItems(32)
+				stability: span.stability
+				type:      spanType
 			},
 		] & list.MaxItems(50)
 	}

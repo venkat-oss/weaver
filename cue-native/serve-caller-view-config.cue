@@ -24,6 +24,10 @@ package view
 	source!:    "event-required-keys"
 	stability!: "development" | "stable"
 	namespace!: string & =~"^[a-z][a-z0-9_]{0,31}$"
+} | {
+	source!:    "span-sampling-keys"
+	kind!:      "internal" | "client" | "server" | "producer" | "consumer"
+	stability!: "development" | "stable"
 }
 #NamedViews: {
 	[=~"^[a-z][a-z0-9-]{0,47}$"]: #View
