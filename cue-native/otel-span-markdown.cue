@@ -375,7 +375,9 @@ _otelDeprecatedBadge: "![Deprecated](https://img.shields.io/badge/-deprecated-re
 #OtelSpanBody: {
 	span: #ResolvedSpan & {type: #OtelSpanDocKey}
 	let s = span
-	for field, _ in s if field == "deprecated" || field == "links" {
+	renderObsoletedSnippet: *false | bool
+	let includeObsoleted = renderObsoletedSnippet
+	for field, _ in s if field == "links" || (field == "deprecated" && !includeObsoleted) {
 		text: error("unsupported OTel span Markdown field \(field) for \(s.type)")
 	}
 	let associations = (#OtelAssociations & {
@@ -384,17 +386,38 @@ _otelDeprecatedBadge: "![Deprecated](https://img.shields.io/badge/-deprecated-re
 	for field, _ in s.name if field == "templates" {
 		text: error("unsupported OTel span name templates for \(s.type)")
 	}
+
+	// Require the whole concrete option, not only its rendered note. CUE
+	// will not necessarily force a conflicting unused reason field.
+	for field, item in s if field == "deprecated" && includeObsoleted {
+		if item.reason != "obsoleted" || (item.note & #OtelDeprecationText) == _|_ {
+			text: error("unsupported obsoleted-span snippet deprecation for \(s.type)")
+		}
+	}
+	let retirement = [for field, item in s if field == "deprecated" && includeObsoleted {item.note}]
+	if len(retirement) > 0 {
+		for key, attr in s.attributes for field, deprecated in attr if field == "deprecated" {
+			if deprecated.reason != "renamed" || (deprecated.note & #OtelDeprecationText) == _|_ {
+				text: error("unsupported obsoleted-span snippet attribute deprecation for \(key)")
+			}
+		}
+	}
+	let status = strings.Join([
+		if len(retirement) > 0 {_otelDeprecatedBadge + " "},
+		_otelSpanBadges[s.stability],
+		for text in retirement {"<br>**Obsoleted:** \(text)"},
+	], "")
 	renderExtended:     *_otelMixedMode | bool
 	renderedAttributes: string
 	if !renderExtended {
-		renderedAttributes: (#OtelSignalAttributeTable & {input: s.attributes, tableScope: "span.\(s.type)"}).text
+		renderedAttributes: (#OtelSignalAttributeTable & {allowRenamed: len(retirement) > 0, input: s.attributes, tableScope: "span.\(s.type)"}).text
 	}
 	let table = renderedAttributes
-	let note = strings.Join([for key, value in s if key == "note" && value != "" {"\n\n\(strings.TrimSpace(value))"}], "")
+	let spanNote = strings.Join([for key, value in s if key == "note" && value != "" {"\n\n\(strings.TrimSpace(value))"}], "")
 	let nameNote = strings.Join([for key, value in s.name if key == "note" && value != "" {"\n\(strings.TrimSpace(value))"}], "")
 	let header =
-	"**Status:** \(_otelSpanBadges[s.stability])\n\n" +
-	strings.TrimSpace(s.brief) + note + "\n\n" +
+	"**Status:** \(status)\n\n" +
+	strings.TrimSpace(s.brief) + spanNote + "\n\n" +
 	"**Span name:** MUST follow the overall [guidelines for span names](\(otelSpanMarkdown.spanGuidelinesURL))." + nameNote + "\n\n" +
 	"**Requirement Level:** \(_otelSpanRequirements[s.requirement_level].label)\n\n" +
 	"**Span kind:** SHOULD be `\(strings.ToUpper(s.kind))`.\n\n" +

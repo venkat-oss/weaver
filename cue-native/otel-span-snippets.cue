@@ -5,9 +5,12 @@ package registry
 // Keep package-compatible framing apart from the semantic span body. The
 // updater preserves the authored opening and closing marker lines.
 otelSpanSnippets: {
-	for id, resolvedBody in otelSpanBodies {
-		let attributes = [for key, _ in resolvedRegistry.spans[id].attributes {key}]
-		let padding = {if len(attributes) == 0 {"\n\n"}, if len(attributes) > 0 {"\n"}}
-		(id): (#OtelPackageSnippet & {body: resolvedBody + padding}).text
+	if !_otelMixedMode {
+		for id, resolved in resolvedRegistry.spans {
+			let attributes = [for key, _ in resolved.attributes {key}]
+			let padding = {if len(attributes) == 0 {"\n\n"}, if len(attributes) > 0 {"\n"}}
+			let snippetBody = (#OtelSpanBody & {span: resolved, renderObsoletedSnippet: true}).text
+			(id): (#OtelPackageSnippet & {body: snippetBody + padding}).text
+		}
 	}
 }
