@@ -3,6 +3,7 @@
 set -eu
 cd "$(dirname "$0")"
 exec python3 - <<'PY'
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,7 @@ oracle = runpy.run_path("staged-dependency-payload-oracle.py")
 stock = oracle["executable"](os.environ.get("WEAVER", "weaver"))
 cue = oracle["executable"](os.environ.get("CUE", "cue"))
 assert oracle["file_sha"](stock) == oracle["LOCK"]["STOCK"]
+assert oracle["file_sha"](cue) == "b1e73b13d87ed1812de7626108324600f478b9b862bc926f9a360ffd01d19297"
 assert subprocess.check_output([cue, "version"], text=True).splitlines()[0] == "cue version v0.17.1"
 packages = Path(os.environ["WEAVER_PACKAGES"]).resolve(strict=True)
 pin = "40f160908195fe8042daeaddfdc6e7e2036aa986"
@@ -28,6 +30,11 @@ def pinned(path):
 
 with TemporaryDirectory(prefix="weaver-policy-package-effects-") as tmp:
     work = Path(tmp)
+    executables = work / "bin"
+    executables.mkdir()
+    (executables / "cue").symlink_to(cue)
+    child_env = dict(os.environ, PATH=f"{executables}:{os.environ['PATH']}", HOME=tmp,
+                     CUE_REGISTRY="none", CUE_CACHE_DIR=str(work / "cue-cache"), LC_ALL="C")
     reg = work / "registry"
     reg.mkdir()
     (reg / "model.yaml").write_bytes(pinned("tests/metric_brief_period/current/model.yaml"))
@@ -51,8 +58,9 @@ with TemporaryDirectory(prefix="weaver-policy-package-effects-") as tmp:
     def invoke(binary, source, output, *flags, cfg=config):
         return subprocess.run([binary, "--quiet", "--config", cfg, "registry", "package", "--v2",
             "--resolved-registry-uri", "resolved.yaml", "--diagnostic-format", "json",
-            "--diagnostic-stdout", "-r", source, "-o", output, *flags],
-            cwd=work, capture_output=True, timeout=30)
+            "--diagnostic-stdout", *(("-r", source) if source is not None else ()),
+            "-o", output, *flags],
+            cwd=work, env=child_env, capture_output=True, timeout=30)
 
     def policy_findings(result, status):
         assert result.returncode == status, result
@@ -122,17 +130,6 @@ with TemporaryDirectory(prefix="weaver-policy-package-effects-") as tmp:
     assert len(info) == 1 and info[0]["level"] == "information", info
     assert not missing.parent.exists()
 
-    # Output failure is not a policy denial. Stock may write the resolved
-    # artifact before discovering that the manifest destination is blocked.
-    partial = work / "stock-partial-output"
-    partial.mkdir()
-    (partial / "manifest.yaml").mkdir()
-    (partial / "resolved.yaml").write_bytes(sentinel)
-    failed = invoke(stock, reg, partial)
-    assert failed.returncode == 1, failed
-    assert (partial / "resolved.yaml").read_bytes() == resolved
-    assert (partial / "manifest.yaml").is_dir()
-
     model = subprocess.check_output(
         [cue, "export", here / "registry.cue", here / "import-v2.cue", reg / "model.yaml",
          "-l", "source:", "-e", "registry"], timeout=20)
@@ -144,6 +141,75 @@ with TemporaryDirectory(prefix="weaver-policy-package-effects-") as tmp:
         [cue, "export", here / "registry.cue", here / "materialized.cue",
          here / "package-policy.cue", imported, native_policy, "-e", "packageFindings"], timeout=20))
     assert [{"type": "PolicyFinding", **row} for row in findings] == pinned_result
+
+    # Separate output effects from policy refusal. A valid package reaches
+    # both writers, and a nonempty manifest directory preserves its contents.
+    # Stock writes resolved first; explicit CUE reserves an absent target.
+    publication = work / "publication.cue"
+    publication.write_text('package registry\npublication: {'
+                           'schema_url: "https://example.test/metric-check/1.0.0", stability: "stable"}\n')
+    explicit = ("--skip-policies", "--cue-file", imported, "--cue-file", publication)
+    sibling = b"manifest directory sentinel\x00\xff\n"
+
+    def sha(data):
+        return hashlib.sha256(data).hexdigest()
+
+    def target_state(destination):
+        return {str(path.relative_to(destination)):
+                ("dir" if path.is_dir() else sha(path.read_bytes()))
+                for path in sorted(destination.rglob("*"))}
+
+    def failed_target(label, binary, source, flags, expected_resolved, existing):
+        dest = work / f"blocked-{label}-{existing}"
+        (dest / "manifest.yaml").mkdir(parents=True)
+        child = dest / "manifest.yaml" / "keep.bin"
+        child.write_bytes(sibling)
+        (dest / "unrelated.bin").write_bytes(sentinel)
+        if existing:
+            (dest / "resolved.yaml").write_bytes(sentinel)
+        before = target_state(dest)
+        inode = (child.stat().st_ino, child.stat().st_mtime_ns)
+        if existing:
+            prior_resolved = (dest / "resolved.yaml").stat()
+        result = invoke(binary, source, dest, *flags)
+        assert result.returncode == 1 and not result.stderr, result
+        reports = json.loads(result.stdout)
+        assert policy_findings(result, 1) == [], reports
+        failures = [item["error"]["OutputWrite"] for item in reports if "OutputWrite" in item["error"]]
+        assert len(failures) == 1, reports
+        failure = failures[0]
+        if source is None:
+            assert failure["path"] == str(dest) and "File exists" in failure["error"], failure
+        else:
+            assert failure["path"] == str(dest / "manifest.yaml") and "Is a directory" in failure["error"], failure
+        expected = dict(before)
+        if expected_resolved is not None:
+            expected["resolved.yaml"] = sha(expected_resolved)
+            assert (dest / "resolved.yaml").read_bytes() == expected_resolved
+        after = target_state(dest)
+        assert after == expected, (label, existing, before, after)
+        assert (child.stat().st_ino, child.stat().st_mtime_ns) == inode
+        if existing and expected_resolved is None:
+            after_resolved = (dest / "resolved.yaml").stat()
+            assert (after_resolved.st_ino, after_resolved.st_mtime_ns) == (
+                prior_resolved.st_ino, prior_resolved.st_mtime_ns)
+        print(json.dumps(dict(output_effect_case=label, started_with_resolved=existing, status=1,
+                              stdout_diagnostic=failure, stderr_bytes=0, before=before, after=after),
+                         sort_keys=True))
+
+    for initial in (False, True):
+        failed_target("stock", stock, reg, ("--skip-policies",), resolved, initial)
+
+    explicit_bins = [oracle["executable"](name) for key in ("WEAVER_EXPLICIT_PACKAGE_CLI", "WEAVER_NO_REGO_CLI")
+                     if (name := os.getenv(key))]
+    for index, binary in enumerate(explicit_bins):
+        native_clean = work / f"explicit-native-good-{index}"
+        assert policy_findings(invoke(binary, None, native_clean, *explicit), 0) == []
+        assert oracle["decode"](cue, native_clean / "resolved.yaml") == oracle["decode"](
+            cue, clean / "resolved.yaml")
+        assert (native_clean / "manifest.yaml").is_file()
+        for initial in (False, True):
+            failed_target(f"explicit-native-{index}", binary, None, explicit, None, initial)
 
     if candidate := os.getenv("WEAVER_NO_REGO_CLI"):
         native = oracle["executable"](candidate)
