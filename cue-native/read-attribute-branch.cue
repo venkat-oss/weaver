@@ -3,7 +3,10 @@
 
 package registry
 
-import "list"
+import (
+	"encoding/json"
+	"list"
+)
 
 // A branch may declare visible definitions and use one leaf's attributes,
 // but the use-site rows are not registry exports.
@@ -36,6 +39,27 @@ leafWire: #AttributeBranchWire & {
 	...
 }
 
+// Compare closed JSON data rather than the evaluator's lazy branch
+// prototypes. Keep objects order-independent, lists ordered, and integer
+// vs floating-point values distinct as under the original equality.
+#AttributeBranchWitness: {
+	input: _
+	let value = input
+	if (value & {...}) != _|_ {
+		let keys = list.SortStrings([for k, _ in value {k}])
+		result: ["object", [for k in keys {[k, (#AttributeBranchWitness & {input: value[k]}).result]}]]
+	}
+	if (value & [...]) != _|_ {
+		result: ["array", [for item in value {(#AttributeBranchWitness & {input: item}).result}]]
+	}
+	if (value & number) != _|_ {
+		result: ["number", (value & int) != _|_, value]
+	}
+	if (value & (string | bool | null)) != _|_ {
+		result: ["scalar", value]
+	}
+}
+
 let branchIDs = branchWire.registry.attributes
 let leafIDs = leafWire.registry.attributes
 let branchKeys = [for row in branchWire.attribute_catalog {row.key}] & list.UniqueItems()
@@ -55,7 +79,9 @@ let imported = [
 	for i, row in branchWire.attribute_catalog if !list.Contains(branchIDs, i) {
 		let definition = leafByKey[row.key]
 		let payload = {for k, v in row if k != "provenance" {(k): v}}
-		if payload == definition && row.provenance == {source: 0} &&
+		let offered = (#AttributeBranchWitness & {input: payload}).result
+		let owner = (#AttributeBranchWitness & {input: definition}).result
+		if json.Unmarshal(json.Marshal(offered)) == json.Unmarshal(json.Marshal(owner)) && row.provenance == {source: 0} &&
 			!(#IsExcluded & {input: definition}).value {
 			key: row.key
 			value: {for k, v in payload if k != "key" {(k): v}}

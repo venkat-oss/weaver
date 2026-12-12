@@ -158,18 +158,79 @@ reader_refuses() {
     test ! -s "$tmp/refused.cue"
 }
 reader_refuses "$tmp/left-pkg" lab.shared
+# Observe actual stock-built use-site bytes; preserve JSON types and
+# independently vary numeric kind, optional presence, or dictionary order.
+typed_variant() {
+    "$cue" export "$tmp/left-pkg/resolved.yaml" | python3 -c '
+import json, sys
+wire = json.load(sys.stdin)
+mode = sys.argv[1]
+def reverse(value):
+    if isinstance(value, dict):
+        return {k: reverse(v) for k, v in reversed(list(value.items()))}
+    if isinstance(value, list):
+        return [reverse(v) for v in value]
+    return value
+if mode == "reorder":
+    print(json.dumps(reverse(wire)))
+else:
+    row, = [r for r in wire["attribute_catalog"] if r["key"] == "lab.shared"]
+    assert row["provenance"] == {"source": 0}
+    if mode == "presence":
+        assert "note" not in row
+        row["note"] = ""
+    frozen = json.dumps(wire)
+    if mode in ("numeric-kind", "numeric-exponent"):
+        assert row["examples"] == [9007199254740993] and frozen.count("9007199254740993") == 1
+        suffix = "e0" if mode == "numeric-exponent" else ".0"
+        frozen = frozen.replace("9007199254740993", "9007199254740993"+suffix)
+    print(frozen)
+' "$1"
+}
 mkdir "$tmp/tampered"
-for variant in payload owner edge missing; do
+for variant in payload numeric-kind numeric-exponent presence owner edge missing; do
     cp "$tmp/left-pkg/manifest.yaml" "$tmp/tampered/manifest.yaml"
     cp "$tmp/left-pkg/resolved.yaml" "$tmp/tampered/resolved.yaml"
     case "$variant" in
         payload) sed 's/9007199254740993/9007199254740992/' "$tmp/left-pkg/resolved.yaml" >"$tmp/tampered/resolved.yaml" ;;
+        numeric-kind|numeric-exponent|presence)
+            typed_variant "$variant" >"$tmp/tampered/resolved.yaml"
+            "$cue" export "$tmp/tampered/resolved.yaml" >/dev/null
+            ;;
         owner) sed 's/source: 0/source: 1/' "$tmp/left-pkg/resolved.yaml" >"$tmp/tampered/resolved.yaml" ;;
         edge) sed 's@/leaf/1.0.0@/leaf/2.0.0@' "$tmp/left-pkg/manifest.yaml" >"$tmp/tampered/manifest.yaml" ;;
         missing) rm "$tmp/tampered/manifest.yaml" ;;
     esac
     reader_refuses "$tmp/tampered" lab.left
 done
+
+# Artifact dictionary reorder is still the same verified input.
+cp "$tmp/left-pkg/manifest.yaml" "$tmp/tampered/manifest.yaml"
+typed_variant reorder >"$tmp/tampered/resolved.yaml"
+"$root/cue-native/read-attribute-branch.sh" "$tmp/tampered" "$tmp/leaf-pkg" lab.left >"$tmp/reordered.cue"
+for name in left reordered; do
+    "$cue" export "$tmp/$name.cue" -e dependencyInputs >"$tmp/$name.json"
+done
+python3 -c 'import json, sys; assert json.load(open(sys.argv[1])) == json.load(open(sys.argv[2]))' \
+    "$tmp/left.json" "$tmp/reordered.json"
+
+# Float kind is distinct from int, but decimal scale alone is not identity.
+mkdir "$tmp/float-branch" "$tmp/float-leaf"
+cp "$tmp/left-pkg/manifest.yaml" "$tmp/float-branch/manifest.yaml"
+cp "$tmp/leaf-pkg/manifest.yaml" "$tmp/float-leaf/manifest.yaml"
+sed -e 's/type: int/type: double/' -e 's/9007199254740993/9007199254740993.0/' \
+    "$tmp/left-pkg/resolved.yaml" >"$tmp/float-branch/resolved.yaml"
+sed -e 's/type: int/type: double/' -e 's/9007199254740993/9007199254740993.00/' \
+    "$tmp/leaf-pkg/resolved.yaml" >"$tmp/float-leaf/resolved.yaml"
+"$root/cue-native/read-attribute-branch.sh" "$tmp/float-branch" "$tmp/float-leaf" lab.left >"$tmp/scale.cue"
+"$cue" export "$tmp/scale.cue" -e dependencyInputs | python3 -c '
+from decimal import Decimal
+import json, sys
+data = json.load(sys.stdin, parse_float=Decimal)
+provider, = data["attributeProviders"].values()
+value, = provider["observed_leaf_attributes"]["lab.shared"]["examples"]
+assert type(value) is Decimal and value == Decimal("9007199254740993.0")
+'
 
 sed 's@/leaf/1.0.0@/leaf/2.0.0@' "$tmp/right.cue" >"$tmp/rival.cue"
 # Keep the original right binding so the owner collision cannot merely pass as
