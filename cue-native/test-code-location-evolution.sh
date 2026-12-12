@@ -133,6 +133,22 @@ with TemporaryDirectory(prefix="weaver-code-location-evolution-") as scratch:
     result = migrate(None, None, target=broken, expression="evolutionPlan")
     assert result.returncode == 1 and not result.stdout, result
 
+    # Closed comparison must still count every key and distinguish the
+    # presence of optional metadata, not just compare the four rename keys.
+    for label in ("extra-definition", "missing-definition", "extra-empty-note"):
+        changed = deepcopy(head)
+        local = changed["attributes"]["local"]
+        if label == "extra-definition":
+            local["lab.unrelated"] = deepcopy(local["code.stacktrace"])
+        elif label == "missing-definition":
+            del local["code.stacktrace"]
+        else:
+            assert "note" not in local["code.function.name"]
+            local["code.function.name"]["note"] = ""
+        refusal = migrate(None, None, target=changed, expression="evolutionPlan")
+        assert refusal.returncode == 1 and not refusal.stdout, (label, refusal)
+        assert b"_evolutionReady: conflicting values" in refusal.stderr, (label, refusal)
+
     def success(direction, case):
         result = migrate(direction, case)
         assert result.returncode == 0 and not result.stderr, result

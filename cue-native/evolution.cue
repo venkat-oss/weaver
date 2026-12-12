@@ -588,7 +588,7 @@ if _evolutionOperation.kind == "span_attribute_rename" {
 		len([for row in evolutionHead.metrics if len(row.attributes) != 0 {row}]) == 0 &&
 		len(evolutionBaseline.events) == 0 && len(evolutionHead.events) == 0 &&
 		len(evolutionBaseline.entities) == 0 && len(evolutionHead.entities) == 0 &&
-		_codeLocationExpectedCatalog == evolutionHead.attributes &&
+		close(_codeLocationExpectedCatalog) == close(evolutionHead.attributes) &&
 		list.Contains([for name, _ in evolutionBaseline.attributes.local {name}], "code.stacktrace") &&
 		evolutionBaseline.attributes.local["code.stacktrace"].type == "string")
 	_codeLocationExpectedCatalog: {
