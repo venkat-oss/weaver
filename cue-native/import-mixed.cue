@@ -1,5 +1,6 @@
 @version(v0.17.0)
 // SPDX-License-Identifier: Apache-2.0
+@experiment(aliasv2)
 
 package registry
 
@@ -125,7 +126,7 @@ import (
 // Keep their exact raw IDs in the internal group graph. Source-only metadata is
 // retained in the authored sidecar, not turned into a public group declaration.
 #LegacyPrivateHelper: {
-	ID=id:      string & !=""
+	id~(ID):    string & !=""
 	type:       "attribute_group"
 	brief:      string & !=""
 	note?:      string
@@ -134,7 +135,7 @@ import (
 	attributes: *[] | [...{
 		#MixedGroupAttributeRef
 		annotations?:       #AttributeUseAnnotations
-		Ref=ref:            string
+		ref~(Ref):          string
 		brief?:             string & !=""
 		sampling_relevant?: bool
 		// Only the original V1 URL private helper carries this source-only tag.
