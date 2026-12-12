@@ -824,3 +824,12 @@ separate explicit index target for `attributes/mod.rs`. This does not
 substitute either partial tree for Forge's full Rust target, and rejects
 project/template overrides, nonselected namespaces, and unsupported
 comment/attribute shapes.
+
+The separate enum projection also admits `-D namespace=error` on the same
+explicit child target. It is limited to the local stable `error.type` string
+enum with one explicit `other` member and the qualified plain-text,
+simple bullet and inline `error.type` documentation shape. The retained
+original definition and selected canonical attribute must agree. It emits only
+`attributes/error.rs` with a fresh Linux atomic no-replace output tree. General
+enum sets, Markdown/Jinja behavior and jq-configured Forge generation are
+not replaced; explicit native generation still rejects those overrides.

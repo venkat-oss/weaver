@@ -23,6 +23,8 @@ use weaver_forge::{OutputProcessor, OutputTarget};
 use weaver_macros::weaver_command;
 use weaver_semconv::registry_repo::RegistryRepo;
 
+mod role_evolution;
+
 /// Embedded default schema changes templates
 #[cfg(feature = "legacy-jinja")]
 static DEFAULT_DIFF_TEMPLATES: Dir<'_> = include_dir!("defaults/diff_templates");
@@ -54,6 +56,10 @@ pub struct RegistryDiffArgs {
     #[arg(long, conflicts_with_all = ["registry", "baseline_registry"])]
     #[config]
     cue_evolution_map: Option<PathBuf>,
+
+    /// Use the exact source-pinned SemConv role evolution mapping (Linux, JSON stdout only).
+    #[arg(long)]
+    cue_pinned_role_evolution: bool,
 
     /// Intermediate CUE snapshot for a composed two-edge evolution batch.
     #[arg(long, conflicts_with_all = ["registry", "baseline_registry"])]
@@ -601,6 +607,42 @@ pub(crate) fn command(
 ) -> Result<ExitDirectives, DiagnosticMessages> {
     let cmd_config = load_config(args, cfg)?;
     let config = &cmd_config.config;
+    if args.cue_pinned_role_evolution {
+        let Some(mapping) = config.cue_evolution_map.as_deref() else {
+            return Err(cue_error(
+                "pinned role evolution requires --cue-evolution-map",
+            ));
+        };
+        if args.registry.v2 != Some(true)
+            || weaver_common::diagnostic::is_future_mode_enabled()
+            || config.format != "json"
+            || args.registry.registry.is_some()
+            || args.registry.follow_symlinks.is_some()
+            || args.registry.include_unreferenced.is_some()
+            || args.baseline_registry.is_some()
+            || config.cue_file.is_some()
+            || config.cue_baseline_file.is_some()
+            || config.cue_evolution_middle_file.is_some()
+            || config.cue_evolution_next_map.is_some()
+            || config.cue_evolution_direction.is_some()
+            || config.cue_evolution_cohort.is_some()
+            || config.cue_evolution_batch.is_some()
+            || config.output.is_some()
+            || args.templates.is_some()
+            || config.templates != Path::new("diff_templates")
+            || cfg.is_some_and(|cfg| {
+                cfg.registry.path.is_some()
+                    || cfg.registry.follow_symlinks.is_some()
+                    || cfg.registry.include_unreferenced.is_some()
+                    || cfg.template != Default::default()
+            })
+        {
+            return Err(cue_error(
+                "pinned role evolution requires --v2 --format json and cannot use registry snapshots, templates, batches, cohorts, future mode, or an output path",
+            ));
+        }
+        return role_evolution::run(mapping, config.cue_evolution_record.as_deref());
+    }
     let composed =
         config.cue_evolution_middle_file.is_some() || config.cue_evolution_next_map.is_some();
     if composed
@@ -850,6 +892,7 @@ mod tests {
                     cue_file: None,
                     cue_baseline_file: None,
                     cue_evolution_map: None,
+                    cue_pinned_role_evolution: false,
                     cue_evolution_middle_file: None,
                     cue_evolution_next_map: None,
                     cue_evolution_direction: None,
@@ -890,6 +933,7 @@ mod tests {
                 cue_file: None,
                 cue_baseline_file: None,
                 cue_evolution_map: None,
+                cue_pinned_role_evolution: false,
                 cue_evolution_middle_file: None,
                 cue_evolution_next_map: None,
                 cue_evolution_direction: None,

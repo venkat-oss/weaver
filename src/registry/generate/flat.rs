@@ -160,6 +160,7 @@ pub(super) fn require_supported_if(enabled: bool) -> Result<(), DiagnosticMessag
 pub(super) enum RustAttributeNamespace {
     Client,
     Server,
+    Error,
 }
 
 impl RustAttributeNamespace {
@@ -167,6 +168,16 @@ impl RustAttributeNamespace {
         match self {
             Self::Client => "package registry\nrustAttributeNamespace: \"client\"\n",
             Self::Server => "package registry\nrustAttributeNamespace: \"server\"\n",
+            Self::Error => "package registry\nrustAttributeNamespace: \"error\"\n",
+        }
+    }
+
+    pub(super) fn projection(self) -> &'static str {
+        match self {
+            Self::Client | Self::Server => {
+                include_str!("../../../cue-native/rust-attribute-namespace.cue")
+            }
+            Self::Error => include_str!("../../../cue-native/rust-attribute-error-namespace.cue"),
         }
     }
 
@@ -174,6 +185,7 @@ impl RustAttributeNamespace {
         match self {
             Self::Client => "attributes/client.rs",
             Self::Server => "attributes/server.rs",
+            Self::Error => "attributes/error.rs",
         }
     }
 }
@@ -557,6 +569,21 @@ mod tests {
             client
         )
         .is_err());
+    }
+
+    #[test]
+    fn rust_error_enum_layout_keeps_its_own_fixed_path() {
+        let version = Some("weaver.generator.rust-attribute-namespace/v1");
+        let layout = OutputLayout::RustAttributeNamespace(RustAttributeNamespace::Error);
+        assert!(validate(version, &[file("attributes/error.rs", 5)], layout).is_ok());
+        for path in [
+            "attributes/client.rs",
+            "attributes/server.rs",
+            "attributes/mod.rs",
+            "attributes/../error.rs",
+        ] {
+            assert!(validate(version, &[file(path, 5)], layout).is_err());
+        }
     }
 
     #[test]

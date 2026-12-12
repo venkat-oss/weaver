@@ -39,7 +39,16 @@ named_span_selectors = {
     "stable-client-spans": ("client", "stable", []),
     "development-internal-spans": ("internal", "development", ["internal.task"]),
 }
-all_selectors = {**named_selectors, **named_span_selectors}
+named_entity_selectors = {
+    "stable-entity-identities": ("entity-identity-summary", "stable", ["host", "service"]),
+}
+all_selectors = {**named_selectors, **named_span_selectors, **named_entity_selectors}
+
+
+def entity_query(stability):
+    return (f'.registry.entities[] | select(.stability == "{stability}" '
+            'and .annotations.dependency_resolution.exclude != true) | '
+            '{identity_keys: (.identity | map(.key) | sort), stability, type}')
 
 
 def span_query(kind, stability):
@@ -153,6 +162,8 @@ def browse(root, args, use_cue, disabled_build=False, caller_view=None, named_or
             stats["registry"]["events"]["event_names"] = sorted(events)
             metric_stats = stats["registry"]["metrics"]
             metric_stats["metric_names"] = sorted(metric_stats["metric_names"])
+            entity_stats = stats["registry"]["entities"]
+            entity_stats["entity_types"] = sorted(entity_stats["entity_types"])
 
             attribute = request("/api/v1/registry/attribute/app.status")
             assert attribute["examples"] == ["succeeded", "failed"]
@@ -246,7 +257,7 @@ def browse(root, args, use_cue, disabled_build=False, caller_view=None, named_or
                         assert body == named_oracle[key], (key, body, named_oracle[key])
                         projected = json.loads(body)
                         assert isinstance(projected, list) and len(projected) == len(expected_names)
-                        identity_field = "type" if key in named_span_selectors else "name"
+                        identity_field = "name" if key in named_selectors else "type"
                         assert [row[identity_field] for row in projected] == expected_names
                         for encoded in refused_queries:
                             assert request(typed_url + encoded, expected=400, receipt=typed_receipts) == refusal_body
@@ -255,7 +266,8 @@ def browse(root, args, use_cue, disabled_build=False, caller_view=None, named_or
                         typed_payloads[key] = body
                     neighboring = filter_url(metric_query(*named_selectors["development-gauges"][:2]))
                     span_neighbor = filter_url(span_query(*named_span_selectors["development-internal-spans"][:2]))
-                    for path in (neighboring, span_neighbor, jq_path):
+                    entity_filter = filter_url(f'[{entity_query("stable")}] | sort_by(.type)')
+                    for path in (neighboring, span_neighbor, entity_filter, jq_path):
                         assert request(path, expected=501) == {
                             "error": "jq filters are unavailable in CUE browse mode"}
                     for replacement in ("malformed after startup", restart_view_document):
@@ -315,6 +327,16 @@ def browse(root, args, use_cue, disabled_build=False, caller_view=None, named_or
                         filter_url(span_query(*named_span_selectors["development-internal-spans"][:2])), raw=True)
                     assert isinstance(json.loads(single_span), dict)
                     assert named_oracle["development-internal-spans"] == b"[" + single_span + b"]"
+                    for label, (_, stability, expected_types) in named_entity_selectors.items():
+                        entity_filter = f'[{entity_query(stability)}] | sort_by(.type)'
+                        payload = request(filter_url(entity_filter), raw=True)
+                        rows = json.loads(payload)
+                        assert isinstance(rows, list) and [row["type"] for row in rows] == expected_types
+                        assert all(set(row) == {"identity_keys", "stability", "type"} for row in rows)
+                        assert [row["identity_keys"] for row in rows] == [["app.region", "app.status"], ["app.status"]]
+                        named_oracle[label] = payload
+                    private = request(filter_url('[.registry.entities[] | .type]'))
+                    assert "private.node" in private
                     identity = request(jq_path, raw=True)
                     assert request(filter_url("."), raw=True) == identity
                     assert json.loads(identity)["schema_url"] == schema_url
@@ -343,11 +365,11 @@ def semantic(value):
             if not (key == "provenance" and set(item) == {"path"})}
 
 
-def refused(args, diagnostic):
+def refused(args, diagnostic, *, timeout=15):
     # ANSI diagnostics wrap depending on display width; inspect the same
     # unwrapped message while still requiring refusal before binding.
     result = subprocess.run([*args, "--diagnostic-format", "json"],
-                            cwd=repo, capture_output=True, text=True, timeout=15)
+                            cwd=repo, capture_output=True, text=True, timeout=timeout)
     messages = []
     decoder = json.JSONDecoder()
     for stream in (result.stdout, result.stderr):
@@ -381,17 +403,19 @@ with tempfile.TemporaryDirectory() as directory:
     (source / "model.yaml").write_bytes((fixture / "model.yaml").read_bytes())
     (source / "metrics.yaml").write_bytes((metrics / "metrics.yaml").read_bytes())
     (source / "spans.yaml").write_bytes((metrics / "spans.yaml").read_bytes())
+    (source / "entities.yaml").write_bytes((metrics / "entities.yaml").read_bytes())
     publication = root / "publication.cue"
     publication.write_text(
         f'package registry\npublication: {{schema_url: "{schema_url}", stability: "stable"}}\n',
         encoding="utf-8")
     exemplar = args_for(stock, cfg, "--skip-policies", "-r", source)
     local = args_for(native, cfg, "--cue-file", fixture / "registry.cue", "--cue-file", metrics / "metrics.cue",
-                     "--cue-file", metrics / "spans.cue", "--cue-file", publication)
+                     "--cue-file", metrics / "spans.cue", "--cue-file", metrics / "entities.cue",
+                     "--cue-file", publication)
     named_oracle = {}
     expected = browse(root, exemplar, False, named_oracle=named_oracle)
     if sys.argv[2:] == ["--stock-only"]:
-        print("Verified pinned stock jq projections, bracketed metric/span arrays, and neighboring controls.")
+        print("Verified pinned stock jq projections, bracketed metric/span/entity arrays, and neighboring controls.")
         sys.exit(0)
     if sys.argv[2:] == ["--unconfigured-only"]:
         bare = {}
@@ -416,6 +440,8 @@ with tempfile.TemporaryDirectory() as directory:
            for key, (instrument, stability, _) in named_selectors.items()},
         **{key: {'source': 'span-summary', 'kind': kind, 'stability': stability}
            for key, (kind, stability, _) in named_span_selectors.items()},
+        **{key: {'source': source_kind, 'stability': stability}
+           for key, (source_kind, stability, _) in named_entity_selectors.items()},
     }) + "\n"
     views.write_text(view_document)
     configured_surface = {}
@@ -521,6 +547,35 @@ with tempfile.TemporaryDirectory() as directory:
     refused([*local, "--skip-policies", "--bind", "127.0.0.1:0", "--cue-file", too_many,
              "--cue-view-file", too_many_view], 'list.MaxItems(50)')
 
+    entity_view = {'source': 'entity-identity-summary', 'stability': 'stable'}
+    for label, view in {
+        'entity-missing-stability': {'source': 'entity-identity-summary'},
+        'entity-invalid-stability': {**entity_view, 'stability': 'alpha'},
+        'entity-cross-family-kind': {**entity_view, 'kind': 'server'},
+        'entity-extra-expression': {**entity_view, 'expression': '.'},
+        'entity-private-override': {**entity_view, 'include_private': True},
+    }.items():
+        invalid = root / (label + '.cue')
+        invalid.write_text('package view\nviews: invalid: ' + json.dumps(view))
+        refused([*local, "--skip-policies", "--bind", "127.0.0.1:0", "--cue-view-file", invalid],
+                'could not evaluate CUE serve view')
+    entity_overflow = root / "entity-overflow.cue"
+    # Isolate the row cap from unrelated metrics, events, spans, and entities.
+    entity_overflow.write_text(
+        'package registry\npublication: {schema_url: "https://example.test/overflow/1.0.0", stability: "stable"}\n'
+        'registry: { attributes: "lab.id": {type: "string", stability: "stable", brief: "ID.", examples: "x"}\n'
+        'entities: {\n' + '\n'.join(
+            f'"lab.entity{i:02d}": {{stability:"stable", brief:"Entity.", identity:["lab.id"]}}'
+            for i in range(51)) + '\n}}\n')
+    entity_overflow_view = root / "entity-overflow-view.cue"
+    entity_overflow_view.write_text('package view\nviews: overflow: ' + json.dumps(entity_view) + '\n')
+    overflow_args = args_for(native, cfg, "--cue-file", entity_overflow)
+    # Real pinned CUE takes longer than 15s to validate an exact 51-row model.
+    # Give only this boundary fixture more time; a timeout is still a failure.
+    refused([*overflow_args, "--skip-policies", "--bind", "127.0.0.1:0",
+             "--cue-view-file", entity_overflow_view],
+            'list.MaxItems(50)): len(list) > MaxItems(50) (51 > 50)', timeout=45)
+
     policy = repo / "cue-native/testdata/package-policy"
     allowed_args = [*local, "--cue-view-file", views, "--cue-policy-file", policy / "policy.cue"]
     allowed = browse(root, allowed_args, True, caller_view=views, named_oracle=named_oracle)
@@ -556,4 +611,4 @@ dependencyInputs: attributeProvider: {
             "registries without dependencies")
     print("Verified stock/CUE HTTP browse, typed stats, fixed projections, jq refusal and startup guards.")
     print("Verified frozen caller-defined event and 0/1/2 metric and span CUE arrays against exact stock HTTP, "
-          "raw query/receipt fencing, opt-in name discovery, and live-versus-cold startup readback.")
+          "public entity identity-key parity, raw query/receipt fencing, opt-in name discovery, and live-versus-cold startup readback.")

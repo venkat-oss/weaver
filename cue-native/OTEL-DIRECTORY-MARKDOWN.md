@@ -40,3 +40,24 @@ eight-page tree and five-marker document using
 `qualify-otel-directory-markdown.sh` with `WEAVER`, `WEAVER_CLI` and
 `WEAVER_PACKAGES` set. This is a specific presentation contract,
 not arbitrary template or full legacy warning parity.
+
+## Entity-only pages and markers
+
+The explicit `cue-otel-entity-markdown` target also takes `-r ./registry`
+with original flat local V2 YAML. It uses the same strict directory reader
+as the mixed target, but only produces entity namespace pages or updates
+literal entity markers:
+
+```sh
+weaver registry generate --v2 --skip-policies -r ./registry \
+  cue-otel-entity-markdown ./generated
+weaver registry update-markdown --v2 -r ./registry \
+  --target cue-otel-entity-markdown --dry-run ./docs
+```
+
+Generation produces only `<namespace>/entities.md`, not the full stock
+Markdown tree. A matching normal update uses the same renderer as the
+dry run. This route needs both the explicit entity target and explicit
+registry input. No default target, template configuration, policy,
+Jinja or jq expression is substituted. Existing explicit `--cue-file`
+flows are unchanged.

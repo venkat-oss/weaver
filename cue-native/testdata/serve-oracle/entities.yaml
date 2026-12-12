@@ -1,0 +1,27 @@
+file_format: definition/2
+entities:
+  - type: host
+    stability: stable
+    brief: Fixture host.
+    identity:
+      - ref: app.status
+      - ref: app.region
+  - type: service
+    stability: stable
+    brief: Fixture service.
+    identity:
+      - ref: app.status
+    annotations:
+      dependency_resolution: {exclude: false}
+  - type: worker
+    stability: development
+    brief: Fixture worker.
+    identity:
+      - ref: app.region
+  - type: private.node
+    stability: stable
+    brief: Fixture private.node.
+    identity:
+      - ref: app.status
+    annotations:
+      dependency_resolution: {exclude: true}

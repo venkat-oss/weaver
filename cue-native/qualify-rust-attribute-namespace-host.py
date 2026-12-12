@@ -67,9 +67,9 @@ for ns in ("client", "server"):
 
 source = data / "client.cue"
 unused = out / "unused"
-for bad in ("error", "true", "../server"):
+for bad in ("exception", "true", "../server"):
     deny(f"bad enum {bad}", source, unused, "-D", f"namespace={bad}",
-         reason=b"namespace must be client or server")
+         reason=b"namespace must be client, server, or error")
 for label, flags in [
     ("missing selection", []),
     ("duplicate selection", ["-D", "namespace=client", "-D", "namespace=client"]),

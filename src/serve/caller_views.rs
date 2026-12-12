@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Startup-only declarative event, metric and span views for the frozen local CUE registry.
+//! Startup-only declarative event, metric, span and entity views for the frozen local CUE registry.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -44,6 +44,9 @@ enum NamedView {
         kind: SpanKindSpec,
         stability: Stability,
     },
+    EntityIdentitySummary {
+        stability: Stability,
+    },
 }
 
 #[derive(Deserialize, Serialize)]
@@ -58,6 +61,15 @@ enum Stability {
 #[serde(deny_unknown_fields)]
 struct SpanSummary {
     kind: SpanKindSpec,
+    stability: Stability,
+    r#type: String,
+}
+
+// Identity keys only; this browse view does not transmit attribute data.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct EntityIdentitySummary {
+    identity_keys: Vec<String>,
     stability: Stability,
     r#type: String,
 }
@@ -165,6 +177,17 @@ pub(super) fn prepare(
             }
             NamedView::SpanSummary { .. } => {
                 let rows: Vec<SpanSummary> = serde_json::from_value(rows).map_err(cue_error)?;
+                encode_rows(&rows, |row| &row.r#type)?
+            }
+            NamedView::EntityIdentitySummary { .. } => {
+                let rows: Vec<EntityIdentitySummary> =
+                    serde_json::from_value(rows).map_err(cue_error)?;
+                if rows.iter().any(|row| {
+                    row.identity_keys.len() > 32
+                        || row.identity_keys.iter().any(|key| key.len() > 256)
+                }) {
+                    return Err(cue_error("CUE serve entity identity key limit exceeded"));
+                }
                 encode_rows(&rows, |row| &row.r#type)?
             }
             NamedView::MetricInventory { .. } => {

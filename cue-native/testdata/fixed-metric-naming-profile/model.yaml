@@ -1,0 +1,14 @@
+file_format: definition/2
+metrics:
+  - name: demo.requests
+    brief: Requests observed
+    stability: stable
+    instrument: counter
+    unit: "1"
+    requirement_level: recommended
+  - name: demo.requests.current
+    brief: Requests in progress.
+    stability: stable
+    instrument: gauge
+    unit: "1"
+    requirement_level: recommended

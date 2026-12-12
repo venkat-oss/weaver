@@ -15,6 +15,9 @@ import "list"
 	source!:    "span-summary"
 	kind!:      #SpanKind
 	stability!: "development" | "stable"
+} | {
+	source!:    "entity-identity-summary"
+	stability!: "development" | "stable"
 }
 
 _serveCallerViews: [string]: #ServeCallerView
@@ -40,6 +43,17 @@ serveCallerViewResults: close({
 				kind:      span.kind
 				stability: span.stability
 				type:      spanType
+			},
+		] & list.MaxItems(50)
+	}
+	for name, spec in _serveCallerViews if spec.source == "entity-identity-summary" {
+		(name): [
+			for entityType in list.SortStrings([for key, _ in resolvedRegistry.entities {key}])
+			let entity = resolvedRegistry.entities[entityType]
+			if !(#IsExcluded & {input: entity}).value && entity.stability == spec.stability {
+				identity_keys: list.SortStrings([for attribute in entity.identity {attribute.key}]) & list.MaxItems(32)
+				stability: entity.stability
+				type:      entityType
 			},
 		] & list.MaxItems(50)
 	}

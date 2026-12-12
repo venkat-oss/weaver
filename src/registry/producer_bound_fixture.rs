@@ -180,6 +180,66 @@ impl ArtifactRoot {
         let artifact = self.open_regular(path)?;
         self.read_opened(artifact, pin)
     }
+
+    fn freeze_reviewed_yaml(&mut self, path: &Path, pin: &[u8; 32]) -> io::Result<String> {
+        // The expected pin is from review, not from this read. The parser
+        // receives the exact owned UTF-8 buffer after size/digest checks.
+        let frozen = self.freeze_one(path, pin)?;
+        strict_reviewed_package_yaml(&frozen)?;
+        Ok(frozen)
+    }
+}
+
+// This deliberately narrow grammar is for independently reviewed package
+// intake only; normal authored YAML, stats/check/package and serde-saphyr
+// defaults are unchanged. A successful parser result never becomes output.
+fn strict_reviewed_package_yaml(frozen: &str) -> io::Result<()> {
+    if frozen.is_empty() || frozen.len() as u64 > MAX_DOCUMENT_BYTES {
+        return Err(invalid(
+            "reviewed package YAML must be nonempty and bounded",
+        ));
+    }
+    if frozen.contains(['\u{feff}', '\u{0085}', '\u{2028}', '\u{2029}']) {
+        return Err(invalid(
+            "reviewed package YAML rejects BOM and ambiguous line separators",
+        ));
+    }
+    // Reject explicit document markers, including marker-only lines and
+    // marker+comment. A marker-like string in an indented text block is
+    // data. Split CR/LF so a CR-only document boundary is not missed.
+    for line in frozen.split(['\n', '\r']) {
+        if ["---", "..."].iter().any(|marker| {
+            line.strip_prefix(*marker)
+                .is_some_and(|rest| rest.is_empty() || rest.as_bytes()[0].is_ascii_whitespace())
+        }) {
+            return Err(invalid(
+                "reviewed package YAML rejects explicit document markers",
+            ));
+        }
+    }
+    let mut budget = serde_saphyr::Budget::default();
+    budget.max_aliases = 0;
+    budget.max_anchors = 0;
+    budget.max_documents = 1;
+    budget.max_events = 4096;
+    budget.max_depth = 32;
+    let mut options = serde_saphyr::Options::default();
+    options.duplicate_keys = serde_saphyr::DuplicateKeyPolicy::Error;
+    options.merge_keys = serde_saphyr::MergeKeyPolicy::Error;
+    options.reject_unsupported_tags = true;
+    options.strict_indentation = true;
+    options.budget = Some(budget);
+    let parsed: serde_json::Value =
+        serde_saphyr::from_slice_with_options(frozen.as_bytes(), options).map_err(|err| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("reviewed package YAML rejected: {err}"),
+            )
+        })?;
+    if !parsed.is_object() {
+        return Err(invalid("reviewed package YAML requires one root mapping"));
+    }
+    Ok(())
 }
 
 struct FrozenFixture(FixtureDocuments<String>);
@@ -193,12 +253,14 @@ impl FrozenFixture {
         let mut root = ArtifactRoot::open(root)?;
         let pins = &pins.0;
         Ok(Self(FixtureDocuments {
-            root_manifest: root.freeze_one(&paths.root_manifest, &pins.root_manifest)?,
-            root_definition: root.freeze_one(&paths.root_definition, &pins.root_definition)?,
-            carrier_manifest: root.freeze_one(&paths.carrier_manifest, &pins.carrier_manifest)?,
-            carrier_wire: root.freeze_one(&paths.carrier_wire, &pins.carrier_wire)?,
-            leaf_manifest: root.freeze_one(&paths.leaf_manifest, &pins.leaf_manifest)?,
-            leaf_wire: root.freeze_one(&paths.leaf_wire, &pins.leaf_wire)?,
+            root_manifest: root.freeze_reviewed_yaml(&paths.root_manifest, &pins.root_manifest)?,
+            root_definition: root
+                .freeze_reviewed_yaml(&paths.root_definition, &pins.root_definition)?,
+            carrier_manifest: root
+                .freeze_reviewed_yaml(&paths.carrier_manifest, &pins.carrier_manifest)?,
+            carrier_wire: root.freeze_reviewed_yaml(&paths.carrier_wire, &pins.carrier_wire)?,
+            leaf_manifest: root.freeze_reviewed_yaml(&paths.leaf_manifest, &pins.leaf_manifest)?,
+            leaf_wire: root.freeze_reviewed_yaml(&paths.leaf_wire, &pins.leaf_wire)?,
         }))
     }
 
@@ -677,5 +739,159 @@ mod tests {
         println!(
             "Cross-pair wires with reissued wire pins: fixed CUE authority refuses, no report."
         );
+    }
+
+    #[test]
+    #[ignore = "explicit Linux openat2/procfs stock parser qualification"]
+    fn reviewed_but_ambiguous_yaml_stops_at_first_role_before_evaluator() {
+        let fixture = PathBuf::from(
+            std::env::var_os("WEAVER_TEST_PRODUCER_FIXTURE").expect("stock fixture dir"),
+        );
+        let paths = fixture_locators();
+        let accepted = fs::read(fixture.join(&paths.root_manifest)).expect("exact original root");
+        assert_eq!(digest(&accepted), fixture_pins().0.root_manifest);
+        let scratch = tempfile::tempdir().expect("test root");
+        let root_role = scratch.path().join(&paths.root_manifest);
+        fs::create_dir(root_role.parent().unwrap()).expect("root role path");
+        let calls = Cell::new(0);
+        let evaluator = || {
+            calls.set(calls.get() + 1);
+            Command::new("/never-invoked-reviewed-package-test")
+        };
+        // Pre-pinned reviewer mistake scenarios. The expected digest for each
+        // complete fixture was calculated from the reviewed source bytes
+        // before creating the candidate request/path, never from intake.
+        let cases = [
+            (
+                "trailing garbage after explicit end",
+                b"...\n]\n".as_slice(),
+                "26076e01bc305d430cb8ff040a5c809d4214a77eb8b6e9d10f6df7a358b486aa",
+                "explicit document markers",
+            ),
+            (
+                "anchor and alias",
+                b"left: &shared plain\nright: *shared\n",
+                "23417242241196b9eac567fb566e9b3cf4dc1f8c59a1aad8952e867e551cc91e",
+                "YAML rejected:",
+            ),
+            (
+                "duplicate even though identical",
+                b"schema_url: https://deep-consumer.example.com/schemas/1.0.0\n",
+                "d33e3297269e78afa211cfcd867174a6287c880f88cd63fcf083cf10b21be634",
+                "YAML rejected:",
+            ),
+            (
+                "merge key",
+                b"new: {<<: {old: 1}}\n",
+                "3331eaec9be38b16c2cbf114c0993ffabfd116d3082cbf5db873e47b7729a29f",
+                "YAML rejected:",
+            ),
+            (
+                "unsupported tag",
+                b"new: !weaver value\n",
+                "c7e12c0992ff154cafb1d314169c9e712bc71f1c7eedc738dd97cf3b66839369",
+                "YAML rejected:",
+            ),
+            (
+                "second explicit document",
+                b"---\nother: shape\n",
+                "dbef3e7eb63ba0bfceb47f43e5c52100d1829d7a6f45012bac6c9d3480ca38d8",
+                "explicit document markers",
+            ),
+            (
+                "CR-only marker and tail",
+                b"...\r]\r",
+                "99a25b508df3be2767cf48770599cfebfdc90501ae3c92742fe682e658acbd1b",
+                "explicit document markers",
+            ),
+            (
+                "ambiguous line separator",
+                "new: value\u{0085}...\n".as_bytes(),
+                "8c43ab6bb830781f204125ce1d19e586d46252d515ca874a15b4139ee389a402",
+                "ambiguous line separators",
+            ),
+        ];
+        for (name, suffix, expected, diagnostic) in cases {
+            let candidate = [accepted.as_slice(), suffix].concat();
+            let reviewed_pin = hex_pin(expected);
+            assert_eq!(digest(&candidate), reviewed_pin, "{name}");
+            fs::write(&root_role, &candidate).expect("stage candidate bytes");
+            let before = fs::metadata(&root_role).expect("root role metadata");
+            let original_pins = fixture_pins();
+            let mut fixture_review = fixture_pins();
+            fixture_review.0.root_manifest = reviewed_pin;
+
+            // Original authority rejects before the parser, even though the
+            // new bytes also violate the restricted review syntax.
+            let not_reviewed = check_fixture(scratch.path(), &paths, &original_pins, evaluator)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                not_reviewed.contains("SHA-256 disagrees with reviewed pin"),
+                "{not_reviewed}"
+            );
+            assert!(!not_reviewed.contains("package YAML"), "{not_reviewed}");
+
+            // Pretend the reviewer granted the new digest. No second role is
+            // present: parse failure must win before touching later inputs.
+            let strict =
+                check_fixture(scratch.path(), &paths, &fixture_review, evaluator).unwrap_err();
+            assert_eq!(
+                strict.kind(),
+                io::ErrorKind::InvalidData,
+                "{name}, {strict}"
+            );
+            assert!(strict.to_string().contains(diagnostic), "{name}, {strict}");
+            assert_eq!(calls.get(), 0, "no evaluator/emit on {name}");
+            assert!(!scratch.path().join(&paths.root_definition).exists());
+            assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 1);
+            assert_eq!(
+                fs::read_dir(root_role.parent().unwrap()).unwrap().count(),
+                1
+            );
+            assert_eq!(fs::read(&root_role).unwrap(), candidate);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                assert_eq!(before.ino(), fs::metadata(&root_role).unwrap().ino());
+            }
+            println!("reviewed but ambiguous {name}: no later read or evaluator");
+        }
+
+        // With the approved unambiguous root the next missing file becomes
+        // the first failure. This control detects accidental unconditional
+        // refusal independent of parse contents.
+        fs::write(&root_role, accepted).expect("restore reviewed root");
+        assert_eq!(
+            check_fixture(scratch.path(), &paths, &fixture_pins(), evaluator)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::NotFound
+        );
+        assert_eq!(calls.get(), 0);
+    }
+
+    #[test]
+    fn reviewed_yaml_mapping_and_scalar_boundaries_are_explicit() {
+        for accepted in [
+            "exact: 9007199254740993\n",
+            "note: |\n  ---\n  ...\n",
+            "subject: ...words\n",
+        ] {
+            strict_reviewed_package_yaml(accepted).expect("valid bounded mapping");
+        }
+        for rejected in [
+            "",
+            "scalar",
+            "[one, two]\n",
+            "null\n",
+            "--- # explicit\nx: 1\n",
+            "\u{feff}x: 1\n",
+        ] {
+            assert!(
+                strict_reviewed_package_yaml(rejected).is_err(),
+                "{rejected:?}"
+            );
+        }
     }
 }

@@ -833,10 +833,7 @@ fn generate_cue_local_rust_attribute_namespace(
         files,
         None,
         &[
-            (
-                "rust_attribute_namespace.cue",
-                include_str!("../../cue-native/rust-attribute-namespace.cue"),
-            ),
+            ("rust_attribute_namespace.cue", namespace.projection()),
             ("rust_attribute_selection.cue", namespace.selection()),
         ],
     )?;
@@ -1121,10 +1118,11 @@ pub(crate) fn command(
                 Some([(name, value)]) if name == "namespace" => match value.as_str() {
                     Some("client") => flat::RustAttributeNamespace::Client,
                     Some("server") => flat::RustAttributeNamespace::Server,
-                    _ => return Err(cue_error("namespace must be client or server")),
+                    Some("error") => flat::RustAttributeNamespace::Error,
+                    _ => return Err(cue_error("namespace must be client, server, or error")),
                 },
                 _ => return Err(cue_error(
-                    "cue-local-rust-attribute-namespace requires exactly one --param namespace=client|server",
+                    "cue-local-rust-attribute-namespace requires exactly one --param namespace=client|server|error",
                 )),
             };
             return generate_cue_local_rust_attribute_namespace(files, output, namespace);
@@ -1215,7 +1213,10 @@ pub(crate) fn command(
         }
         let cue_policy = config.cue_policy_file.as_deref();
         let Some(files) = &config.cue_file else {
-            if config.target != CUE_OTEL_SIGNALS_MARKDOWN {
+            let explicit_entity_directory = args.target.as_deref()
+                == Some(CUE_OTEL_ENTITY_MARKDOWN)
+                && args.registry.registry.is_some();
+            if config.target != CUE_OTEL_SIGNALS_MARKDOWN && !explicit_entity_directory {
                 return Err(cue_error(format!("{} requires --cue-file", config.target)));
             }
             if cue_policy.is_some()

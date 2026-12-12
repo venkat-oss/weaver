@@ -295,7 +295,12 @@ pub(crate) fn command(
                 .to_owned(),
         })
     })?;
-    if config.cue_file.is_some() || config.target.as_deref() == Some(CUE_OTEL_SIGNALS_MARKDOWN) {
+    let explicit_entity_directory = args.target.as_deref() == Some(CUE_OTEL_ENTITY_MARKDOWN)
+        && args.registry.registry.is_some();
+    if config.cue_file.is_some()
+        || config.target.as_deref() == Some(CUE_OTEL_SIGNALS_MARKDOWN)
+        || explicit_entity_directory
+    {
         let Some(
             target @ ("cue-metric-markdown"
             | "cue-registry-markdown"

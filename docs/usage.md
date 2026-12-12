@@ -445,6 +445,7 @@ This diff can then be rendered in multiple formats:
 * `--cue-file <CUE_FILE>` — Head CUE source for a native v2 diff (repeat for multiple files)
 * `--cue-baseline-file <CUE_BASELINE_FILE>` — Baseline CUE source for a native v2 diff (repeat for multiple files)
 * `--cue-evolution-map <CUE_EVOLUTION_MAP>` — JSON evolution mapping for the two CUE snapshots. Requires --format json
+* `--cue-pinned-role-evolution` — Use the exact source-pinned SemConv role evolution mapping (Linux, JSON stdout only)
 * `--cue-evolution-middle-file <CUE_EVOLUTION_MIDDLE_FILE>` — Intermediate CUE snapshot for a composed two-edge evolution batch
 * `--cue-evolution-next-map <CUE_EVOLUTION_NEXT_MAP>` — Second JSON mapping, from the intermediate snapshot to the head
 * `--cue-evolution-direction <CUE_EVOLUTION_DIRECTION>` — Explicit direction for a composed batch. Required for rollout-only and two-rename paths

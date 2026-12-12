@@ -35,6 +35,13 @@ Use `source: "span-summary"` with one base span kind (`internal`,
 array contains kind, stability and type, ordered by type. Refinements,
 span-name templates, attributes and other span details are not included.
 
+Use `source: "entity-identity-summary"` with one stability to list local
+base entities in type order, excluding definitions marked
+`dependency_resolution.exclude: true`. The array contains type,
+stability, and sorted identity attribute keys only. It does not return
+attribute values, descriptions, or refinements. More than 32 identity
+keys on any selected row refuses startup.
+
 Configured views are not arbitrary
 jq, and the existing jq endpoint still refuses requests in CUE serve.
 
