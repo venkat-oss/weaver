@@ -3108,6 +3108,35 @@ _eventParentUpgrades: [for k, v in dependencyInputs if k == "eventParentUpgrade"
 _eventParentInputCount: len(_eventParentPins) & len(_eventParentSnapshots) & len(_eventParentUpgrades)
 _eventParentURLs: [for pin in _eventParentPins for url in [pin.schema_url, pin.selected_schema_url] {url}]
 
+// Retain the numeric kinds that structural equality distinguished before
+// v0.18. Scalar numeric equality alone (even after a JSON round trip) loses
+// the int/float distinction. This shape preserves it at every present path.
+#EventParentMetadataNumericKinds: {
+	input: int
+	value: "int"
+} | {
+	input: float
+	value: "float"
+} | {
+	input: null | bool | string
+	value: null
+} | {
+	input: [..._]
+	value: [for item in input {(#EventParentMetadataNumericKinds & {input: item}).value}]
+} | {
+	input: {...}
+	value: {for k, v in input {(k): (#EventParentMetadataNumericKinds & {input: v}).value}}
+}
+
+#EventParentMetadataComparable: {
+	input: {...}
+	let source = input
+	value: json.Unmarshal(json.Marshal({
+		data:         source
+		numericKinds: (#EventParentMetadataNumericKinds & {input: source}).value
+	}))
+}
+
 #UpgradeEventParentBinding: {
 	key:     string
 	bound:   #ResolvedAttributeUse
@@ -3124,7 +3153,12 @@ _eventParentURLs: [for pin in _eventParentPins for url in [pin.schema_url, pin.s
 			let prior = {for k, v in bound if k == field {(k): v}}
 			let replace = {
 				if len(originals) == 0 {len(prior) == 0}
-				if len(originals) == 1 {prior == {for k, v in originals[0] if k == field {(k): v}}}
+				if len(originals) == 1 {
+					let original = {for k, v in originals[0] if k == field {(k): v}}
+					let boundComparable = (#EventParentMetadataComparable & {input: prior}).value
+					let originalComparable = (#EventParentMetadataComparable & {input: original}).value
+					boundComparable == originalComparable
+				}
 			}
 			if !replace {prior}
 			if replace {for k, v in replacement if k == field {(k): v}}

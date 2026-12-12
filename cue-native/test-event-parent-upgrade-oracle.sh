@@ -335,4 +335,33 @@ if CUE="$cue_bin" cue-native/read-event-parent.sh "$tmp/parent-pkg" lab.not_a_ba
     exit 1
 fi
 test ! -s "$tmp/out"
+# A concrete comparison must preserve pre-0.18 structural equality:
+# optional presence and list order matter, map field order does not,
+# and numerically equal integer and decimal examples are distinct.
+cat >"$tmp/equality-controls.cue" <<'CUE'
+package registry
+
+_equalityCases: {
+	omittedNote: {left: {}, right: {note: ""}, same: false}
+	omittedExamples: {left: {}, right: {examples: []}, same: false}
+	omittedAnnotations: {left: {}, right: {annotations: {}}, same: false}
+	order: {left: {examples: [1, 2]}, right: {examples: [2, 1]}, same: false}
+	numericKind: {left: {examples: [[1]]}, right: {examples: [[1.0]]}, same: false}
+	floatScale: {left: {examples: [1.0]}, right: {examples: [1.00]}, same: true}
+	exactInt: {left: {examples: 9007199254740993}, right: {examples: 9007199254740992}, same: false}
+	annotationOrder: {
+		left: annotations: {value: {unbounded_size: true}, code_generation: {exclude: false}}
+		right: annotations: {code_generation: {exclude: false}, value: {unbounded_size: true}}
+		same: true
+	}
+}
+equalityChecks: {
+	for label, item in _equalityCases {
+		let left = (#EventParentMetadataComparable & {input: item.left}).value
+		let right = (#EventParentMetadataComparable & {input: item.right}).value
+		(label): item.same & (left == right)
+	}
+}
+CUE
+"$cue_bin" export cue-native/registry.cue "$tmp/equality-controls.cue" -e equalityChecks >/dev/null
 printf '%s\n' 'Stock event parent upgrade: selected binding validated before unref; missing or excluded selected members refuse.'
