@@ -75,7 +75,7 @@ CUE
     -r "$tmp/authored" --resolved-registry-uri resolved.yaml -o "$tmp/stock"
 build_package() {
     if [ -n "${WEAVER_CLI:-}" ]; then
-        timeout 180s "$WEAVER_CLI" --quiet --config "$tmp/config.toml" registry package --v2 --skip-policies \
+        timeout "${3:-180s}" "$WEAVER_CLI" --quiet --config "$tmp/config.toml" registry package --v2 --skip-policies \
             --diagnostic-format json --cue-file "$1" --cue-file "$tmp/publication.cue" \
             --resolved-registry-uri resolved.yaml -o "$2"
     else
@@ -85,7 +85,10 @@ build_package() {
 # Import's full authored snapshot and canonical vet run before any publication.
 CUE="$cue" timeout 120s cue-native/import-mixed.sh --with-sources "$tmp/authored/source.yaml" >"$tmp/native.cue"
 "$cue" export "$tmp/native.cue" -e mixedInputSources >"$tmp/sidecar.json"
-build_package "$tmp/native.cue" "$tmp/native"
+# The real GenAI registry needs headroom for the selector, whole-model
+# vet and fused publication under the release runner's bounded Go heap.
+# Keep the original watchdog on every import, refusal and pure-shell path.
+build_package "$tmp/native.cue" "$tmp/native" 240s
 for implementation in stock native; do
     for artifact in manifest resolved; do
         "$cue" export "$tmp/$implementation/$artifact.yaml" >"$tmp/$implementation-$artifact.json"

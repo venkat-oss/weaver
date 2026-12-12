@@ -9,7 +9,23 @@ use std::process::Command;
 pub(in crate::registry) enum CueExecutable {
     Ambient,
     #[cfg(all(
-        any(test, all(feature = "paired-local-v2-stats", target_env = "gnu")),
+        any(
+            test,
+            all(
+                any(
+                    feature = "paired-local-v2-stats",
+                    all(
+                        feature = "paired-local-v2-stats-native-only",
+                        not(any(
+                            feature = "legacy-jinja",
+                            feature = "legacy-jq",
+                            feature = "legacy-rego"
+                        ))
+                    )
+                ),
+                target_env = "gnu"
+            )
+        ),
         target_os = "linux",
         target_arch = "x86_64"
     ))]
@@ -21,7 +37,23 @@ impl CueExecutable {
         let mut command = match self {
             Self::Ambient => Command::new("cue"),
             #[cfg(all(
-                any(test, all(feature = "paired-local-v2-stats", target_env = "gnu")),
+                any(
+                    test,
+                    all(
+                        any(
+                            feature = "paired-local-v2-stats",
+                            all(
+                                feature = "paired-local-v2-stats-native-only",
+                                not(any(
+                                    feature = "legacy-jinja",
+                                    feature = "legacy-jq",
+                                    feature = "legacy-rego"
+                                ))
+                            )
+                        ),
+                        target_env = "gnu"
+                    )
+                ),
                 target_os = "linux",
                 target_arch = "x86_64"
             ))]
@@ -44,7 +76,23 @@ impl CueExecutable {
         match self {
             Self::Ambient => false,
             #[cfg(all(
-                any(test, all(feature = "paired-local-v2-stats", target_env = "gnu")),
+                any(
+                    test,
+                    all(
+                        any(
+                            feature = "paired-local-v2-stats",
+                            all(
+                                feature = "paired-local-v2-stats-native-only",
+                                not(any(
+                                    feature = "legacy-jinja",
+                                    feature = "legacy-jq",
+                                    feature = "legacy-rego"
+                                ))
+                            )
+                        ),
+                        target_env = "gnu"
+                    )
+                ),
                 target_os = "linux",
                 target_arch = "x86_64"
             ))]
@@ -54,14 +102,46 @@ impl CueExecutable {
 }
 
 #[cfg(all(
-    any(test, all(feature = "paired-local-v2-stats", target_env = "gnu")),
+    any(
+        test,
+        all(
+            any(
+                feature = "paired-local-v2-stats",
+                all(
+                    feature = "paired-local-v2-stats-native-only",
+                    not(any(
+                        feature = "legacy-jinja",
+                        feature = "legacy-jq",
+                        feature = "legacy-rego"
+                    ))
+                )
+            ),
+            target_env = "gnu"
+        )
+    ),
     target_os = "linux",
     target_arch = "x86_64"
 ))]
 pub(in crate::registry) use bound::BoundCue;
 
 #[cfg(all(
-    any(test, all(feature = "paired-local-v2-stats", target_env = "gnu")),
+    any(
+        test,
+        all(
+            any(
+                feature = "paired-local-v2-stats",
+                all(
+                    feature = "paired-local-v2-stats-native-only",
+                    not(any(
+                        feature = "legacy-jinja",
+                        feature = "legacy-jq",
+                        feature = "legacy-rego"
+                    ))
+                )
+            ),
+            target_env = "gnu"
+        )
+    ),
     target_os = "linux",
     target_arch = "x86_64"
 ))]

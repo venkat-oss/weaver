@@ -171,12 +171,22 @@ fn render_legacy_text(
 }
 
 #[cfg(all(
-    feature = "paired-local-v2-stats",
+    any(
+        feature = "paired-local-v2-stats",
+        all(
+            feature = "paired-local-v2-stats-native-only",
+            not(any(
+                feature = "legacy-jinja",
+                feature = "legacy-jq",
+                feature = "legacy-rego"
+            ))
+        )
+    ),
     target_os = "linux",
     target_arch = "x86_64",
     target_env = "gnu"
 ))]
-fn paired_local_v2_json_stats(
+pub(crate) fn paired_local_v2_json_stats(
     path: &Path,
     installed: &Path,
 ) -> Result<ExitDirectives, DiagnosticMessages> {
@@ -190,7 +200,17 @@ fn paired_local_v2_json_stats(
 }
 
 #[cfg(all(
-    feature = "paired-local-v2-stats",
+    any(
+        feature = "paired-local-v2-stats",
+        all(
+            feature = "paired-local-v2-stats-native-only",
+            not(any(
+                feature = "legacy-jinja",
+                feature = "legacy-jq",
+                feature = "legacy-rego"
+            ))
+        )
+    ),
     target_os = "linux",
     target_arch = "x86_64",
     target_env = "gnu"

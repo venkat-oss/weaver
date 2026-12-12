@@ -19,6 +19,8 @@ use weaver_config::{WeaverCommand, WeaverConfig};
 use weaver_macros::weaver_command;
 use weaver_semconv::registry_repo::RegistryRepo;
 
+mod fixed_profile;
+
 #[derive(Clone, Copy, Debug, ValueEnum)]
 enum SourceArchiveFormat {
     Json,
@@ -81,6 +83,10 @@ pub struct RegistryCheckArgs {
     #[config]
     cue_policy_file: Option<PathBuf>,
 
+    /// Select a fixed CUE policy for one explicit local CUE model.
+    #[arg(long, value_enum, requires = "cue_file", conflicts_with_all = ["baseline_registry", "cue_local_event_check", "cue_authoring_enum_file", "cue_authoring_policy_file", "cue_v1_directory", "cue_v1_event_body_preview", "cue_policy_file", "cue_baseline_file"])]
+    cue_policy_profile: Option<fixed_profile::Profile>,
+
     /// Policy parameters
     #[command(flatten)]
     #[shared(policy)]
@@ -103,6 +109,61 @@ pub(crate) fn command(
         .registry
         .v2
         .or_else(|| cfg.and_then(|cfg| cfg.registry.v2));
+    if let Some(profile) = args.cue_policy_profile {
+        // Do not let CLI precedence hide a configured alternative model,
+        // policy, or a future command setting the fixed profile cannot honor.
+        let configured_check = cfg
+            .map(|cfg| {
+                cfg.command_config::<std::collections::BTreeMap<String, serde_json::Value>>("check")
+            })
+            .transpose()
+            .map_err(cue_error)?;
+        let files = args.cue_file.as_deref().ok_or_else(|| {
+            cue_error("named CUE policy profile requires one explicit --cue-file")
+        })?;
+        if files.len() != 1
+            || args.registry.v2 != Some(true)
+            || configured_check.is_some_and(|section| !section.is_empty())
+            || cmd_config.config.cue_policy_file.is_some()
+            || cmd_config.config.cue_baseline_file.is_some()
+            || args.policy.skip_policies.is_some()
+            || args.policy.display_policy_coverage.is_some()
+            || args.registry.follow_symlinks.is_some()
+            || args.registry.include_unreferenced.is_some()
+            || weaver_common::diagnostic::is_future_mode_enabled()
+            || cfg.is_some_and(|cfg| {
+                cfg.policy.skip.is_some()
+                    || cfg.policy.display_policy_coverage.is_some()
+                    || cfg.registry.follow_symlinks.is_some()
+                    || cfg.registry.include_unreferenced.is_some()
+            })
+            || unsupported_directory_options(
+                &args.policy,
+                &cmd_config.registry,
+                &cmd_config.policy,
+                &cmd_config.resolve,
+                cfg,
+            )
+        {
+            return Err(cue_error(
+                "named CUE policy profile requires explicit --v2, one local CUE model, and no baseline, policy, resolution, or future-mode overrides",
+            ));
+        }
+        guard_cue_registry(
+            files,
+            Some(Path::new(profile.provenance())),
+            cmd_config.registry.v2,
+            &cmd_config.policy,
+            &args.registry,
+            &args.policy,
+            cfg,
+        )?;
+        let warnings = fixed_profile::check(profile, files)?;
+        return Ok(ExitDirectives {
+            exit_code: 0,
+            warnings,
+        });
+    }
     if args.cue_local_event_check {
         let Some(VirtualDirectoryPath::LocalFolder { path }) = &args.registry.registry else {
             return Err(cue_error(
@@ -516,6 +577,7 @@ mod tests {
                     cue_v1_source_archive: None,
                     cue_v1_event_body_preview: None,
                     cue_policy_file: None,
+                    cue_policy_profile: None,
                     cue_baseline_file: None,
                     policy: PolicyArgs {
                         skip_policies: Some(true),
@@ -557,6 +619,7 @@ mod tests {
                     cue_v1_source_archive: None,
                     cue_v1_event_body_preview: None,
                     cue_policy_file: None,
+                    cue_policy_profile: None,
                     cue_baseline_file: None,
                     policy: PolicyArgs {
                         ..Default::default()
@@ -592,6 +655,7 @@ mod tests {
                 cue_v1_source_archive: None,
                 cue_v1_event_body_preview: None,
                 cue_policy_file: None,
+                cue_policy_profile: None,
                 cue_baseline_file: None,
                 policy: PolicyArgs {
                     ..Default::default()
@@ -640,6 +704,7 @@ mod tests {
                 cue_v1_source_archive: None,
                 cue_v1_event_body_preview: None,
                 cue_policy_file: None,
+                cue_policy_profile: None,
                 cue_baseline_file: None,
                 policy: PolicyArgs {
                     display_policy_coverage: Some(true),
@@ -692,6 +757,7 @@ mod tests {
                 cue_v1_source_archive: None,
                 cue_v1_event_body_preview: None,
                 cue_policy_file: None,
+                cue_policy_profile: None,
                 cue_baseline_file: None,
                 policy: PolicyArgs {
                     ..Default::default()
@@ -743,6 +809,7 @@ mod tests {
                 cue_v1_source_archive: None,
                 cue_v1_event_body_preview: None,
                 cue_policy_file: None,
+                cue_policy_profile: None,
                 cue_baseline_file: None,
                 baseline_registry: Some(VirtualDirectoryPath::LocalFolder {
                     path: "tests/v2_check_baseline/base".to_owned(),
@@ -792,6 +859,7 @@ mod tests {
                 cue_v1_source_archive: None,
                 cue_v1_event_body_preview: None,
                 cue_policy_file: None,
+                cue_policy_profile: None,
                 cue_baseline_file: None,
                 policy: PolicyArgs {
                     ..Default::default()
@@ -839,6 +907,7 @@ mod tests {
                     cue_v1_source_archive: None,
                     cue_v1_event_body_preview: None,
                 cue_policy_file: None,
+                cue_policy_profile: None,
                     cue_baseline_file: None,
                 policy: PolicyArgs {
                     skip_policies: Some(true),

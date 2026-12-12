@@ -105,6 +105,8 @@ default = ["crypto-ring", "legacy-jinja", "legacy-jq", "legacy-rego"]
 legacy-compat = ["legacy-jinja", "legacy-jq", "legacy-rego"]
 # Separate native GNU amd64 installation profile; not in default features.
 paired-local-v2-stats = ["legacy-compat"]
+# Dedicated native-only CLI; the capability exists only without legacy engines.
+paired-local-v2-stats-native-only = []
 legacy-rego = ["weaver_checker/rego", "weaver_live_check/legacy-rego", "weaver_mcp/legacy-rego"]
 legacy-jinja = ["weaver_forge/jinja"]
 legacy-jq = ["weaver_forge/jq"]

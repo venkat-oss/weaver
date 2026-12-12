@@ -90,6 +90,15 @@ otelEventSnippets: {
 	}
 }
 
+// Pair presentation bodies with all canonical deprecated IDs in one export.
+// An unsupported deprecated event still has an ID but no qualified body.
+otelEventSnippetPlan: {
+	snippets: otelEventSnippets
+	deprecatedEvents: [for id, event in resolvedRegistry.events
+		for field, _ in event if field == "deprecated" {id},
+	]
+}
+
 _otelEventNamespaces: {
 	for _, event in _otelDocumentedEvents {(strings.Split(event.name, ".")[0]): true}
 }

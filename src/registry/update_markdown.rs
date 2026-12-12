@@ -169,23 +169,22 @@ fn update_cue_markdown(
     };
     let mixed = target == CUE_OTEL_SIGNALS_MARKDOWN;
     let (cue, warnings) = source.snapshot(&projections, mixed)?;
-    let (snippets, deprecated_events) = if mixed {
-        let plan: SignalSnippetPlan = cue.export("otelSignalSnippetPlan")?;
+    let combined = match target {
+        CUE_OTEL_SIGNALS_MARKDOWN => Some("otelSignalSnippetPlan"),
+        CUE_OTEL_EVENT_MARKDOWN => Some("otelEventSnippetPlan"),
+        _ => None,
+    };
+    let (snippets, deprecated_events) = if let Some(expression) = combined {
+        let plan: SignalSnippetPlan = cue.export(expression)?;
         (plan.snippets, plan.deprecated_events)
     } else {
         let expression = match target {
             CUE_OTEL_SPAN_MARKDOWN => "otelSpanSnippets",
-            CUE_OTEL_EVENT_MARKDOWN => "otelEventSnippets",
             CUE_OTEL_ENTITY_MARKDOWN => "otelEntitySnippets",
             "cue-registry-markdown" => "registrySnippets",
             _ => "metricSnippets",
         };
-        let deprecated_events = if target == CUE_OTEL_EVENT_MARKDOWN {
-            cue.export("[for id, event in resolvedRegistry.events for field, _ in event if field == \"deprecated\" {id}]")?
-        } else {
-            BTreeSet::new()
-        };
-        (cue.export(expression)?, deprecated_events)
+        (cue.export(expression)?, BTreeSet::new())
     };
 
     let mut edits = Vec::new();

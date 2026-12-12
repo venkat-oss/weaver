@@ -32,6 +32,18 @@ mod diagnostic;
     target_env = "gnu"
 ))]
 mod paired_local_stats;
+#[cfg(all(
+    feature = "paired-local-v2-stats-native-only",
+    not(any(
+        feature = "legacy-jinja",
+        feature = "legacy-jq",
+        feature = "legacy-rego"
+    )),
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+mod paired_local_stats_native;
 mod registry;
 mod serve;
 mod weaver;
@@ -124,6 +136,21 @@ impl CmdResult {
 
 fn main() -> Result<(), String> {
     #[cfg(all(
+        feature = "paired-local-v2-stats-native-only",
+        not(any(
+            feature = "legacy-jinja",
+            feature = "legacy-jq",
+            feature = "legacy-rego"
+        )),
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    ))]
+    if paired_local_stats_native::ENABLED {
+        return run_native_local_stats();
+    }
+
+    #[cfg(all(
         feature = "paired-local-v2-stats",
         target_os = "linux",
         target_arch = "x86_64",
@@ -177,6 +204,47 @@ fn main() -> Result<(), String> {
     // Exit the process with the exit code provided by the `run_command` function.
     #[allow(clippy::exit)]
     std::process::exit(exit_directives.exit_code);
+}
+
+#[cfg(all(
+    feature = "paired-local-v2-stats-native-only",
+    not(any(
+        feature = "legacy-jinja",
+        feature = "legacy-jq",
+        feature = "legacy-rego"
+    )),
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+#[allow(clippy::exit, clippy::print_stderr)]
+fn run_native_local_stats() -> Result<(), String> {
+    use paired_local_stats_native::{request, Request};
+    let installed = std::env::current_exe().map_err(|error| error.to_string())?;
+    match request(&installed, std::env::args_os().skip(1)) {
+        Ok(Request::Probe) => println!("{}", paired_local_stats_native::CONTRACT),
+        Ok(Request::Stats(path)) => {
+            let result = (|| {
+                let cwd = std::env::current_dir().map_err(registry::cue::cue_error)?;
+                paired_local_stats_native::reject_ambient(&cwd)
+                    .map_err(registry::cue::cue_error)?;
+                registry::run_native_local_stats(&path, &installed)
+            })();
+            if let Err(diagnostics) = result {
+                // The restricted artifact has no configurable diagnostic renderer or
+                // fallback dispatch. Native diagnostics always stay on stderr.
+                if let Err(error) = print_bundled_json_diagnostics(false, &diagnostics) {
+                    eprintln!("native stats: failed to render diagnostics: {error}");
+                }
+                std::process::exit(1);
+            }
+        }
+        Err(error) => {
+            eprintln!("native stats: {error}");
+            std::process::exit(64);
+        }
+    }
+    Ok(())
 }
 
 /// Run the command specified by the CLI arguments and return the exit directives.

@@ -51,6 +51,18 @@ mod producer_bound_fixture;
 mod resolve;
 mod search;
 mod stats;
+#[cfg(all(
+    feature = "paired-local-v2-stats-native-only",
+    not(any(
+        feature = "legacy-jinja",
+        feature = "legacy-jq",
+        feature = "legacy-rego"
+    )),
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+pub(crate) use stats::paired_local_v2_json_stats as run_native_local_stats;
 mod update_markdown;
 mod verify_dependencies;
 

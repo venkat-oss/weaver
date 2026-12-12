@@ -121,6 +121,10 @@ The process exits with a code of 0 if the registry validation is successful.
 * `--cue-v1-event-body-preview <CUE_V1_EVENT_BODY_PREVIEW>` — Preview one authored V1 event body and why V2 cannot publish it
 * `--cue-baseline-file <CUE_BASELINE_FILE>` — Separate baseline CUE registry source for span removal checks
 * `--cue-policy-file <CUE_POLICY_FILE>` — CUE policy to enforce after materializing the registry
+* `--cue-policy-profile <CUE_POLICY_PROFILE>` — Select a fixed CUE policy for one explicit local CUE model
+
+  Possible values: `metric-naming`
+
 * `-p`, `--policy <POLICIES>` — Optional list of policy files or directories to check against the files of the semantic convention registry.  If a directory is provided all `.rego` files in the directory will be loaded
 * `--skip-policies <SKIP_POLICIES>` — Skip the policy checks. A bare `--skip-policies` means `true`; use the `=` form (e.g. `--skip-policies=false`) to override a `.weaver.toml` value from the CLI. [default: false]
 

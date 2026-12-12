@@ -39,6 +39,8 @@ projection() {
         "$module/otel-span-markdown.cue" "$module/otel-event-markdown.cue" "$tmp/model.cue" -e "$1"
 }
 projection otelEventSnippets >"$tmp/snippets.json"
+projection '[for id, event in resolvedRegistry.events for field, _ in event if field == "deprecated" {id}]' >"$tmp/deprecated.json"
+projection otelEventSnippetPlan >"$tmp/plan.json"
 projection otelEventPages >"$tmp/pages.json"
 python3 - "$tmp" <<'PY'
 import json
@@ -50,6 +52,10 @@ tmp = Path(sys.argv[1])
 ids = {"myapp.old", "myapp.other", "myapp.default", "myapp.new"}
 snippets = json.loads((tmp / "snippets.json").read_bytes())
 assert set(snippets) == ids
+plan = json.loads((tmp / "plan.json").read_bytes())
+deprecated_ids = json.loads((tmp / "deprecated.json").read_bytes())
+assert plan == {"snippets": snippets, "deprecatedEvents": deprecated_ids}
+assert set(deprecated_ids) == ids - {"myapp.new"}
 pages = json.loads((tmp / "pages.json").read_bytes())
 assert set(pages) == {"myapp"}
 assert "myapp.new" in pages["myapp"]
@@ -59,6 +65,23 @@ updated, count = re.subn(pattern, lambda m: m[0] + snippets[m[1]], (tmp / "input
 assert count == 4
 assert updated.encode() == (tmp / "stock/events.md").read_bytes()
 PY
+# Any canonical error must still prevent a fused plan.
+cat >"$tmp/invalid.cue" <<'CUE'
+package registry
+registry: events: "myapp.new": name: "not.the.same"
+CUE
+if "$cue" vet -c "$module/registry.cue" "$tmp/model.cue" "$tmp/invalid.cue" >"$tmp/vet-denied" 2>&1; then
+    echo "Unexpected whole-model vet success" >&2
+    exit 1
+fi
+if "$cue" export "$module/registry.cue" "$module/materialized.cue" "$module/metric-markdown.cue" \
+    "$module/registry-markdown.cue" "$module/markdown-links.cue" "$module/otel-span-markdown.cue" \
+    "$module/otel-event-markdown.cue" "$tmp/model.cue" "$tmp/invalid.cue" \
+    -e otelEventSnippetPlan >"$tmp/invalid-plan" 2>"$tmp/invalid-plan.log"; then
+    echo "Unexpected fused output for invalid model" >&2
+    exit 1
+fi
+test ! -s "$tmp/invalid-plan"
 if [ -n "${native:-}" ]; then
     mkdir "$tmp/native"
     cp "$tmp/input.md" "$tmp/native/events.md"

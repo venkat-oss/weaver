@@ -7,13 +7,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use axum::{
-    extract::State,
-    http::{header, StatusCode},
-    response::{Html, IntoResponse},
-    routing::get,
-    Json, Router,
-};
+use axum::{extract::State, http::StatusCode, response::IntoResponse, routing::get, Json, Router};
 use miette::Diagnostic;
 use serde::Serialize;
 use tower_http::cors::{Any, CorsLayer};
@@ -27,7 +21,6 @@ use weaver_semconv::v2::stability::Stability;
 
 use super::handlers;
 use super::types::{BrowseProjections, SearchResponse};
-use super::ui::UI_DIST;
 use weaver_search::{ScoredResult, SearchContext, SearchResult, SearchSort, SearchType};
 
 /// Shared application state for all request handlers.
@@ -240,9 +233,21 @@ pub(super) async fn run_server(
             get(handlers::get_registry_entity),
         )
         // Search
-        .route("/api/v1/registry/search", get(handlers::search_registry))
-        // UI fallback - serves embedded static files
-        .fallback(serve_ui);
+        .route("/api/v1/registry/search", get(handlers::search_registry));
+    #[cfg(not(all(
+        feature = "paired-local-v2-stats-native-only",
+        not(any(
+            feature = "legacy-jinja",
+            feature = "legacy-jq",
+            feature = "legacy-rego"
+        )),
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    )))]
+    {
+        app = app.fallback(super::ui::serve_ui);
+    }
     app = if cue_browse {
         app.route("/api/v1/registry/filter", get(cue_filter_unavailable))
             .route(
@@ -298,30 +303,6 @@ pub(super) async fn run_server(
     axum::serve(listener, app.with_state(state)).await?;
 
     Ok(())
-}
-
-/// Serve embedded UI files with SPA fallback.
-async fn serve_ui(uri: axum::http::Uri) -> impl IntoResponse {
-    let path = uri.path().trim_start_matches('/');
-
-    // Try to find the exact file in embedded assets
-    if let Some(file) = UI_DIST.get_file(path) {
-        let mime = mime_guess::from_path(path).first_or_octet_stream();
-        return (
-            StatusCode::OK,
-            [(header::CONTENT_TYPE, mime.as_ref())],
-            file.contents(),
-        )
-            .into_response();
-    }
-
-    // For SPA routing: serve index.html for any non-file paths
-    if let Some(index) = UI_DIST.get_file("index.html") {
-        return Html(index.contents_utf8().unwrap_or_default()).into_response();
-    }
-
-    // No UI available
-    (StatusCode::NOT_FOUND, "UI not available").into_response()
 }
 
 #[cfg(test)]

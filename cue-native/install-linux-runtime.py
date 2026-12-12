@@ -53,6 +53,16 @@ exec "$pair/libexec/weaver-paired-local-v2-stats" "$@"
 """
 
 
+NATIVE_STATS_PROFILE = "native-local-v2-stats"
+NATIVE_STATS_ELF = "weaver-native-local-v2-stats"
+NATIVE_STATS_PROBE = "--internal-probe-native-local-v2-stats"
+NATIVE_STATS_LAUNCHER = PAIRED_STATS_LAUNCHER.replace(PAIRED_STATS_ELF.encode(), NATIVE_STATS_ELF.encode())
+DEDICATED_PROFILES = {
+    PAIRED_STATS_PROFILE: (PAIRED_STATS_ELF, PAIRED_STATS_PROBE, PAIRED_STATS_LAUNCHER),
+    NATIVE_STATS_PROFILE: (NATIVE_STATS_ELF, NATIVE_STATS_PROBE, NATIVE_STATS_LAUNCHER),
+}
+
+
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -135,9 +145,9 @@ def publish(staged, destination):
 
 def install(args):
     host_arch, machine, cue_archive_digest = TARGETS[args.target]
-    paired_stats = args.profile == PAIRED_STATS_PROFILE
-    if paired_stats and (args.target != "amd64" or args.stage_static_musl):
-        raise ValueError("paired-local-v2-stats requires a GNU Linux amd64 installation")
+    dedicated = DEDICATED_PROFILES.get(args.profile)
+    if dedicated is not None and (args.target != "amd64" or args.stage_static_musl):
+        raise ValueError(f"{args.profile} requires a GNU Linux amd64 installation")
     if platform.system() != "Linux":
         raise ValueError("staging requires a Linux host for atomic no-replace publication")
     if not args.stage_static_musl and platform.machine() != host_arch:
@@ -155,7 +165,7 @@ def install(args):
         staged = scratch / "pair"
         libexec = staged / "libexec"
         libexec.mkdir(parents=True)
-        weaver = libexec / (PAIRED_STATS_ELF if paired_stats else "weaver")
+        weaver = libexec / (dedicated[0] if dedicated else "weaver")
         cue = libexec / "cue"
         shutil.copyfile(args.weaver, weaver)
         if digest(weaver) != args.weaver_sha256:
@@ -176,16 +186,17 @@ def install(args):
                     raise ValueError("Weaver license file is empty")
         verify_elf(cue, machine, static=args.stage_static_musl)
         launcher = staged / "weaver"
-        launcher.write_bytes(PAIRED_STATS_LAUNCHER if paired_stats else LAUNCHER)
+        launcher.write_bytes(dedicated[2] if dedicated else LAUNCHER)
         for executable in (launcher, weaver, cue):
             executable.chmod(0o755)
-        if paired_stats:
+        if dedicated:
             probe = subprocess.run(
-                [weaver, PAIRED_STATS_PROBE], cwd=scratch, env={},
+                [weaver, dedicated[1]], cwd=scratch, env={},
                 stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False,
             )
-            if probe.returncode or probe.stderr or probe.stdout != b"weaver-paired-local-v2-stats/v1\n":
-                raise ValueError("Weaver executable does not support the requested paired-local-v2-stats profile")
+            expected = f"{dedicated[0]}/v1\n".encode()
+            if probe.returncode or probe.stderr or probe.stdout != expected:
+                raise ValueError(f"Weaver executable does not support the requested {args.profile} profile")
         # Record exactly which bytes were installed. This is not a signature.
         receipt = {
             "format": "weaver-linux-pair/v1",
@@ -196,8 +207,8 @@ def install(args):
             "weaverSha256": args.weaver_sha256,
             "launcherSha256": digest(launcher),
         }
-        if paired_stats:
-            receipt["installationProfile"] = "paired-local-v2-stats/v1"
+        if dedicated:
+            receipt["installationProfile"] = f"{args.profile}/v1"
         if args.stage_static_musl:
             receipt["format"] = "weaver-static-linux-pair/v1"
             receipt["weaverElf"] = "static-no-interp-or-needed"
@@ -216,7 +227,7 @@ def main():
     parser.add_argument("--weaver", required=True, type=Path, help="trusted candidate ELF (not an archive)")
     parser.add_argument("--weaver-sha256", required=True, help="expected digest from your trusted build record")
     parser.add_argument("--cue-archive", required=True, type=Path, help=f"CUE {CUE_RELEASE} Linux release tar.gz")
-    parser.add_argument("--profile", choices=(PAIRED_STATS_PROFILE,), help="opt into a dedicated installed profile")
+    parser.add_argument("--profile", choices=tuple(DEDICATED_PROFILES), help="opt into a dedicated installed profile")
     parser.add_argument("--stage-static-musl", action="store_true",
                         help="stage a static Linux artifact for the given target, without executing it")
     parser.add_argument("--weaver-license", type=Path, help="license shipped with the Weaver executable")

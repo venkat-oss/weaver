@@ -23,6 +23,19 @@ mod caller_views;
 mod handlers;
 mod server;
 mod types;
+// The dedicated stats-only entry point never parses the ordinary serve CLI.
+// Keep its asset-free build distinct from all ordinary and legacy profiles.
+#[cfg(not(all(
+    feature = "paired-local-v2-stats-native-only",
+    not(any(
+        feature = "legacy-jinja",
+        feature = "legacy-jq",
+        feature = "legacy-rego"
+    )),
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu"
+)))]
 mod ui;
 
 use server::{run_server, ServeMode};
