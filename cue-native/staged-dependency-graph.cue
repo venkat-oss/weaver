@@ -61,6 +61,9 @@ _stagedProvidedClosure: list.SortStrings([for owner, _ in _stagedPackages {owner
 // when their numeric versions differ. Choosing stock's order-sensitive
 // equal-version aliases would otherwise conflate exact owner witnesses.
 _stagedExactOwnersByFamily: {
+	// An absent required root is diagnosed by the graph input, not
+	// converted into a dynamic key by the scheme-alias check.
+	if stagedDependencyGraphInput.root_schema_url != _|_
 	for owner in list.Concat([[_stagedEvidence.root_schema_url], _stagedProvidedClosure]) {
 		let parts = strings.Split(owner, "/")
 		let scheme = parts[0]
