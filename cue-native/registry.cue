@@ -1,4 +1,5 @@
 @version(v0.17.0)
+@experiment(aliasv2)
 // SPDX-License-Identifier: Apache-2.0
 
 package registry
@@ -136,9 +137,11 @@ import (
 	note?:       string
 	deprecated?: #V2Deprecation
 }
-#AuthoredEnumType: {members: [...#EnumMember]}
-#EnumType: Authored=#AuthoredEnumType & {
-	_memberIDs: [for member in Authored.members {member.id}] & list.UniqueItems()
+#EnumMembers: [...#EnumMember]
+#AuthoredEnumType: {members: #EnumMembers}
+#EnumType: {
+	members: #EnumMembers
+	_memberIDs: [for member in members {member.id}] & list.UniqueItems()
 }
 #AttributeType: #NamedAttributeType | #EnumType
 
@@ -898,7 +901,7 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 
 #EventImportCatalog: {
 	schema_url: #DependencyGraphURL
-	events: [ID=string]: {
+	events: [string]~(ID,_): {
 		explicit_requirement: {requirement_level?: #SignalRequirement}
 		binding_order: [...string] & list.UniqueItems()
 		resolved: #ResolvedEvent & {name: ID, provenance?: _|_, entity_associations?: _|_}
@@ -1065,7 +1068,7 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	schema_url: #DependencyGraphURL
 	direct: [#DependencyGraphURL & !=schema_url]
 	wire_closure: direct
-	rows: [ID=string]: {
+	rows: [string]~(ID,_): {
 		id:    ID
 		owner: direct[0]
 		explicit_requirement: {requirement_level?: #SignalRequirement}
@@ -1379,7 +1382,7 @@ registry: close({
 #AssociationProvider: {
 	schema_url: #SchemaURL
 	let owner = schema_url
-	entities: struct.MinFields(1) & {[ID=string & !=""]: #ExternalEntity & {
+	entities: struct.MinFields(1) & {[string & !=""]~(ID,_): #ExternalEntity & {
 		type: ID
 		stability_evidence?: provenance: source: owner
 	}}
@@ -1401,7 +1404,7 @@ registry: close({
 dependencyInputs: close({
 	associationProvider?: #AssociationProvider
 	attributeProvider?:   #AttributeProvider
-	attributeProviders: [Owner=#SchemaURL]: #AttributeProvider & {schema_url: Owner}
+	attributeProviders: [#SchemaURL]~(Owner,_): #AttributeProvider & {schema_url: Owner}
 	groupProvider?:  #GroupProvider
 	metricProvider?: #MetricProvider
 	metricPeer?:     #MetricProvider
@@ -3692,12 +3695,12 @@ _usesPairedStagedMetric:    _usesVerifiedStagedSpan && _verifiedStagedSpanImport
 // Import-only checked base selections from one staged declaration graph.
 #VerifiedStagedBaseSelectors: {
 	graph: #SelectedDependencyGraph
-	metrics: [ID=string]: {
+	metrics: [string]~(ID,_): {
 		binding: #DependencySymbolBinding & {symbol: {kind: "metric", namespace: "base", id: ID}}
 		payload: #ResolvedMetric & {name: ID, provenance: source: binding.selected_owner}
 		explicit_requirement: {requirement_level?: #SignalRequirement}
 	}
-	spans: [ID=string]: {
+	spans: [string]~(ID,_): {
 		binding: #DependencySymbolBinding & {symbol: {kind: "span", namespace: "base", id: ID}}
 		payload: #ResolvedSpan & {type: ID}
 		explicit_requirement: {requirement_level?: #SignalRequirement}
@@ -3706,7 +3709,7 @@ _usesPairedStagedMetric:    _usesVerifiedStagedSpan && _verifiedStagedSpanImport
 			error("staged selected span order differs from canonical bindings")
 		}
 	}
-	events?: [ID=string]: {
+	events?: [string]~(ID,_): {
 		binding: #DependencySymbolBinding & {symbol: {kind: "event", namespace: "base", id: ID}}
 		payload: #ResolvedEvent & {name: ID, provenance: source: binding.selected_owner}
 		explicit_requirement: {requirement_level?: #SignalRequirement}
@@ -3777,9 +3780,9 @@ _usesVerifiedStagedPublicGroup: len(_verifiedStagedPublicGroupImports) > 0
 		observed: [#SchemaURL]: [...#SchemaURL] & list.UniqueItems()
 	}
 	dependency_symbols?: {
-		metrics: [ID=string]: {#DependencySymbolBinding, symbol: {kind: "metric", namespace: "base", id: ID}}
-		events: [ID=string]: {#DependencySymbolBinding, symbol: {kind: "event", namespace: "base", id: ID}}
-		spans?: [ID=string]: {#DependencySymbolBinding, symbol: {kind: "span", namespace: "base", id: ID}}
+		metrics: [string]~(ID,_): {#DependencySymbolBinding, symbol: {kind: "metric", namespace: "base", id: ID}}
+		events: [string]~(ID,_): {#DependencySymbolBinding, symbol: {kind: "event", namespace: "base", id: ID}}
+		spans?: [string]~(ID,_): {#DependencySymbolBinding, symbol: {kind: "span", namespace: "base", id: ID}}
 	}
 	attributes: {
 		local: [string]: #ResolvedAttributeDefinition
@@ -3789,7 +3792,7 @@ _usesVerifiedStagedPublicGroup: len(_verifiedStagedPublicGroupImports) > 0
 		}
 	}
 	external_attribute_groups?: [#SchemaURL]: [string]: [string]: #ResolvedAttributeUse
-	imported_public_attribute_groups?: [ID=string]: #ResolvedImportedPublicGroup & {id: ID}
+	imported_public_attribute_groups?: [string]~(ID,_): #ResolvedImportedPublicGroup & {id: ID}
 	metric_attribute_entries?: [string]: #GroupEntries
 	span_attribute_entries?: [string]:   #SpanGroupEntries
 	span_binding_order?: [string]: [...string] & list.UniqueItems()
@@ -3806,11 +3809,11 @@ _usesVerifiedStagedPublicGroup: len(_verifiedStagedPublicGroupImports) > 0
 		exclusions: [...string]
 		attributes: [string]: #ResolvedAttributeUse
 	}
-	metrics: [ID=string]: {#ResolvedMetric, name: ID}
-	spans: [ID=string]: {#ResolvedSpan, type: ID}
-	events: [ID=string]: {#ResolvedEvent, name: ID}
-	entities: [ID=string]: {#ResolvedEntity, type: ID}
-	external_entities: [OWNER=#SchemaURL]: [ID=string]: #ExternalEntity & {
+	metrics: [string]~(ID,_): {#ResolvedMetric, name: ID}
+	spans: [string]~(ID,_): {#ResolvedSpan, type: ID}
+	events: [string]~(ID,_): {#ResolvedEvent, name: ID}
+	entities: [string]~(ID,_): {#ResolvedEntity, type: ID}
+	external_entities: [#SchemaURL]~(OWNER,_): [string]~(ID,_): #ExternalEntity & {
 		type: ID
 		stability_evidence?: provenance: source: OWNER
 	}
