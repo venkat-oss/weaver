@@ -2,7 +2,10 @@
 
 package registry
 
-import "list"
+import (
+	"list"
+	"strings"
+)
 
 #ServeCallerView: {
 	source!:    "event-summary"
@@ -17,6 +20,10 @@ import "list"
 	stability!: "development" | "stable"
 } | {
 	source!:    "entity-identity-summary"
+	stability!: "development" | "stable"
+} | {
+	source!:    "attribute-key-inventory"
+	namespace!: string & =~"^[a-z][a-z0-9_]{0,31}$"
 	stability!: "development" | "stable"
 }
 
@@ -54,6 +61,17 @@ serveCallerViewResults: close({
 				identity_keys: list.SortStrings([for attribute in entity.identity {attribute.key}]) & list.MaxItems(32)
 				stability: entity.stability
 				type:      entityType
+			},
+		] & list.MaxItems(50)
+	}
+	for name, spec in _serveCallerViews if spec.source == "attribute-key-inventory" {
+		(name): [
+			for attributeKey in list.SortStrings([for key, _ in resolvedRegistry.attributes.local {key}])
+			let attribute = resolvedRegistry.attributes.local[attributeKey]
+			if strings.HasPrefix(attributeKey, spec.namespace+".") && attribute.stability == spec.stability &&
+				!(#IsExcluded & {input: attribute}).value {
+				key:       attributeKey
+				stability: attribute.stability
 			},
 		] & list.MaxItems(50)
 	}

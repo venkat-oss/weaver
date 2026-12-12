@@ -45,9 +45,14 @@ cat >"$tmp/deprecated.cue" <<'CUE'
 package registry
 registry: entities: "app.job": deprecated: {reason: "obsoleted", note: "No longer used."}
 CUE
-refuse 'deprecated-only OTel entity namespace is unqualified' "$tmp/missing-parent/pages" \
-    --cue-file "$tmp/registry.cue" --cue-file "$tmp/deprecated.cue"
 test ! -e "$tmp/missing-parent"
+generate "$tmp/deprecated-pages" --cue-file "$tmp/registry.cue" --cue-file "$tmp/deprecated.cue"
+deprecated_page="$tmp/deprecated-pages/app/entities.md"
+test "$(find "$tmp/deprecated-pages" -type f | wc -l)" -eq 1
+grep -Fx '| Type | Stability | Description |' "$deprecated_page" >/dev/null
+grep -Fx '## Deprecated' "$deprecated_page" >/dev/null
+grep -Fx '**Type:** `app.job`' "$deprecated_page" >/dev/null
+grep -F 'No longer used.' "$deprecated_page" >/dev/null
 
 if generate "$tmp/pages" --cue-file "$tmp/registry.cue" >"$tmp/error.log" 2>&1; then
     echo 'Unexpected overwrite of existing entity output' >&2

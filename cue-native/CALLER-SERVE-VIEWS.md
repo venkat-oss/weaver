@@ -42,6 +42,27 @@ stability, and sorted identity attribute keys only. It does not return
 attribute values, descriptions, or refinements. More than 32 identity
 keys on any selected row refuses startup.
 
+Use `source: "attribute-key-inventory"` with one top-level namespace and
+one stability. For example, this lists stable `http.*` attribute keys:
+
+```cue
+package view
+views: "stable-http-keys": {
+    source: "attribute-key-inventory"
+    namespace: "http"
+    stability: "stable"
+}
+```
+
+`GET /api/v1/registry/projection/stable-http-keys` returns an array of
+`key` and `stability` rows sorted by key. It selects local definitions only,
+omits definitions marked `dependency_resolution.exclude: true`, and does
+not return types, descriptions, examples or annotations. The namespace is
+one lowercase ASCII segment (a letter followed by up to 31 letters,
+digits, or underscores), not a regex or wildcard. The separator is
+literal: `http` matches `http.request.method` but not `https.example` or
+a bare key named `http`.
+
 Configured views are not arbitrary
 jq, and the existing jq endpoint still refuses requests in CUE serve.
 
@@ -90,3 +111,8 @@ Compute the comparison value using the same trusted input snapshot and
 pinned CUE/export format. Matching headers from two requests alone do
 not authenticate the server. The digest does not identify values absent
 from the browse export, the caller's selector, or its exact body bytes.
+
+For the attribute inventory differential, run
+`python3 cue-native/testdata/serve-oracle/verify-attribute-inventory.py STOCK CUE`.
+After building, repeat with `--candidate CANDIDATE --same-role-predecessor PRIOR`
+for each ordinary default/all-off profile to exercise the actual HTTP route.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Startup-only declarative event, metric, span and entity views for the frozen local CUE registry.
+//! Startup-only declarative signal and attribute views for the frozen local CUE registry.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -44,6 +44,10 @@ enum NamedView {
         kind: SpanKindSpec,
         stability: Stability,
     },
+    AttributeKeyInventory {
+        namespace: String,
+        stability: Stability,
+    },
     EntityIdentitySummary {
         stability: Stability,
     },
@@ -72,6 +76,15 @@ struct EntityIdentitySummary {
     identity_keys: Vec<String>,
     stability: Stability,
     r#type: String,
+}
+
+// Emit canonical identities only; attribute descriptions, annotations and
+// values are not part of this projection.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct AttributeKeyInventoryRow {
+    key: String,
+    stability: Stability,
 }
 
 fn load(path: &Path) -> Result<ViewFile, DiagnosticMessages> {
@@ -189,6 +202,11 @@ pub(super) fn prepare(
                     return Err(cue_error("CUE serve entity identity key limit exceeded"));
                 }
                 encode_rows(&rows, |row| &row.r#type)?
+            }
+            NamedView::AttributeKeyInventory { .. } => {
+                let rows: Vec<AttributeKeyInventoryRow> =
+                    serde_json::from_value(rows).map_err(cue_error)?;
+                encode_rows(&rows, |row| &row.key)?
             }
             NamedView::MetricInventory { .. } => {
                 let rows: Vec<MetricInventoryRow> =
