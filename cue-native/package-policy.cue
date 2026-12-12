@@ -27,6 +27,7 @@ import (
 	attribute:   string & !=""
 	requirement: "required" | "recommended"
 	instrument?: #Instrument
+	metric_name?: string & !=""
 }
 #SchemaPublicationSelector: {
 	kind:       "schema_publication"
@@ -1178,6 +1179,7 @@ _declarativePolicyFindings: [
 		},
 		if selector.kind == "metric_binding"
 		for name in list.SortStrings([for id, _ in resolvedRegistry.metrics {id}])
+		if len([for field, requested in selector if field == "metric_name" if requested != name {true}]) == 0
 		let metric = resolvedRegistry.metrics[name]
 		if len([for field, requested in selector if field == "instrument" if requested != metric.instrument {true}]) == 0
 		for key, binding in metric.attributes
