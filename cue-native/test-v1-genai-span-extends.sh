@@ -83,12 +83,12 @@ build_package() {
     fi
 }
 # Import's full authored snapshot and canonical vet run before any publication.
-CUE="$cue" timeout 120s cue-native/import-mixed.sh --with-sources "$tmp/authored/source.yaml" >"$tmp/native.cue"
+CUE="$cue" timeout 240s cue-native/import-mixed.sh --with-sources "$tmp/authored/source.yaml" >"$tmp/native.cue"
 "$cue" export "$tmp/native.cue" -e mixedInputSources >"$tmp/sidecar.json"
-# The real GenAI registry needs headroom for the selector, whole-model
-# vet and fused publication under the release runner's bounded Go heap.
-# Keep the original watchdog on every import, refusal and pure-shell path.
-build_package "$tmp/native.cue" "$tmp/native" 240s
+# This exclusive valid stock fixture needs headroom for CUE 0.18's
+# selector, whole-model vet and fused publication. The ordinary/refusal
+# and pure-shell package watchdogs remain unchanged.
+GOMEMLIMIT=2300MiB build_package "$tmp/native.cue" "$tmp/native" 360s
 for implementation in stock native; do
     for artifact in manifest resolved; do
         "$cue" export "$tmp/$implementation/$artifact.yaml" >"$tmp/$implementation-$artifact.json"

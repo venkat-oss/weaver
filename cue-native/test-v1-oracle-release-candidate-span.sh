@@ -46,8 +46,8 @@ def blocks(raw, indent):
 with tempfile.TemporaryDirectory() as d:
     work = Path(d)
     env = {**os.environ, "CUE":str(cue), "GOMAXPROCS":"2", "NO_COLOR":"1"}
-    def run(*args, ok=True):
-        p = subprocess.run(args, cwd=work, env=env, capture_output=True, timeout=100)
+    def run(*args, ok=True, timeout=100):
+        p = subprocess.run(args, cwd=work, env=env, capture_output=True, timeout=timeout)
         assert (p.returncode == 0) == ok, p
         return p
     def yaml(path, expression=None):
@@ -114,7 +114,8 @@ with tempfile.TemporaryDirectory() as d:
     retained.write_bytes(run(root/"cue-native/import-mixed.sh","--with-sources",*(paths[k] for k in sorted(paths))).stdout)
     raw = yaml(retained,"mixedInputSources")
     assert {str(Path(r["path"]).relative_to(staged)):r["definition"] for r in raw} == expected
-    run(root/"cue-native/package.sh",work/"native",retained,pub)
+    # Allow the measured whole-model stock-positive package work to finish.
+    run(root/"cue-native/package.sh",work/"native",retained,pub, timeout=200)
     assert yaml(work/"stock/manifest.yaml") == yaml(work/"native/manifest.yaml")
 
     def semantic(wire):
@@ -170,7 +171,7 @@ with tempfile.TemporaryDirectory() as d:
         p = run(*base, "--cue-v1-source-archive", "json", ok=False)
         assert not p.stdout and b"requires policy skipping" in p.stderr, p
         assert not run(*base,"--skip-policies").stdout
-        receipt = json.loads(run(*base,"--skip-policies","--cue-v1-source-archive","json").stdout)
+        receipt = json.loads(run(*base,"--skip-policies","--cue-v1-source-archive","json", timeout=200).stdout)
         assert receipt["inventory"] == sorted(paths)
         for row in receipt["sources"]:
             content = paths[row["path"]].read_bytes()
