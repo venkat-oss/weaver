@@ -38,6 +38,9 @@ import (
 	}
 }
 
-if len(json.Marshal(diffJSON & #ScopedStockDiffContext)) > 0 {
-	diffMarkdownScopedStock: diffMarkdownStock
-}
+// Keep the exported field defined on refusal so the evaluator must report
+// the failing scope constraint, not an unrelated missing expression.
+_scopedStockDiffContext: diffJSON & #ScopedStockDiffContext
+diffMarkdownScopedStock: [if len(json.Marshal(_scopedStockDiffContext)) > 0 {
+	diffMarkdownStock
+}][0]

@@ -116,10 +116,20 @@ with tempfile.TemporaryDirectory(prefix="weaver-typed-stock-markdown-") as work:
         bad=deepcopy(value)
         modify(bad)
         negatives[label]=bad
+    scope_paths={
+        "real-stock-hidden-group":b"changes.attribute_groups.0",
+        "updated-row":b"changes.metrics.2",
+        "unknown-category":b"changes.new_category",
+        "extra-row-content":b"changes.metrics.0",
+        "missing-rendered-note":b"changes.metrics.2.note",
+    }
     for label,bad in negatives.items():
         for mode in ("vet","export"):
             result=pure(bad,mode)
             assert result.returncode==1 and not result.stdout and result.stderr,(label,mode,result)
+            if mode=="export":
+                assert scope_paths[label] in result.stderr.splitlines()[0],(label,result)
+                assert b'not found' not in result.stderr,(label,result)
 
     # Stock custom legacy template with a real generator filter boundary.
     custom=root/"override"
@@ -132,7 +142,12 @@ with tempfile.TemporaryDirectory(prefix="weaver-typed-stock-markdown-") as work:
     if roles:
         for role,binary in roles.items():
             refused=run(binary,groups,base,opt)
-            assert refused.returncode==1 and not refused.stdout and b"attribute_groups" in refused.stderr,(role,refused)
+            assert refused.returncode==1 and not refused.stdout,(role,refused)
+            diagnostic,=json.loads(refused.stderr)
+            message=diagnostic["diagnostic"]["message"]
+            assert message.startswith("CUE registry: Scoped stock Markdown refused: "), (role,diagnostic)
+            assert "changes.attribute_groups.0" in message and "\n" not in message,(role,diagnostic)
+            assert len(message)<=len("CUE registry: Scoped stock Markdown refused: ")+512,(role,diagnostic)
             # These refusals are pre-dispatch: a missing input should not even
             # appear in the structured diagnostic.
             missing=root/"source-must-not-open"

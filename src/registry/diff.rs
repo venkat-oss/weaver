@@ -226,6 +226,20 @@ fn render_legacy_v2_builtin_text(
         .output()
         .map_err(|error| cue_error(format!("could not run CUE {terminal} renderer: {error}")))?;
     if !rendered.status.success() {
+        if scoped_markdown {
+            // Report the first structural path, not a potentially large set
+            // of CUE disjunction alternatives and temporary source paths.
+            let diagnostic = String::from_utf8_lossy(&rendered.stderr)
+                .lines()
+                .next()
+                .unwrap_or("no evaluator diagnostic")
+                .chars()
+                .take(512)
+                .collect::<String>();
+            return Err(cue_error(format!(
+                "Scoped stock Markdown refused: {diagnostic}"
+            )));
+        }
         return Err(cue_error(format!(
             "CUE {terminal} renderer failed: {}",
             String::from_utf8_lossy(&rendered.stderr).trim()
