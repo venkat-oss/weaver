@@ -19,8 +19,12 @@ cue export cue-native/registry.cue cue-native/testdata/http/*.cue -e output
 ./cue-native/test.sh
 ```
 
-Tested with CUE v0.17.1. No Rust build, YAML registry input, Rego, MiniJinja,
-or jq is needed to author, validate, and export this slice. The test reads
+Use the official CUE OSS v0.18.0 executable. Existing standalone Weaver
+contracts declare CUE language v0.17.0 during the syntax migration. This
+declaration preserves the intended source syntax, not the old evaluator.
+Do not put these standalone contract files inside a CUE module that already
+declares its language version. No Rust build, YAML registry input, Rego,
+MiniJinja, or jq is needed to author, validate, and export this slice. The test reads
 upstream's checked-in YAML golden solely as an independent compatibility oracle;
 the emitted JSON is a named metric projection, not a full `resolved/2.0` package.
 
@@ -72,8 +76,9 @@ weaver registry package --v2 --skip-policies=true \
     --resolved-registry-uri resolved.yaml -o ./http-package
 ```
 
-Use a new output directory. The CLI invokes CUE from PATH (tested with v0.17.1)
-and uses bundled contracts; pass standalone files in package `registry`. In
+Use a new output directory. Put the official CUE OSS v0.18.0 executable on
+PATH. The CLI uses bundled contracts; pass standalone files in package
+`registry`. In
 project config, `[package].cue_file` is a list of paths. CUE validates the input
 and serializes both artifacts before the host creates the output.
 With policies enabled, pass the scoped CUE policy described below. If no CUE
