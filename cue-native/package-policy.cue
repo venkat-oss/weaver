@@ -858,7 +858,7 @@ _policySignalStabilityInputs: list.Concat([
 			signal_type: "entity"
 			signal_name: entity.type
 			stability:   entity.stability
-			exceptions: []
+			exceptions: [for k, a in entity if k == "annotations" for n, v in a if n == "stability" for e, entries in v if e == "policy_exceptions" for entry in entries {entry}]
 			attributes: list.Concat([
 				[for a in entity.identity {{key: a.key, stability: a.stability}}],
 				[for a in entity.description {{key: a.key, stability: a.stability, requirement_level: a.requirement_level}}],
