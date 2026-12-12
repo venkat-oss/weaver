@@ -97,7 +97,12 @@ build the fork with `cargo build --locked --bin weaver` and run
 Existing single-document `definition/2` YAML files in the supported metric and
 attribute subset can be read as migration inputs. CUE validates the document
 and checks declaration and reference identities before projecting lists into
-maps. This rejects duplicate occurrences even if both entries are identical;
+maps.
+For interoperable YAML authoring, use unpadded decimal for integers and
+quote digit strings. The CUE-backed CLI's local directory and authored-enum
+paths reject ambiguous leading-zero integer spellings before decoding with
+CUE. Standalone shell imports use CUE's own YAML lexical rules; do not use
+unpadded-vs-octal spellings as a format conversion policy. This rejects duplicate occurrences even if both entries are identical;
 native named CUE constraints can still be unified intentionally.
 
 ```sh
