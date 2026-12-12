@@ -112,6 +112,38 @@ derive("deprecated-member", 2, first={}, second={"value": "value1", "deprecated"
 derive("unique-id-colliding-constant", 2, first={"id": "foo.bar"}, second={"id": "foo_bar"})
 derive("valid-unique", 0, first={}, second={"id": "other"})
 
+# Distinct IDs isolate value equality. Reinterpreting -0123 as octal
+# would hide the stock duplicate with -123 and invent one with -83.
+scalar_enum = fixture.read_bytes().replace(b"id: member", b"id: two", 1)
+for label, left, right, count, ambiguous in (
+    ("decimal-collision", b"-0123", b"-123", 2, True),
+    ("octal-false-collision", b"-0123", b"-83", 0, True),
+    ("quoted-values", b'"-0123"', b'"-123"', 0, False),
+):
+    folder = work / label
+    folder.mkdir()
+    yaml = folder / "model.yaml"
+    data = scalar_enum.replace(b"value: value1", b"value: " + left).replace(
+        b"value: value2", b"value: " + right)
+    yaml.write_bytes(data)
+    stat = yaml.stat()
+    expected = violations(run([*stock_args, "-r", folder], 1 if count else 0).stdout)
+    assert len(expected) == count, (label, expected)
+    assert all(row["id"] == "naming_convention_enum_member_collision" for row in expected)
+    if native:
+        result = run([*native_args, yaml], 1 if ambiguous else 0)
+        if ambiguous:
+            rows = json.loads(result.stdout)
+            assert rows and all("Config" in row["error"] for row in rows), (label, rows)
+            assert b"ambiguous leading-zero YAML integer" in result.stdout, (label, rows)
+            assert b"naming_convention_enum_member_collision" not in result.stdout
+        else:
+            assert not result.stdout
+    after = yaml.stat()
+    assert yaml.read_bytes() == data and (after.st_ino, after.st_mtime_ns) == (
+        stat.st_ino, stat.st_mtime_ns)
+    assert list(folder.iterdir()) == [yaml] and not list(native_work.iterdir())
+
 if native:
     def refused(file, extra=()):
         result = run([*native_args, file, *extra], 1)

@@ -119,6 +119,43 @@ with tempfile.TemporaryDirectory(prefix="directory-publication-") as temporary:
     bound, = metric["attributes"]
     assert resolved["attribute_catalog"][bound["base"]]["key"] == "my.attr"
 
+    # CUE v0.18 and the legacy decoder disagree on decimal-looking scalars
+    # with leading zeroes. The ordinary build
+    # retains its legacy value, while the native route refuses before writing.
+    scalar_cases = (
+        ("octal-drift", "-0123", "int", -123.0, True),
+        ("decimal-drift", "08", "string", 8.0, True),
+        ("zero-type-drift", "00", "int", 0.0, True),
+        ("quoted-text", '"-0123"', "string", "-0123", False),
+        ("decimal-fraction", "01289.5", "double", 1289.5, False),
+    )
+    for label, token, kind, value, ambiguous in scalar_cases:
+        source = work / label
+        source.mkdir()
+        (source / "manifest.yaml").write_text(manifest + "stability: stable\n")
+        model_path = source / "model.yaml"
+        model_bytes = header + (
+            f"attributes:\n  - key: demo.example\n    type: {kind}\n"
+            f"    stability: stable\n    brief: Numeric example.\n    examples: {token}\n"
+        ).encode()
+        model_path.write_bytes(model_bytes)
+        expected, actual = work / f"{label}-stock", work / f"{label}-candidate"
+        stock_result = invoke(stock, source, expected)
+        assert stock_result.returncode == 0, (label, stock_result)
+        example = inspect(expected)[1]["attribute_catalog"][0]["examples"]
+        assert type(example) is type(value) and example == value, (label, example)
+        if engine_free and ambiguous:
+            message = "ambiguous leading-zero YAML integer"
+            refusal(source, actual, message)
+            refusal(source, work / "stable-candidate", message)
+        else:
+            result = invoke(candidate, source, actual)
+            assert result.returncode == 0, (label, result)
+            assert inspect(actual) == inspect(expected), (label, result)
+            example = inspect(actual)[1]["attribute_catalog"][0]["examples"]
+            assert type(example) is type(value) and example == value, (label, example)
+        assert model_path.read_bytes() == model_bytes
+
     if not engine_free:
         print("Ordinary directory package preserves the default stock path.")
         sys.exit(0)
