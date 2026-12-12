@@ -3,7 +3,10 @@
 
 package registry
 
-import "list"
+import (
+	"encoding/json"
+	"list"
+)
 
 #PublishedWitnessRequest: {
 	container!: #DependencyGraphURL
@@ -61,7 +64,7 @@ publishedDependencyWitness: {
 				let originView = #StagedReadSignal & {key: requested.key, document: originDoc, row: originalRow}
 				payload_match: true & (offerView.payload == originView.payload &&
 					offerView.binding_order == originView.binding_order &&
-					offerView.wire_requirement == originView.wire_requirement)
+					json.Marshal(offerView.wire_requirement) == json.Marshal(originView.wire_requirement))
 				if (#IsExcluded & {input: rowWithSource}).value || (#IsExcluded & {input: originalRow}).value {
 					error("excluded symbol cannot be a published witness: \(requested.key.id)")
 				}
