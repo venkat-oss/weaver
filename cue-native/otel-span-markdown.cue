@@ -375,9 +375,9 @@ _otelDeprecatedBadge: "![Deprecated](https://img.shields.io/badge/-deprecated-re
 #OtelSpanBody: {
 	span: #ResolvedSpan & {type: #OtelSpanDocKey}
 	let s = span
-	renderObsoletedSnippet: *false | bool
-	let includeObsoleted = renderObsoletedSnippet
-	for field, _ in s if field == "links" || (field == "deprecated" && !includeObsoleted) {
+	renderRetiredSnippet: *false | bool
+	let includeRetired = renderRetiredSnippet
+	for field, _ in s if field == "links" || (field == "deprecated" && !includeRetired) {
 		text: error("unsupported OTel span Markdown field \(field) for \(s.type)")
 	}
 	let associations = (#OtelAssociations & {
@@ -389,23 +389,28 @@ _otelDeprecatedBadge: "![Deprecated](https://img.shields.io/badge/-deprecated-re
 
 	// Require the whole concrete option, not only its rendered note. CUE
 	// will not necessarily force a conflicting unused reason field.
-	for field, item in s if field == "deprecated" && includeObsoleted {
-		if item.reason != "obsoleted" || (item.note & #OtelDeprecationText) == _|_ {
-			text: error("unsupported obsoleted-span snippet deprecation for \(s.type)")
+	for field, item in s if field == "deprecated" && includeRetired {
+		if !list.Contains(["obsoleted", "uncategorized"], item.reason) || (item.note & #OtelDeprecationText) == _|_ {
+			text: error("unsupported retired-span snippet deprecation for \(s.type)")
 		}
 	}
-	let retirement = [for field, item in s if field == "deprecated" && includeObsoleted {item.note}]
+	let retirementLabels = {obsoleted: "Obsoleted", uncategorized: "Uncategorized"}
+	let retirement = [for field, item in s if field == "deprecated" && includeRetired
+		if list.Contains(["obsoleted", "uncategorized"], item.reason) {
+			"<br>**\(retirementLabels[item.reason]):** \(item.note)"
+		},
+	]
 	if len(retirement) > 0 {
 		for key, attr in s.attributes for field, deprecated in attr if field == "deprecated" {
 			if deprecated.reason != "renamed" || (deprecated.note & #OtelDeprecationText) == _|_ {
-				text: error("unsupported obsoleted-span snippet attribute deprecation for \(key)")
+				text: error("unsupported retired-span snippet attribute deprecation for \(key)")
 			}
 		}
 	}
 	let status = strings.Join([
 		if len(retirement) > 0 {_otelDeprecatedBadge + " "},
 		_otelSpanBadges[s.stability],
-		for text in retirement {"<br>**Obsoleted:** \(text)"},
+		for text in retirement {text},
 	], "")
 	renderExtended:     *_otelMixedMode | bool
 	renderedAttributes: string

@@ -9,7 +9,7 @@ otelSpanSnippets: {
 		for id, resolved in resolvedRegistry.spans {
 			let attributes = [for key, _ in resolved.attributes {key}]
 			let padding = {if len(attributes) == 0 {"\n\n"}, if len(attributes) > 0 {"\n"}}
-			let snippetBody = (#OtelSpanBody & {span: resolved, renderObsoletedSnippet: true}).text
+			let snippetBody = (#OtelSpanBody & {span: resolved, renderRetiredSnippet: true}).text
 			(id): (#OtelPackageSnippet & {body: snippetBody + padding}).text
 		}
 	}

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Pinned stock and standalone typed OTel Span snippet for an authored retirement."""
+"""Pinned stock and standalone typed OTel Span snippets for two authored retirement reasons."""
 from pathlib import Path
 import hashlib
 import os
@@ -106,8 +106,22 @@ with tempfile.TemporaryDirectory(prefix="weaver-obsoleted-span-") as tmp:
     assert refused.returncode!=0 and not refused.stdout and b"unsupported OTel span Markdown field deprecated" in refused.stderr
     wider=source("whole",locked)
     wide_model=canonical(wider)
-    weird=source("uncategorized",bounded.replace("reason: obsoleted","reason: uncategorized",1))
-    assert b"**Uncategorized:**" in stock_render(weird,"stock-uncategorized",(legacy,))[legacy]
+    unclassified=source("uncategorized",bounded.replace("reason: obsoleted","reason: uncategorized",1))
+    unclassified_docs=stock_render(unclassified,"stock-uncategorized",(active,legacy))
+    alternative=unclassified_docs[legacy]
+    assert len(alternative)==1439 and sha(alternative)=="2acc194b4f8c77463348cc574a4fb54ac7e92518240b4b8e35db29a5789d0ab8"
+    assert alternative==authored.replace(b"**Obsoleted:**",b"**Uncategorized:**")
+    assert unclassified_docs[active]==stock_docs[active]
+    unclassified_model=canonical(unclassified)
+    result=export(unclassified_model,"otelSpanSnippets")
+    assert result.returncode==0, result
+    projected=json.loads(result.stdout)
+    assert set(projected)==set(unclassified_docs)
+    for id, expected in unclassified_docs.items():
+        assert marker(id).replace(b"<!-- endweaver -->",projected[id].encode()+b"<!-- endweaver -->")==expected
+    print(f"Exact pinned uncategorized span snippet: {len(alternative)} bytes SHA256 {sha(alternative)}; active companion unchanged.")
+    weird=source("renamed",bounded.replace("reason: obsoleted","reason: renamed\n      renamed_to: myapp.request",1))
+    assert b"**Renamed:** Use " in stock_render(weird,"stock-renamed",(legacy,))[legacy]
     weird_model=canonical(weird)
     attr = source("obsoleted-attribute", bounded.replace(
         "reason: renamed\n      renamed_to: myapp.session.id",
@@ -137,11 +151,18 @@ with tempfile.TemporaryDirectory(prefix="weaver-obsoleted-span-") as tmp:
         assert {p.name:p.read_bytes() for p in docs.iterdir()}=={f"{id}.md":v for id,v in stock_docs.items()}
         fresh=snapshot(docs)
         assert run(model,"--dry-run").returncode==0 and run().returncode==0 and snapshot(docs)==fresh
+        stale=run(unclassified_model,"--dry-run")
+        assert stale.returncode!=0 and b"differences in dry-run" in stale.stderr and snapshot(docs)==fresh, stale
+        wrote=run(unclassified_model)
+        assert wrote.returncode==0, wrote
+        assert {p.name:p.read_bytes() for p in docs.iterdir()}=={f"{id}.md":v for id,v in unclassified_docs.items()}
+        fresh=snapshot(docs)
+        assert run(unclassified_model,"--dry-run").returncode==0 and snapshot(docs)==fresh
         (docs/f"{active}.md").write_bytes(marker(active))
         late=docs/"zz-unknown.md"
         late.write_bytes(marker("myapp.unknown"))
         saved=snapshot(docs)
-        assert run().returncode!=0 and snapshot(docs)==saved
+        assert run(unclassified_model).returncode!=0 and snapshot(docs)==saved
         late.unlink()
         saved=snapshot(docs)
         for rule in (wide_model,weird_model,attr_model):
@@ -150,5 +171,5 @@ with tempfile.TemporaryDirectory(prefix="weaver-obsoleted-span-") as tmp:
         outside.write_bytes(marker(legacy))
         late.symlink_to(outside)
         saved=snapshot(docs)
-        assert run().returncode!=0 and snapshot(docs)==saved and outside.read_bytes()==marker(legacy)
+        assert run(unclassified_model).returncode!=0 and snapshot(docs)==saved and outside.read_bytes()==marker(legacy)
         print("Compiled stock parity, stale/fresh, late refusal, and preexisting destination unchanged controls passed.")
