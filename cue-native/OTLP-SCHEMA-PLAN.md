@@ -65,3 +65,52 @@ names within a route, unsupported shapes, and loss-prone numeric input refuse
 the entire plan with no stdout. A target URL must differ from its source.
 Do not pre-create a final output file with shell redirection if a no-clobber
 workflow is needed; capture stdout separately and publish only on exit 0.
+
+## Optional canonical ProtoJSON ingress
+
+Use both CUE files to accept the bounded OTLP/HTTP ProtoJSON metric shape
+instead of normalized data. Place the request object under the
+`otlpProtoJSON` key (not `otlpContextInput`). Use the same separate map:
+
+```sh
+CUE_REGISTRY=none cue export cue-native/otlp-schema-plan.cue \
+  cue-native/otlp-schema-plan-protojson.cue proto-batch.json map.json \
+  -e otlpSchemaContextPlanJSON --out text
+```
+
+```json
+{
+  "otlpProtoJSON": {
+    "resourceMetrics": [{
+      "schemaUrl": "https://example.org/resource/1.0.0",
+      "resource": {"attributes": []},
+      "scopeMetrics": [{
+        "schemaUrl": "https://example.org/metrics/1.2.3",
+        "metrics": [{
+          "name": "queue.wait",
+          "unit": "ms",
+          "gauge": {
+            "dataPoints": [{
+              "timeUnixNano": "1730000000100000001",
+              "asInt": "9007199254740993"
+            }]
+          }
+        }]
+      }]
+    }]
+  }
+}
+```
+
+This ingress is stricter than an OTLP receiver: only lower-camel-case fields
+shown here, one point per gauge, and string or integer resource/scope
+attributes (`key`, `value.stringValue` or `value.intValue`). When present,
+`scope` requires `name`, `version`, `attributes` and
+`droppedAttributesCount`. All 64-bit numbers must be quoted canonical
+decimal, with no leading zeroes, plus sign, exponent or negative zero.
+Bare numbers are refused here even if small; a sender may already have
+rounded a large value through a binary64 JSON intermediary. The original
+normalized entry remains unchanged and accepts exact integer literals.
+CUE parses quoted decimals directly to exact integers, checks signed/unsigned
+64-bit bounds, then uses the same normalized planner. No binary protobuf
+parser, transport listener, or live migration is introduced.
