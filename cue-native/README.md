@@ -19,9 +19,11 @@ cue export cue-native/registry.cue cue-native/testdata/http/*.cue -e output
 ./cue-native/test.sh
 ```
 
-Use the official CUE OSS v0.18.0 executable. Existing standalone Weaver
-contracts declare CUE language v0.17.0 during the syntax migration. This
-declaration preserves the intended source syntax, not the old evaluator.
+Use the official CUE OSS v0.18.0 executable. Standalone contracts declare
+their language version per file during the migration. A v0.17.0 declaration
+retains the earlier source rules, not the old evaluator. A v0.18.0
+declaration opts that contract into the newer language. The common
+registry still uses the v0.17.0 rule for closed structs.
 Do not put these standalone contract files inside a CUE module that already
 declares its language version. No Rust build, YAML registry input, Rego,
 MiniJinja, or jq is needed to author, validate, and export this slice. The test reads
@@ -97,13 +99,16 @@ build the fork with `cargo build --locked --bin weaver` and run
 Existing single-document `definition/2` YAML files in the supported metric and
 attribute subset can be read as migration inputs. CUE validates the document
 and checks declaration and reference identities before projecting lists into
-maps.
-For interoperable YAML authoring, use unpadded decimal for integers and
-quote digit strings. The CUE-backed CLI's local directory and authored-enum
-paths reject ambiguous leading-zero integer spellings before decoding with
-CUE. Standalone shell imports use CUE's own YAML lexical rules; do not use
-unpadded-vs-octal spellings as a format conversion policy. This rejects duplicate occurrences even if both entries are identical;
+maps. This rejects duplicate occurrences even if both entries are identical;
 native named CUE constraints can still be unified intentionally.
+
+For interoperable YAML, use unpadded decimal for integers and quote
+digit strings. The native CLI rejects ambiguous leading-zero integer
+spellings before CUE decoding in local directory, authored-enum, and
+staged dependency intake. Standalone shell imports use CUE's YAML
+lexical rules instead. For instance, CUE 0.18.0 can read plain `-0123`
+as octal `-83` where another reader reports decimal `-123`; choose an
+unpadded number or quote the text before passing it to a shell adapter.
 
 ```sh
 ./cue-native/import-v2.sh crates/weaver_resolver/data/registry-test-v2-1-everything/registry/http.yaml
