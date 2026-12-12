@@ -92,7 +92,7 @@ with TemporaryDirectory(prefix="weaver-authored-group-reexport-stock-") as tmp:
         (source / "model.yaml").write_bytes((middle / "registry.yaml").read_bytes())
         cfg = work / f"{label}.toml"
         cfg.write_text("[resolve.schema_url_overrides]\n" + "".join(
-            f"{json.dumps(url)}={json.dumps(str(path))}\n" for url, path in ((via, pair), (leaf_url, leaf))
+            f"{json.dumps(url)}={json.dumps(str(path))}\n" for url, path in {via: pair, leaf_url: leaf}.items()
         ))
         return package(source, work / f"package-{label}", cfg)
 
@@ -262,6 +262,12 @@ with TemporaryDirectory(prefix="weaver-authored-group-reexport-stock-") as tmp:
     host_admit(authored_root, (pairs[0], (mid_manifest, changed_order)), "payload or member order differs")
     fake_root = {**authored_root, "dependencies": [{"schema_url": leaf_url}]}
     host_admit(fake_root, pairs, "staged")
+    host_admit(authored_root, (pairs[0], pairs[0]), "duplicate exact manifest owner")
+    host_admit(authored_root, ((mid_manifest, leaf_wire), (leaf_manifest, mid_wire)), "staged package owner does not match manifest and wire")
+    direct_manifest, direct_wire, _ = top("direct", leaf_url, leaf)
+    assert pick(direct_wire) == expected
+    assert direct_manifest["dependencies"] == [{"schema_url": leaf_url}]
+    assert direct_wire["dependencies"] == [leaf_url]
     verified = work / "private-host-seed.cue"
     verified.write_text("package registry\n_verifiedGroupSeed: " + json.dumps(seed) +
         "\npublication: _verifiedGroupSeed.publication\nsource: _verifiedGroupSeed.local_source\n"
@@ -292,6 +298,102 @@ with TemporaryDirectory(prefix="weaver-authored-group-reexport-stock-") as tmp:
     opaque_input["packages"][mid_url]["manifest"]["dependencies"] = []
     witness(authored_root, opaque_input, (pairs[0], (opaque, mid_wire)),
             "staged wire closure differs from witnessed selection")
+
+    if candidate_path := os.environ.get("WEAVER_REEXPORT_CLI"):
+        cli = lock["executable"](candidate_path)
+        assert lock["file_sha"](cli) != lock["STOCK"]
+        local_leaf = work / "leaf-pair"
+        shutil.copytree(leaf, local_leaf)
+        request_path = work / "request.json"
+
+        def publish(root, definition, artifacts, dest, *, option="--staged-group-reexport-request",
+                    policy=True, extra=(), cfg=config):
+            request_path.write_text(json.dumps({
+                "root_manifest": str(root.relative_to(work)),
+                "root_definition": str(definition.relative_to(work)),
+                "providers": [{part: str((path / (file + ".yaml")).relative_to(work))
+                               for part, file in (("manifest", "manifest"), ("wire", "resolved"))}
+                              for path in artifacts],
+            }))
+            return subprocess.run([cli, "--quiet", "--config", cfg, "registry", "package", "--v2",
+                "--diagnostic-format", "json", "--resolved-registry-uri", "resolved.yaml",
+                "-o", dest, option, request_path, *(("--skip-policies",) if policy else ()), *extra],
+                cwd=work, env=env, capture_output=True, timeout=30)
+
+        root = work / "source-authored/manifest.yaml"
+        definition = work / "source-authored/model.yaml"
+        exact = (local_leaf, mid_pair)
+        for ordinal, order in enumerate((exact, tuple(reversed(exact)))):
+            output = work / f"compiled-reexport-{ordinal}"
+            result = publish(root, definition, order, output)
+            assert result.returncode == 0 and not result.stdout, result
+            assert (decode(output / "manifest.yaml"), decode(output / "resolved.yaml")) == (manifest, wire)
+        unknown = work / "unknown.yaml"
+        raw = definition.read_bytes()
+        assert raw.count(key.encode()) == 1, raw
+        unknown.write_bytes(raw.replace(key.encode(), b"server.unknown"))
+        root_direct = work / "direct-root.yaml"
+        root_direct.write_text(json.dumps(fake_root))
+        altered_pair = yaml_pair(work / "altered-pair", mid_manifest, changed_order)
+        copied_leaf = work / "second-leaf"
+        shutil.copytree(local_leaf, copied_leaf)
+        swapped_leaf = yaml_pair(work / "swapped-leaf", leaf_manifest, mid_wire)
+        swapped_carrier = yaml_pair(work / "swapped-carrier", mid_manifest, leaf_wire)
+        direct_out = work / "compiled-direct"
+        result = publish(root_direct, definition, (local_leaf,), direct_out,
+                         option="--staged-base-selectors-request")
+        assert result.returncode == 0 and not result.stdout, result
+        assert (decode(direct_out / "manifest.yaml"), decode(direct_out / "resolved.yaml")) == (
+            direct_manifest, direct_wire)
+        caller_config = work / "caller.toml"
+        caller_config.write_text("[resolve.schema_url_overrides]\n" +
+                                 f"{json.dumps(mid_url)}={json.dumps(str(mid_pair))}\n")
+        occupied_file = work / "occupied-file"
+        occupied_file.write_bytes(b"do not overwrite\x00")
+        occupied_inode = occupied_file.stat().st_ino
+        result = publish(root, definition, exact, occupied_file)
+        assert result.returncode != 0 and not result.stdout and b"occupied-file" in result.stderr, result
+        assert occupied_file.stat().st_ino == occupied_inode and occupied_file.read_bytes() == b"do not overwrite\x00"
+        occupied = work / "occupied"
+        occupied.mkdir()
+        marker = occupied / "unchanged.txt"
+        marker.write_text("retain")
+        inode = marker.stat().st_ino
+        result = publish(root, definition, exact, occupied)
+        assert result.returncode != 0 and not result.stdout and b"occupied" in result.stderr, result
+        assert [p.name for p in occupied.iterdir()] == ["unchanged.txt"]
+        assert marker.read_text() == "retain" and marker.stat().st_ino == inode
+        controls = [
+            (root, definition, (local_leaf, local_leaf), "repeated artifact path", {}),
+            (root, definition, (local_leaf, copied_leaf), "duplicate exact manifest owner", {}),
+            (root, definition, (swapped_leaf, swapped_carrier), "staged package owner does not match manifest and wire", {}),
+            (root, definition, exact, "requires policy skipping", {"cfg": caller_config}),
+            (work / "source-silent/manifest.yaml", definition, (local_leaf, silent_pair),
+                "one eligible exact re-export offer", {}),
+            (root, definition, (local_leaf, opaque_pair),
+                "staged wire closure differs from witnessed selection", {}),
+            (root, definition, (local_leaf, altered_pair), "payload or member order differs", {}),
+            (root, unknown, exact, "one eligible exact re-export offer", {}),
+            (root_direct, definition, (local_leaf,), "exactly two artifact pairs", {}),
+            (root_direct, definition, exact, "staged", {}),
+            (root, definition, exact, "closed provider headers", {"option": "--staged-base-selectors-request"}),
+            (root, definition, exact, "requires policy skipping", {"policy": False}),
+        ]
+        for number, (m, model, artifacts, reason, options) in enumerate(controls):
+            absent = work / f"refusal-{number}"
+            for output in (absent, occupied):
+                result = publish(m, model, artifacts, output, **options)
+                assert result.returncode != 0 and not result.stdout and reason.encode() in result.stderr, result
+                assert not absent.exists()
+                assert [p.name for p in occupied.iterdir()] == ["unchanged.txt"]
+                assert marker.read_text() == "retain" and marker.stat().st_ino == inode
+        generated_help = subprocess.run(
+            [cli, "--quiet", "markdown-help"], cwd=work, env=env, capture_output=True, timeout=30)
+        assert generated_help.returncode == 0, generated_help
+        assert generated_help.stdout == (module.parent / "docs/usage.md").read_bytes(), (
+            "Regenerate and review docs/usage.md using the rebuilt candidate's --quiet markdown-help"
+        )
+        print("Compiled explicit group re-export matches complete stock wire; closed routes never retry or write.")
 
     # The ignored Rust bridge test uses these actual stock artifacts,
     # not the CUE oracle's reconstructed input maps or verified seed.

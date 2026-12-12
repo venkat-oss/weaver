@@ -155,13 +155,7 @@ pub(super) fn staged_publication_snapshot(
     policy: Option<&Path>,
     resolved_registry_uri: &str,
 ) -> Result<(CueRegistry, DiagnosticMessages), DiagnosticMessages> {
-    if !fs::symlink_metadata(request).map_err(cue_error)?.is_file() {
-        return Err(cue_error(
-            "expected a regular staged publication request without symlinks",
-        ));
-    }
-    let authored: StagedPublicationRequest =
-        serde_json::from_slice(&fs::read(request).map_err(cue_error)?).map_err(cue_error)?;
+    let authored = read_staged_publication_request(request)?;
     let (count, root_label, projection) = match kind {
         StagedPublicationKind::Metric => (
             2,
@@ -344,9 +338,38 @@ fn staged_public_group_snapshot(
     )
 }
 
-// Deliberately not a production dispatch arm. An explicit typed caller
-// may be qualified later; no retry from the closed direct verifier.
-#[cfg(test)]
+fn read_staged_publication_request(
+    request: &Path,
+) -> Result<StagedPublicationRequest, DiagnosticMessages> {
+    if !fs::symlink_metadata(request).map_err(cue_error)?.is_file() {
+        return Err(cue_error(
+            "expected a regular staged publication request without symlinks",
+        ));
+    }
+    serde_json::from_slice(&fs::read(request).map_err(cue_error)?).map_err(cue_error)
+}
+
+/// Explicitly load an authored re-export from two local artifact pairs.
+/// This route cannot select the direct group grammar or accept a caller seed.
+pub(super) fn staged_public_group_reexport_request(
+    request: &Path,
+    resolved_registry_uri: &str,
+) -> Result<(CueRegistry, DiagnosticMessages), DiagnosticMessages> {
+    let authored = read_staged_publication_request(request)?;
+    if authored.providers.len() != 2 {
+        return Err(cue_error(
+            "staged group re-export requires exactly two artifact pairs",
+        ));
+    }
+    let base = request.parent().unwrap_or_else(|| Path::new("."));
+    let stage = tempfile::tempdir().map_err(cue_error)?;
+    let mut artifacts = Artifacts::new(base, stage.path());
+    artifacts.load(&authored.root_manifest, "stagedSelectorsManifest")?;
+    artifacts.load(&authored.root_definition, "stagedSelectorsDefinition")?;
+    artifacts.load_providers(&authored.providers, "")?;
+    staged_public_group_reexport_snapshot(&mut artifacts, resolved_registry_uri)
+}
+
 fn staged_public_group_reexport_snapshot(
     artifacts: &mut Artifacts<'_>,
     resolved_registry_uri: &str,

@@ -712,6 +712,7 @@ Packages a semantic convention registry into a self-contained artifact.
 * `--staged-span-request <STAGED_SPAN_REQUEST>` — Publish one exact span from a local authored staged dependency diamond. Requires V2, CUE on PATH, and either policy skipping or --cue-policy-file
 * `--staged-paired-request <STAGED_PAIRED_REQUEST>` — Publish one exact metric and span from a local authored staged diamond. Requires V2, CUE on PATH, and either policy skipping or --cue-policy-file
 * `--staged-base-selectors-request <STAGED_BASE_SELECTORS_REQUEST>` — Publish bounded selectors or an exact public group from local staged packages. Requires V2, CUE on PATH, and policy skipping
+* `--staged-group-reexport-request <STAGED_GROUP_REEXPORT_REQUEST>` — Publish one exact public attribute group through a staged re-export. Requires V2, CUE on PATH, and policy skipping
 * `--cue-policy-file <CUE_POLICY_FILE>` — Standalone CUE package policy. Cannot be combined with Rego policies or policy skipping
 * `-p`, `--policy <POLICIES>` — Optional list of policy files or directories to check against the files of the semantic convention registry.  If a directory is provided all `.rego` files in the directory will be loaded
 * `--skip-policies <SKIP_POLICIES>` — Skip the policy checks. A bare `--skip-policies` means `true`; use the `=` form (e.g. `--skip-policies=false`) to override a `.weaver.toml` value from the CLI. [default: false]

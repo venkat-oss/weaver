@@ -16,7 +16,9 @@ use weaver_semconv::registry_repo::RegistryRepo;
 use weaver_semconv::v2::manifest::{PublicationRegistryManifest, RegistryManifest};
 
 use crate::registry::cue::{cue_error, guard_cue_registry_with_finding_filters, CueRegistry};
-use crate::registry::verify_dependencies::{staged_publication_snapshot, StagedPublicationKind};
+use crate::registry::verify_dependencies::{
+    staged_public_group_reexport_request, staged_publication_snapshot, StagedPublicationKind,
+};
 use crate::registry::{load_config, Error, PolicyArgs, RegistryArgs};
 use crate::weaver::WeaverEngine;
 use crate::{DiagnosticArgs, ExitDirectives};
@@ -83,6 +85,11 @@ pub struct RegistryPackageArgs {
     #[arg(long, conflicts_with_all = ["registry", "cue_file", "cue_policy_file", "staged_metric_request", "staged_span_request", "staged_paired_request", "cue_v1_directory"])]
     #[config]
     staged_base_selectors_request: Option<PathBuf>,
+
+    /// Publish one exact public attribute group through a staged re-export.
+    /// Requires V2, CUE on PATH, and policy skipping.
+    #[arg(long, conflicts_with_all = ["registry", "cue_file", "cue_policy_file", "staged_metric_request", "staged_span_request", "staged_paired_request", "staged_base_selectors_request", "cue_v1_directory"])]
+    staged_group_reexport_request: Option<PathBuf>,
 
     /// Standalone CUE package policy. Cannot be combined with Rego policies or policy skipping.
     #[arg(long)]
@@ -258,6 +265,28 @@ pub(crate) fn command(
                     || cfg.policy.finding_filters.is_some()
             })
     };
+    if let Some(request) = &args.staged_group_reexport_request {
+        if !cmd_config.policy.skip_policies
+            || args.registry.registry.is_some()
+            || cfg.is_some_and(|cfg| cfg.registry.path.is_some())
+            || args.policy.policies.is_some()
+            || !cmd_config.policy.policies.is_empty()
+            || cmd_config.config.cue_file.is_some()
+            || cmd_config.config.cue_policy_file.is_some()
+            || cmd_config.config.staged_metric_request.is_some()
+            || cmd_config.config.staged_span_request.is_some()
+            || cmd_config.config.staged_paired_request.is_some()
+            || cmd_config.config.staged_base_selectors_request.is_some()
+            || unsupported_local_options()
+        {
+            return Err(cue_error(
+                "staged group re-export requires policy skipping and no other source, registry, resolution, or policy options",
+            ));
+        }
+        let (snapshot, warnings) =
+            staged_public_group_reexport_request(request, &resolved_registry_uri)?;
+        return publish_cue(&snapshot, &output, warnings);
+    }
     if args.cue_v1_directory {
         let VirtualDirectoryPath::LocalFolder { path } = &cmd_config.registry.registry else {
             return Err(cue_error(
@@ -491,6 +520,7 @@ mod tests {
             staged_span_request: None,
             staged_paired_request: None,
             staged_base_selectors_request: None,
+            staged_group_reexport_request: None,
             policy: PolicyArgs {
                 skip_policies: Some(true),
                 ..Default::default()
