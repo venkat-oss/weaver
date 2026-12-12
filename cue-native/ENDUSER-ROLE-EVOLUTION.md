@@ -19,7 +19,7 @@ Prepare a JSON mapping envelope with the exact four source blobs as strings (cha
                      for key,path in paths.items()}}))
     PYCODE
 
-With the supported CUE evaluator on PATH:
+With CUE 0.18.0 on PATH (this scoped mapping declares native 0.18 language semantics; it does not upgrade the entire canonical registry):
 
     weaver --quiet registry diff --v2 --format json --cue-pinned-role-evolution --cue-evolution-map mapping.json
     weaver --quiet registry diff --v2 --format json --cue-pinned-role-evolution --cue-evolution-map mapping.json --cue-evolution-record record.json
