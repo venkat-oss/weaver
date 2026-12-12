@@ -27,13 +27,9 @@ import (
 	file_format!: "definition/2"
 	imports!: {
 		metrics!: #BoundedSelectorPatterns
-	} & ({
-		spans!:  #BoundedSelectorPatterns
-		events?: _|_
-	} | {
-		events!: #BoundedSelectorPatterns
-		spans?:  _|_
-	})
+		spans?:   #BoundedSelectorPatterns
+		events?:  #BoundedSelectorPatterns
+	}
 }
 _stagedSelectorsDefinition: [#StagedSelectorsDefinition]
 _stagedSelectorsManifest: [#StagedSelectorsManifest]
@@ -42,6 +38,7 @@ let authoredImports = _stagedSelectorsDefinition[0].imports
 let importsEvents = authoredImports.events != _|_
 let spanPatterns = list.Concat([for k, v in authoredImports if k == "spans" {v}])
 let eventPatterns = list.Concat([for k, v in authoredImports if k == "events" {v}])
+let metricsOnly = len(spanPatterns) == 0 && len(eventPatterns) == 0
 _rootManifest: [{
 	file_format: "manifest/2.0"
 	schema_url:  authored.schema_url
@@ -174,6 +171,15 @@ stagedPublicationSeed: {
 	proof: {
 		root_manifest:   _stagedSelectorsManifest
 		root_definition: _stagedSelectorsDefinition
+		if importsEvents && len(spanPatterns) != 0 {
+			error("staged base selectors cannot combine spans and events")
+		}
+		if metricsOnly {
+			// Existence of a canonical exact-name list is part of the required
+			// verified seed, so unresolved/ambiguous selectors cannot emit.
+			metric_only_exact: authoredImports.metrics & [#SelectorExactID, ...#SelectorExactID]
+			if usesRelay {error("staged metrics-only selectors require two exact independent direct leaves")}
+		}
 		if !usesRelay {
 			if importsEvents {error("staged event selectors currently require the witnessed compatible owner relay")}
 			if list.SortStrings(_cliOwnerURLs) != list.SortStrings([for pin in authored.dependencies {pin.schema_url}]) {

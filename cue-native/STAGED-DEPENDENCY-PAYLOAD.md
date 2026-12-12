@@ -94,3 +94,23 @@ attribute of the same name remains local; the group retains its provider's
 binding. Group wildcards, group re-exports, mixed selector kinds, and policy
 evaluation are outside this route. Invalid or ambiguous input does not write
 an output directory, and an existing destination is not overwritten.
+
+## Package exact metrics from two direct leaves
+
+The same explicit command and request shape can publish metrics alone. Supply
+two distinct direct providers, each a dependency-free staged manifest and
+registry pair. The root V2 definition names exact metrics, not wildcards:
+
+```yaml
+file_format: definition/2
+imports:
+  metrics: [example.counter, example.gauge]
+```
+
+No span or event import is needed. Bindings keep their provider identity even
+when the two providers use the same attribute key. The root manifest keeps its
+authored dependency order. If no metric is visible, an exact name is offered
+by two distinct owners, or a provider's manifest and wire data disagree,
+Weaver refuses before writing the package. An existing destination is not
+overwritten. This path neither discovers upstream registries nor authenticates
+them; use independently trusted manifest and registry pairs.

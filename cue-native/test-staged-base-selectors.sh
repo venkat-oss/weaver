@@ -271,5 +271,60 @@ with TemporaryDirectory(prefix="weaver-staged-base-selectors-") as temp:
 
     assert not forbidden.exists() and not list(work.glob(".weaver-cue.*"))
     assert before == {p.name: (p.read_bytes(), p.stat().st_ino, p.stat().st_mtime_ns) for p in existing.iterdir()}
+
+    # Metrics-only exact staged publication uses the existing two direct
+    # leaves and the same physical owner/catalog proof, with no span imports.
+    urls["peer"] = "https://example.test/metric-peer/1.0.0"
+    peer = source("peer", """attributes:
+  - key: lab.id
+    type: int
+    stability: stable
+    brief: Peer metric identifier.
+    examples: [9007199254740993]
+metrics:
+  - name: lab.peer
+    instrument: counter
+    unit: "1"
+    stability: stable
+    brief: Peer requests.
+    attributes: [{ref: lab.id, requirement_level: required}]
+""")
+    peer_pair = work / "published-peer"
+    assert package(peer, peer_pair).returncode == 0
+    exact_pairs = [pair_dirs[0], peer_pair]
+    (root / "manifest.yaml").write_text(base_manifest + "dependencies:\n" + "".join(
+        f"  - schema_url: {urls[name]}\n    registry_path: {name}\n" for name in ("metric", "peer")))
+    (root / "model.yaml").write_text("file_format: definition/2\nimports: {metrics: [lab.request, lab.peer, lab.hidden]}\n")
+    exact_stock, exact_native = work / "metrics-only-stock", work / "metrics-only-native"
+    got = package(root, exact_stock)
+    assert got.returncode == 0, got
+    stock_scope = [row for row in json.loads(got.stderr) if "UnmatchedImport" in row["error"]]
+    assert publish(exact_native, exact_pairs) == [row["error"] for row in stock_scope] == expected_warning[:1]
+    assert decode(exact_native / "manifest.yaml") == decode(exact_stock / "manifest.yaml")
+    native_wire = decode(exact_native / "resolved.yaml")
+    assert canonical_indices(native_wire) == canonical_indices(decode(exact_stock / "resolved.yaml"))
+    assert [m["name"] for m in native_wire["registry"]["metrics"]] == ["lab.peer", "lab.request"]
+    assert native_wire["registry"]["spans"] == []
+    if candidate:
+        exact_cli = work / "metrics-only-cli"
+        assert cli(exact_cli, exact_pairs) == stock_scope
+        assert {n: decode(exact_cli / n) for n in files} == {n: decode(exact_native / n) for n in files}
+
+    exact_wildcard = work / "metrics-only-wildcard.yaml"
+    exact_wildcard.write_text("file_format: definition/2\nimports: {metrics: ['lab.*']}\n")
+    publish(forbidden, exact_pairs, definition=exact_wildcard, failure="metric_only_exact")
+    if candidate:
+        cli(forbidden, exact_pairs, definition=exact_wildcard, failure="metric_only_exact")
+
+    # Both leaves are valid when packaged independently but their same metric
+    # name must not provide ambiguous authority for a staged output.
+    prior = (peer / "model.yaml").read_text()
+    (peer / "model.yaml").write_text(prior.replace("lab.peer", "lab.request"))
+    rival = work / "published-peer-rival"
+    assert package(peer, rival).returncode == 0
+    publish(forbidden, [pair_dirs[0], rival], failure="staged symbol has distinct rival owners")
+    if candidate:
+        cli(forbidden, [pair_dirs[0], rival], failure="staged symbol has distinct rival owners")
+    assert not forbidden.exists() and not list(work.glob(".weaver-cue.*"))
 print("Scoped staged mixed selectors preserve stock owner-qualified catalog, visibility, and selector warnings.")
 PY
