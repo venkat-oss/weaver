@@ -1006,8 +1006,8 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 					wirePin: pkg.manifest.schema_url & pkg.wire.schema_url
 					direct:  topology.direct & links
 					closure: topology.closure & closureURLs
-					base: true & (clean == {for k, value in row if k != "provenance" {(k): value}})
-					alias: true & (row == {for k, value in self if k != "id" {(k): value}})
+					base: true & (close(clean) == close({for k, value in row if k != "provenance" {(k): value}}))
+					alias: true & (close(row) == close({for k, value in self if k != "id" {(k): value}}))
 					refinementID: metricID & self.id
 					catalog: baseAttributes & [for attr in pkg.wire.attribute_catalog {
 						{for field, val in attr if field != "provenance" {(field): val}}
@@ -1269,23 +1269,28 @@ _mixedRelay: {
 				root:      publication.schema_url
 				providers: pin.providers
 			}).output
-			dependency_graph: proof.graph
-			offers: {
-				events: {}
-				metrics: (proof.metric_id): [
-					for branchURL in proof.via {
-						id:  proof.metric_id
-						via: branchURL
-						row: {
-							owner: proof.owner
-							explicit_requirement: {for k, req in proof.metric if k == "requirement_level" {(k): req}}
-							payload: {
-								requirement_level: *"recommended" | #SignalRequirement
-								proof.metric_payload
+			// Bind the conditional proof's concrete metric key before creating
+			// the dynamic offer field. A selected proof requires exactly one key.
+			let metricIDs = [for key, id in proof if key == "metric_id" {id}] & [string & !=""]
+			for metricID in metricIDs {
+				dependency_graph: proof.graph
+				offers: {
+					events: {}
+					metrics: (metricID): [
+						for branchURL in proof.via {
+							id:  metricID
+							via: branchURL
+							row: {
+								owner: proof.owner
+								explicit_requirement: {for k, req in proof.metric if k == "requirement_level" {(k): req}}
+								payload: {
+									requirement_level: *"recommended" | #SignalRequirement
+									proof.metric_payload
+								}
 							}
-						}
-					},
-				]
+						},
+					]
+				}
 			}
 		}
 	}
