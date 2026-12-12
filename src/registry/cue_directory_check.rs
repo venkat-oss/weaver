@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::registry::cue::{
-    cue_error, import_yaml_documents_with, strict_yaml_preflight, CueExecutable, CueRegistry,
+    cue_error, import_yaml_documents_with, reject_ambiguous_cue_yaml_numbers, strict_yaml_preflight,
+    CueExecutable, CueRegistry,
 };
 use weaver_common::diagnostic::DiagnosticMessages;
 use weaver_semconv::v2::manifest::DEFINITION_MANIFEST_FILE_FORMAT;
@@ -557,6 +558,8 @@ fn decode_yaml_with(
     // Only a key/tag preflight; CUE receives the original file bytes, not
     // a serde round trip that could change numeric or authored values.
     let _ = strict_yaml_preflight(&bytes)
+        .map_err(|err| cue_error(format!("{}: {err}", path.display())))?;
+    reject_ambiguous_cue_yaml_numbers(&bytes)
         .map_err(|err| cue_error(format!("{}: {err}", path.display())))?;
     let source = temp.join(format!("{stem}.yaml"));
     let output = temp.join(format!("{stem}.cue"));

@@ -20,7 +20,9 @@ use weaver_semconv::schema_url::SchemaUrl;
 use crate::registry::{Error, PolicyArgs, RegistryArgs};
 
 mod executable;
+mod yaml_scalar_guard;
 pub(super) use executable::CueExecutable;
+pub(super) use yaml_scalar_guard::reject_ambiguous_cue_yaml_numbers;
 
 pub(crate) fn cue_error(error: impl std::fmt::Display) -> DiagnosticMessages {
     Error::Config {
@@ -653,6 +655,8 @@ pub(crate) fn check_authored_enum(path: &Path) -> Result<(), DiagnosticMessages>
             "authored enum check requires an enum-only definition",
         ));
     }
+    reject_ambiguous_cue_yaml_numbers(&bytes)
+        .map_err(|err| cue_error(format!("{}: {err}", path.display())))?;
     fs::write(&source, bytes).map_err(cue_error)?;
     // Decode YAML data, never evaluate user-provided CUE in the authoring lane.
     // --list keeps a multi-document file distinguishable from one definition.
