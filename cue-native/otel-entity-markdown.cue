@@ -56,8 +56,8 @@ import (
 		less: a < b || (a == b && x < y)
 	})])
 	let layout = #OtelNumberedAttributes & {ordered: sortedKeys, attributes: rows, scope: "entity.\(entity.type)", allowRenamed: true}
-	let depr = [for k, v in entity if k == "deprecated" {v & {reason: "renamed" | "obsoleted", note: #OtelDeprecationText}}]
-	let labels = {renamed: "Renamed", obsoleted: "Obsoleted"}
+	let depr = [for k, v in entity if k == "deprecated" {v & {reason: "renamed" | "obsoleted" | "uncategorized", note: #OtelDeprecationText}}]
+	let labels = {renamed: "Renamed", obsoleted: "Obsoleted", uncategorized: "Uncategorized"}
 	current: len(depr) == 0
 	badge: strings.Join([if len(depr) > 0 {_otelDeprecatedBadge}, _otelSpanBadges[entity.stability]], " ")
 	deprecation: strings.Join([for d in depr {"<br>**\(labels[d.reason]):** \(d.note)"}], "")

@@ -87,7 +87,10 @@ with tempfile.TemporaryDirectory(prefix="weaver-retired-entity-") as tmp:
     params = fixture/"params.yaml"
     exclude_params = here/"exclude.yaml"
     exclude_params.write_text(params.read_text().replace("exclude_deprecated: false", "exclude_deprecated: true"))
-    for case, authoring in (("only-obsoleted", one), ("two-obsoleted", two)):
+
+    uncategorized = one.replace("reason: obsoleted", "reason: uncategorized", 1)
+    for case, authoring in (("only-obsoleted", one), ("two-obsoleted", two),
+                            ("only-uncategorized", uncategorized)):
         src = derive(case, authoring)
         unchanged = inventory(src)
         dest = here/(case+"-stock")
@@ -98,8 +101,12 @@ with tempfile.TemporaryDirectory(prefix="weaver-retired-entity-") as tmp:
         assert b"### `myapp.worker`" in raw
         if case == "only-obsoleted":
             assert sha(raw) == "9865545bec97704e79e4c1a2b653d47c90021f67e67112ca31a370b7e8a84aa0"
-        else:
+        elif case == "two-obsoleted":
             assert b"### `myapp.old.worker`" in raw
+        else:
+            prior = (here/"only-obsoleted-stock"/location).read_bytes()
+            assert raw == prior.replace(b"**Obsoleted:**", b"**Uncategorized:**")
+            assert sha(raw) == "7ba45e775ce5e42364ffbf5c9b3e874fc23663fb12a7ceaa007a3378feba62cb"
         snapshot = import_model(src)
         ok(cue, "vet", "-c", root/"registry.cue", snapshot)
         actual = json.loads(ok(cue, "export", *contract, snapshot, "-e", "otelEntityPages"))
@@ -136,3 +143,30 @@ with tempfile.TemporaryDirectory(prefix="weaver-retired-entity-") as tmp:
             denied = native_render(collision, rejected, model)
             assert denied.returncode != 0 and not rejected.exists() and b"unique anchors" in denied.stderr, denied
     print("Duplicate deprecated entity headings: refused before any plan or artifact.")
+
+    # Adjacent stock-positive formatting is not admitted until its layout
+    # can be represented. Whole canonical vet still accepts the source.
+    prose = uncategorized.replace(
+        "note: Workers are no longer modeled as a separate entity.",
+        'note: "Workers are no longer modeled.\\nUse sessions instead."', 1)
+    assert prose != uncategorized
+    source = derive("multiline-note", prose)
+    other = here/"stock-multiline"
+    stock_render(source, other, params)
+    assert b"Use sessions instead." in (other/location).read_bytes()
+    snapshot = import_model(source)
+    ok(cue, "vet", "-c", root/"registry.cue", snapshot)
+    denied = run(cue, "export", *contract, snapshot, "-e", "otelEntityPages")
+    assert denied.returncode != 0 and not denied.stdout and denied.stderr, denied
+    if native:
+        for mode, model in (("direct-yaml", None), ("cue-file", snapshot)):
+            out = here/("multiline-refused-"+mode)
+            occupied = here/("multiline-occupied-"+mode)
+            occupied.mkdir()
+            (occupied/"diff.md").write_bytes(b"caller owned")
+            before = inventory(occupied)
+            denied = native_render(source, out, model)
+            assert denied.returncode != 0 and not out.exists(), denied
+            denied = native_render(source, occupied, model)
+            assert denied.returncode != 0 and inventory(occupied) == before, denied
+    print("Stock-positive multiline uncategorized note: refused before plan or output.")
