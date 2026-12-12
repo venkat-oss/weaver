@@ -3,6 +3,7 @@
 """Install a native Weaver/CUE pair or stage a static Linux target pair offline."""
 
 import argparse
+from contextlib import ExitStack
 import ctypes
 import errno
 import hashlib
@@ -12,8 +13,10 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import stat
 import struct
 import subprocess
+import sys
 import tarfile
 from tempfile import TemporaryDirectory
 
@@ -221,7 +224,109 @@ def install(args):
     print(destination / "weaver")
 
 
+# Same pinned Linux amd64 publisher member checked in the Rust bound-CUE
+# runtime, not a value taken from the installed, editable receipt.
+NATIVE_STATS_CUE_SHA256 = "b1e73b13d87ed1812de7626108324600f478b9b862bc926f9a360ffd01d19297"
+
+
+def unique_receipt(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate installed receipt field")
+        result[key] = value
+    return result
+
+
+def inspect_native_stats(directory, trusted_weaver_sha256):
+    """Check installed bytes by descriptor before selecting a launcher; do not run them."""
+    if (platform.system() != "Linux" or platform.machine() != "x86_64"
+            or not (os.confstr("CS_GNU_LIBC_VERSION") or "").startswith("glibc ")):
+        raise ValueError("native stats preflight requires GNU Linux amd64")
+    if not re.fullmatch(r"[a-f0-9]{64}", trusted_weaver_sha256):
+        raise ValueError("expected independent native stats Weaver digest (64 lowercase hex digits)")
+    if ".." in directory.parts or directory.anchor not in ("", "/"):
+        raise ValueError("native stats preflight requires an unaliased directory path")
+    root_path = directory if directory.is_absolute() else Path.cwd() / directory
+    dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    file_flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+    expected = {
+        "format": "weaver-linux-pair/v1", "target": "linux/amd64",
+        "cueVersion": CUE_RELEASE, "cueArchiveSha256": TARGETS["amd64"][2],
+        "cueSha256": NATIVE_STATS_CUE_SHA256, "weaverSha256": trusted_weaver_sha256,
+        "launcherSha256": hashlib.sha256(NATIVE_STATS_LAUNCHER).hexdigest(),
+        "installationProfile": f"{NATIVE_STATS_PROFILE}/v1",
+    }
+
+    def checked_file(parent, name, *, contents_limit=None, executable=False):
+        fd = os.open(name, file_flags, dir_fd=parent)
+        with os.fdopen(fd, "rb") as stream:
+            before = os.fstat(stream.fileno())
+            if not stat.S_ISREG(before.st_mode) or (executable and not before.st_mode & 0o111):
+                raise ValueError(f"installed {name} must be a regular executable or receipt")
+            if contents_limit is None:
+                checked = hashlib.file_digest(stream, "sha256").hexdigest()
+            else:
+                checked = stream.read(contents_limit + 1)
+                if len(checked) > contents_limit:
+                    raise ValueError(f"installed {name} exceeds its size limit")
+            # Detect ordinary concurrent replacement without reading a second
+            # object, and do not turn paths into executable handles.
+            after = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
+                after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns
+            ):
+                raise ValueError(f"installed {name} changed during verification")
+            return checked
+
+    with ExitStack() as close:
+        def opened_dir(name, parent=None):
+            fd = os.open(name, dir_flags, dir_fd=parent)
+            close.callback(os.close, fd)
+            return fd
+
+        root = opened_dir("/")
+        identity = []
+        for part in root_path.parts[1:]:
+            child = opened_dir(part, root)
+            identity.append((root, part, os.fstat(child)))
+            root = child
+        libexec = opened_dir("libexec", root)
+        identity.append((root, "libexec", os.fstat(libexec)))
+        receipt = json.loads(checked_file(root, "receipt.json", contents_limit=16384),
+                             object_pairs_hook=unique_receipt)
+        if receipt != expected:
+            raise ValueError("installed native stats receipt does not match independently pinned role")
+        for parent, name, key in ((root, "weaver", "launcherSha256"),
+                                  (libexec, NATIVE_STATS_ELF, "weaverSha256"),
+                                  (libexec, "cue", "cueSha256")):
+            if checked_file(parent, name, executable=True) != expected[key]:
+                raise ValueError(f"installed {name} digest mismatch")
+        for parent, name, original in identity:
+            now = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            if not os.path.samestat(original, now):
+                raise ValueError("installed directory path changed during verification")
+    return {"installationProfile": expected["installationProfile"], "target": expected["target"],
+            "weaverSha256": expected["weaverSha256"], "cueSha256": expected["cueSha256"],
+            "checked": "installed bytes only; neither executable was launched"}
+
+
+def verify_native_stats_main(argv):
+    parser = argparse.ArgumentParser(description="Verify an installed native-only Weaver/CUE pair without executing it.")
+    parser.add_argument("--weaver-sha256", required=True, help="independently trusted native-only Weaver build digest")
+    parser.add_argument("directory", type=Path, help="installed native-only pair directory")
+    args = parser.parse_args(argv)
+    try:
+        result = inspect_native_stats(args.directory, args.weaver_sha256)
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"Native stats preflight failed: {error}\n")
+    print(json.dumps(result, sort_keys=True))
+
+
+
 def main():
+    if sys.argv[1:2] == ["--verify-native-stats"]:
+        return verify_native_stats_main(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", required=True, choices=tuple(TARGETS))
     parser.add_argument("--weaver", required=True, type=Path, help="trusted candidate ELF (not an archive)")

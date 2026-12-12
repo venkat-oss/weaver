@@ -169,3 +169,24 @@ The pilot requires executable memfd support. Its existing explicit CUE
 flags still use CUE from PATH; use the standard paired launcher to supply
 its companion for those flags. This does not qualify other platforms or
 retire compatibility engines.
+
+## Check an existing native-only stats pair before selecting it
+
+For the opt-in `native-local-v2-stats` GNU Linux amd64 install, verify the
+installed directory before updating an automation to point at it:
+
+```sh
+cue-native/install-linux-runtime.py --verify-native-stats \
+  --weaver-sha256 "$TRUSTED_NATIVE_STATS_WEAVER_SHA256" /path/to/native-stats-pair
+```
+
+Take the SHA-256 from your independently trusted **native stats** build record,
+not from the installed receipt or a compatibility/historical role. The check
+uses the fixed launcher and pinned CUE hashes, validates the role and every
+installed file, and refuses symlinks, missing or substituted files, and
+mismatched receipts. The entire pair can be moved to another physical directory.
+
+The check prints one JSON report on success and no stdout on refusal. It does
+not run Weaver or CUE, write files, access a registry, change which launcher is
+active, or attest to future contents of a mutable directory. The runtime's
+existing sidecar verification still applies when stats is later requested.
