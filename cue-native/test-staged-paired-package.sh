@@ -21,7 +21,7 @@ root_source = oracle["SOURCE"] / case / "main/registry"
 names = ("manifest.yaml", "resolved.yaml")
 winner = "https://example.com/c/1.2.0"
 assert oracle["file_sha"](stock) == oracle["LOCK"]["STOCK"]
-assert subprocess.check_output([cue, "version"], text=True).splitlines()[0] == "cue version v0.17.1"
+assert subprocess.check_output([cue, "version"], text=True).splitlines()[0] == "cue version v0.18.0"
 
 
 def publish(output, source, providers, failure=None, manifest=None, model=None, cue_env=None):

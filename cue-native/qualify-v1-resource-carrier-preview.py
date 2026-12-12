@@ -17,7 +17,7 @@ fixtures = here / "testdata/v1-resource-carrier-preview"
 cue = Path(shutil.which(os.environ.get("CUE", "cue"))).resolve(strict=True)
 with cue.open("rb") as executable:
     assert file_digest(executable, "sha256").hexdigest() == (
-        "b1e73b13d87ed1812de7626108324600f478b9b862bc926f9a360ffd01d19297"
+        "602b58e9e6573f5b0523dd7584027341ce70c6d397b75cb8b50913f4c008e296"
     ), "expected the repository-pinned CUE executable"
 fixture_pins = {
     "1.21.0": "cd3fd7fd43cc04e89938fe643fe75519911887416f47e82626ec314d1433d0a6",

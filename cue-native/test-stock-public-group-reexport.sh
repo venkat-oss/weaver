@@ -18,7 +18,7 @@ lock = runpy.run_path(str(module / "locked-stock-graph.py"))
 stock = lock["executable"](os.environ.get("WEAVER", "weaver"))
 cue = lock["executable"](os.environ.get("CUE", "cue"))
 assert lock["file_sha"](stock) == lock["STOCK"]
-assert lock["file_sha"](cue) == "b1e73b13d87ed1812de7626108324600f478b9b862bc926f9a360ffd01d19297"
+assert lock["file_sha"](cue) == "602b58e9e6573f5b0523dd7584027341ce70c6d397b75cb8b50913f4c008e296"
 fixture = lock["SOURCE"] / "registry-test-v2-dep"
 leaf, middle, silent = [fixture / p for p in (
     "published", "group_import_registry/registry", "consumer_registry/registry",

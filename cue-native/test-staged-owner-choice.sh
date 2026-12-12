@@ -18,7 +18,7 @@ cue = oracle["executable"](os.environ.get("CUE", "cue"))
 actual = os.environ.get("WEAVER_CLI")
 candidate = Path(shutil.which(actual) or actual).resolve(strict=True) if actual else None
 assert oracle["file_sha"](stock) == oracle["LOCK"]["STOCK"]
-assert subprocess.check_output([cue, "version"], text=True).splitlines()[0] == "cue version v0.17.1"
+assert subprocess.check_output([cue, "version"], text=True).splitlines()[0] == "cue version v0.18.0"
 pack = oracle["independently_package"]
 owner = oracle["owner"]
 decode = lambda path: oracle["decode"](cue, path)

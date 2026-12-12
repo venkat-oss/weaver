@@ -18,7 +18,7 @@ stock = os.environ.get("WEAVER", "weaver")
 pin = "7fe537301d17919af7d7eb65b32e9be35da2c497"
 repo = os.environ["WEAVER_SEMCONV_V140"]
 assert subprocess.check_output([stock, "--version"]) == b"weaver 0.29.0\n"
-assert subprocess.check_output([cue, "version"]).splitlines()[0] == b"cue version v0.17.1"
+assert subprocess.check_output([cue, "version"]).splitlines()[0] == b"cue version v0.18.0"
 pins = {
     "error/registry.yaml": "2821f855ea3bc28bb6851dd4e11e51956878d991e1c7c9c781cd0fb5a2eeaa68",
     "gen-ai/registry.yaml": "bf6b1ce40229bb0ee0fbdb4e3781ba96281320f003499c7e29163c9e2279a59a",

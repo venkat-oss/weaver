@@ -18,7 +18,7 @@ stock = oracle["executable"](os.environ.get("WEAVER", "weaver"))
 require = oracle["require"]
 decode = lambda path: oracle["decode"](cue, path)
 require(oracle["file_sha"](stock) == oracle["LOCK"]["STOCK"], "not pinned stock")
-require(subprocess.check_output([cue, "version"], text=True).splitlines()[0] == "cue version v0.17.1",
+require(subprocess.check_output([cue, "version"], text=True).splitlines()[0] == "cue version v0.18.0",
         "not pinned CUE")
 case = oracle["AUTHORED"]
 urls = ["https://example.com/" + p for p in ("a/0.1.0", "b/0.1.0", "c/1.1.0", "c/1.2.0")]

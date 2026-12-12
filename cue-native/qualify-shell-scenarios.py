@@ -18,7 +18,7 @@ from time import monotonic_ns
 
 ROOT = Path(__file__).resolve().parent.parent
 PINNED_PACKAGES = "40f160908195fe8042daeaddfdc6e7e2036aa986"
-PINNED_CUE = "cue version v0.17.1"
+PINNED_CUE = "cue version v0.18.0"
 PINNED_SEMCONV_V140 = "7fe537301d17919af7d7eb65b32e9be35da2c497"
 MEMORY_HEAVY = {
     "test-otel-association-tree.sh",

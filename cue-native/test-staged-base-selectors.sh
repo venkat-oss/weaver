@@ -17,7 +17,7 @@ oracle = runpy.run_path("staged-dependency-payload-oracle.py")
 stock = oracle["executable"](os.environ.get("WEAVER", "weaver"))
 cue = oracle["executable"](os.environ.get("CUE", "cue"))
 assert oracle["file_sha"](stock) == oracle["LOCK"]["STOCK"]
-assert subprocess.check_output([cue, "version"], text=True).splitlines()[0] == "cue version v0.17.1"
+assert subprocess.check_output([cue, "version"], text=True).splitlines()[0] == "cue version v0.18.0"
 decode = lambda path: oracle["decode"](cue, path)
 urls = {name: f"https://example.test/{name}/1.0.0" for name in ("metric", "span", "root", "downstream")}
 metric_input = """attributes:

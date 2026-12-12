@@ -522,7 +522,7 @@ mod tests {
         let pins = fixture_pins();
         assert_eq!(
             digest(&fs::read(&cue).expect("trusted CUE test binary")),
-            hex_pin("b1e73b13d87ed1812de7626108324600f478b9b862bc926f9a360ffd01d19297")
+            hex_pin("602b58e9e6573f5b0523dd7584027341ce70c6d397b75cb8b50913f4c008e296")
         );
         let evaluator = || {
             let mut cmd = Command::new(&cue);
@@ -617,7 +617,7 @@ mod tests {
             PathBuf::from(std::env::var_os("WEAVER_TEST_PRODUCER_CUE").expect("trusted test CUE"));
         assert_eq!(
             digest(&fs::read(&cue).expect("trusted CUE test binary")),
-            hex_pin("b1e73b13d87ed1812de7626108324600f478b9b862bc926f9a360ffd01d19297")
+            hex_pin("602b58e9e6573f5b0523dd7584027341ce70c6d397b75cb8b50913f4c008e296")
         );
         let paths = fixture_locators();
         let pins = fixture_pins();

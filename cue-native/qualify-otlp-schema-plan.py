@@ -15,7 +15,7 @@ here = Path(__file__).resolve().parent
 stock, cue = (Path(sys.argv[1]).resolve()/x for x in ("weaver", "cue"))
 for path, expected in zip((stock, cue), (
     "480b27879ee98cce75a1b53e68f3f7218aa6d036c506821ffdf785f2e3f35dba",
-    "b1e73b13d87ed1812de7626108324600f478b9b862bc926f9a360ffd01d19297",
+    "602b58e9e6573f5b0523dd7584027341ce70c6d397b75cb8b50913f4c008e296",
 ), strict=True):
     with path.open("rb") as src:
         assert file_digest(src, "sha256").hexdigest() == expected

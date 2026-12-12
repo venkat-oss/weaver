@@ -51,7 +51,7 @@ with TemporaryDirectory(prefix='weaver-span-sampling-policy-') as temp:
     stock = g["executable"](os.environ.get("WEAVER", "weaver"))
     cue = g["executable"](os.environ.get("CUE", "cue"))
     assert g["file_sha"](stock) == g["LOCK"]["STOCK"], "not pinned stock"
-    assert sp.check_output([cue, "version"], text=True).splitlines()[0] == "cue version v0.17.1"
+    assert sp.check_output([cue, "version"], text=True).splitlines()[0] == "cue version v0.18.0"
     paths=[work/p for p in g['PROVIDERS'][case]]
     for source,dest in zip(g['PROVIDERS'][case],paths):g['independently_package'](stock,cue,work,case,source,dest)
     g['independently_package'](stock,cue,work,case,'main/registry',work/'stock-root')

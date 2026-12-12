@@ -16,7 +16,7 @@ lock = runpy.run_path(str(module / "locked-stock-graph.py"))
 stock = lock["executable"](os.environ.get("WEAVER", "weaver"))
 cue = lock["executable"](os.environ.get("CUE", "cue"))
 assert lock["file_sha"](stock) == lock["STOCK"]
-assert subprocess.check_output([cue, "version"], text=True).splitlines()[0] == "cue version v0.17.1"
+assert subprocess.check_output([cue, "version"], text=True).splitlines()[0] == "cue version v0.18.0"
 url = "https://example.test/group-visibility/1.0.0"
 manifest = {"file_format": "definition_manifest/2.0", "schema_url": url, "stability": "stable"}
 attr = {"key": "lab.id", "brief": "An identifier.", "type": "string", "stability": "stable"}

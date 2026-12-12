@@ -18,7 +18,7 @@ ROLE="--cue-local-metric-brief-policy"
 ASSET="metric_brief_format.rego"
 RULE="naming_convention_metric_brief_period"
 assert hashlib.sha256(STOCK.read_bytes()).hexdigest()=="480b27879ee98cce75a1b53e68f3f7218aa6d036c506821ffdf785f2e3f35dba"
-assert hashlib.sha256(CUE.read_bytes()).hexdigest()=="b1e73b13d87ed1812de7626108324600f478b9b862bc926f9a360ffd01d19297"
+assert hashlib.sha256(CUE.read_bytes()).hexdigest()=="602b58e9e6573f5b0523dd7584027341ce70c6d397b75cb8b50913f4c008e296"
 rego=subprocess.check_output(["git","-C",PACKAGES,"show",
     "40f160908195fe8042daeaddfdc6e7e2036aa986:policies/check/naming_conventions/"+ASSET])
 assert hashlib.sha256(rego).hexdigest()=="c3fc2444912c2dca55e7e6ea9fa5866be9f9f461fc93b37b8d128b65f8b6c1c2"

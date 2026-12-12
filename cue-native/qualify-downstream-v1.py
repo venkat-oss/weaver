@@ -96,7 +96,7 @@ def native_ingress(cue, model, evidence):
     script = ROOT / "cue-native" / "import-mixed.sh"
     before = file_sha(cue)
     version = subprocess.check_output([str(cue), "version"], text=True, timeout=10)
-    require(version.splitlines()[0] == "cue version v0.17.1", "wrong pinned CUE version")
+    require(version.splitlines()[0] == "cue version v0.18.0", "wrong pinned CUE version")
     env = {key: value for key, value in os.environ.items() if not key.startswith("WEAVER_")}
     env.update(CUE=str(cue), GOMAXPROCS="2")
     proc = subprocess.run([str(script), "--with-sources", *paths], cwd=model.parent,

@@ -18,7 +18,7 @@ stock = os.environ.get("WEAVER", "weaver")
 pin = "7fe537301d17919af7d7eb65b32e9be35da2c497"
 repo = os.environ["WEAVER_SEMCONV_V140"]
 assert subprocess.check_output([stock, "--version"]) == b"weaver 0.29.0\n"
-assert subprocess.check_output([cue, "version"]).splitlines()[0] == b"cue version v0.17.1"
+assert subprocess.check_output([cue, "version"]).splitlines()[0] == b"cue version v0.18.0"
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()

@@ -17,7 +17,7 @@ lock = runpy.run_path(str(here / "locked-stock-graph.py"))
 stock = lock["executable"](os.environ.get("WEAVER", "weaver"))
 cue = lock["executable"](os.environ.get("CUE", "cue"))
 assert lock["file_sha"](stock) == lock["STOCK"]
-assert subprocess.check_output([cue, "version"], text=True).splitlines()[0] == "cue version v0.17.1"
+assert subprocess.check_output([cue, "version"], text=True).splitlines()[0] == "cue version v0.18.0"
 base = "https://example.test/"
 uris = {name: base + path for name, path in [
     ("a", "a/1.0.0"), ("b", "b/1.0.0"), ("relay", "relay/1.0.0"),

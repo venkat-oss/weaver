@@ -202,7 +202,7 @@ def main():
     cue = executable(os.environ.get("CUE", "cue"))
     require(file_sha(stock) == STOCK, "stock executable is not pinned Weaver 0.29.0")
     require(subprocess.check_output([cue, "version"], env=ENV, text=True, timeout=10)
-            .splitlines()[0] == "cue version v0.17.1", "unexpected CUE version")
+            .splitlines()[0] == "cue version v0.18.0", "unexpected CUE version")
     lanes = {"stock": stock}
     if not args.stock_only:
         lanes["candidateLegacy"] = executable(os.environ.get("WEAVER_CLI", "target/debug/weaver"))

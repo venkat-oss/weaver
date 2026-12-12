@@ -16,7 +16,7 @@ oracle = runpy.run_path("staged-dependency-payload-oracle.py")
 cue = oracle["executable"](os.environ.get("CUE", "cue"))
 stock = oracle["executable"](os.environ.get("WEAVER", "weaver"))
 assert oracle["file_sha"](stock) == oracle["LOCK"]["STOCK"]
-assert subprocess.check_output([cue, "version"], text=True).splitlines()[0] == "cue version v0.17.1"
+assert subprocess.check_output([cue, "version"], text=True).splitlines()[0] == "cue version v0.18.0"
 decode = lambda path: oracle["decode"](cue, path)
 pack = oracle["independently_package"]
 files = ("manifest.yaml", "resolved.yaml")

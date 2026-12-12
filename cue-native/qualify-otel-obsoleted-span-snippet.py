@@ -15,7 +15,7 @@ stock, cue, packages = (Path(os.environ[k]).resolve(strict=True)
 native = os.environ.get("WEAVER_SPAN_SNIPPET_CLI")
 sha = lambda v: hashlib.sha256(v).hexdigest()
 assert sha(stock.read_bytes()) == "480b27879ee98cce75a1b53e68f3f7218aa6d036c506821ffdf785f2e3f35dba"
-assert sha(cue.read_bytes()) == "b1e73b13d87ed1812de7626108324600f478b9b862bc926f9a360ffd01d19297"
+assert sha(cue.read_bytes()) == "602b58e9e6573f5b0523dd7584027341ce70c6d397b75cb8b50913f4c008e296"
 artifact = "c0920047c575d91b8bf68d152d130f865d1ab280146ba602003caa301601d0ce"
 active, legacy = "myapp.request", "myapp.legacy.request"
 target = "cue-otel-span-markdown"

@@ -15,7 +15,7 @@ HERE=Path(__file__).resolve().parent
 TOOLS=Path(sys.argv[1]).resolve()
 STOCK,CUE=TOOLS/"weaver",TOOLS/"cue"
 assert hashlib.sha256(STOCK.read_bytes()).hexdigest()=="480b27879ee98cce75a1b53e68f3f7218aa6d036c506821ffdf785f2e3f35dba"
-assert hashlib.sha256(CUE.read_bytes()).hexdigest()=="b1e73b13d87ed1812de7626108324600f478b9b862bc926f9a360ffd01d19297"
+assert hashlib.sha256(CUE.read_bytes()).hexdigest()=="602b58e9e6573f5b0523dd7584027341ce70c6d397b75cb8b50913f4c008e296"
 roles={role:os.getenv("WEAVER_STOCK_MARKDOWN_"+role.upper()) for role in ("default","alloff")}
 assert bool(roles["default"])==bool(roles["alloff"])
 roles={r:Path(p).resolve(strict=True) for r,p in roles.items()} if roles["default"] else {}

@@ -16,7 +16,7 @@ oracle = runpy.run_path("staged-dependency-payload-oracle.py")
 stock = oracle["executable"](os.environ.get("WEAVER", "weaver"))
 cue = oracle["executable"](os.environ.get("CUE", "cue"))
 assert oracle["file_sha"](stock) == oracle["LOCK"]["STOCK"], "not pinned stock"
-assert subprocess.check_output([cue, "version"], text=True).splitlines()[0] == "cue version v0.17.1"
+assert subprocess.check_output([cue, "version"], text=True).splitlines()[0] == "cue version v0.18.0"
 
 with TemporaryDirectory(prefix="weaver-stable-metric-comparison-") as tmp:
     work = Path(tmp)

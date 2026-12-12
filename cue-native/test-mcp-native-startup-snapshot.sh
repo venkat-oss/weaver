@@ -24,7 +24,7 @@ fixture = repo / "cue-native/testdata/events"
 legacy = repo / "crates/weaver_mcp/tests/fixtures"
 PROTOCOL = "2025-06-18"  # Pinned rmcp 3.12.1 server's supported stdio negotiation.
 STOCK_SHA = "480b27879ee98cce75a1b53e68f3f7218aa6d036c506821ffdf785f2e3f35dba"
-CUE_SHA = "b1e73b13d87ed1812de7626108324600f478b9b862bc926f9a360ffd01d19297"
+CUE_SHA = "602b58e9e6573f5b0523dd7584027341ce70c6d397b75cb8b50913f4c008e296"
 QUERY_TOOLS = {
     "search", "get_attribute", "get_metric", "get_span", "get_event",
     "get_entity", "browse_namespace", "get_registry_info",

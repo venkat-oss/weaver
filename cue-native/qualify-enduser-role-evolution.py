@@ -28,7 +28,7 @@ INPUTS = {
     "head_model": ("model/user/registry.yaml", "45f126a0916f7cefdf885eb3d3315683ebe38fc8c6a8ac34a2a27ae61d6016c5"),
 }
 sha = lambda data: hashlib.sha256(data).hexdigest()
-assert sha(CUE.read_bytes()) == "b1e73b13d87ed1812de7626108324600f478b9b862bc926f9a360ffd01d19297"
+assert sha(CUE.read_bytes()) == "602b58e9e6573f5b0523dd7584027341ce70c6d397b75cb8b50913f4c008e296"
 assert sha(STOCK.read_bytes()) == "480b27879ee98cce75a1b53e68f3f7218aa6d036c506821ffdf785f2e3f35dba"
 def original(path):
     return subprocess.check_output(["git", "-C", SEMCONV, "show", f"{REF}:{path}"], timeout=15)

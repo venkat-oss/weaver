@@ -186,7 +186,7 @@ def main():
     with stock.open("rb") as stream:
         assert hashlib.file_digest(stream, "sha256").hexdigest() == STOCK_SHA256, stock
     version = subprocess.check_output([cue, "version"], text=True)
-    assert version.splitlines()[0] == "cue version v0.17.1", version
+    assert version.splitlines()[0] == "cue version v0.18.0", version
     raw = subprocess.check_output([cue, "export", FIXTURE / "input.cue"], timeout=10)
     data = json.loads(raw)
     with tempfile.TemporaryDirectory(prefix="weaver-cue-context-plan-") as dirname:

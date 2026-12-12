@@ -21,7 +21,7 @@ A = "https://example.test/telemetry/a/1.0.0"
 B = "https://example.test/telemetry/b/1.0.0"
 C = "https://example.test/telemetry/c/1.0.0"
 ROUTES = {u: (u.replace("1.0.0","2.0.0"),f"demo.{key}.current") for key,u in (("a",A),("b",B))}
-assert hashlib.sha256(CUE.read_bytes()).hexdigest() == "b1e73b13d87ed1812de7626108324600f478b9b862bc926f9a360ffd01d19297"
+assert hashlib.sha256(CUE.read_bytes()).hexdigest() == "602b58e9e6573f5b0523dd7584027341ce70c6d397b75cb8b50913f4c008e296"
 assert hashlib.sha256(STOCK.read_bytes()).hexdigest() == "480b27879ee98cce75a1b53e68f3f7218aa6d036c506821ffdf785f2e3f35dba"
 field = runpy.run_path(str(HERE/"test-otlp-http-cli.py"))["field"]
 data=json.loads((FIXTURE/"schema-context-input.json").read_bytes())

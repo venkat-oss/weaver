@@ -15,7 +15,7 @@ here=Path(__file__).resolve().parent
 tools=Path(sys.argv[1]).resolve()
 cue=tools/"cue"
 with cue.open("rb") as f:
-    assert file_digest(f,"sha256").hexdigest()=="b1e73b13d87ed1812de7626108324600f478b9b862bc926f9a360ffd01d19297"
+    assert file_digest(f,"sha256").hexdigest()=="602b58e9e6573f5b0523dd7584027341ce70c6d397b75cb8b50913f4c008e296"
 schema="https://example.org/metrics/1.2.3"
 target="https://example.org/metrics/2.0.0"
 resource_schema="https://example.org/resource/3.0.0"

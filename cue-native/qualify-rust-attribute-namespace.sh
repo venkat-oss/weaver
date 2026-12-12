@@ -6,7 +6,7 @@ proof=$(cd -- "$(dirname -- "$0")" && pwd)
 stock=$(realpath "$(command -v "${WEAVER:-weaver}")")
 cue=$(realpath "$(command -v "${CUE:-cue}")")
 test "$(sha256sum "$stock" | cut -d' ' -f1)" = 480b27879ee98cce75a1b53e68f3f7218aa6d036c506821ffdf785f2e3f35dba
-test "$(sha256sum "$cue" | cut -d' ' -f1)" = b1e73b13d87ed1812de7626108324600f478b9b862bc926f9a360ffd01d19297
+test "$(sha256sum "$cue" | cut -d' ' -f1)" = 602b58e9e6573f5b0523dd7584027341ce70c6d397b75cb8b50913f4c008e296
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 export CUE="$cue" CUE_REGISTRY=none CUE_CACHE_DIR="$t/cache" HOME="$t" GOMAXPROCS=2 GOMEMLIMIT=300MiB

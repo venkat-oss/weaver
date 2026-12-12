@@ -21,7 +21,7 @@ decode = oracle["decode"]
 file_sha = oracle["file_sha"]
 owner = oracle["owner"]
 require(file_sha(stock) == oracle["LOCK"]["STOCK"], "wrong stock SHA")
-require(subprocess.check_output([cue, "version"], text=True).splitlines()[0] == "cue version v0.17.1",
+require(subprocess.check_output([cue, "version"], text=True).splitlines()[0] == "cue version v0.18.0",
         "wrong CUE version")
 case = oracle["AUTHORED"]
 old, new = ["https://example.com/c/" + v for v in ("1.1.0", "1.2.0")]

@@ -17,7 +17,7 @@ PACKAGE_PIN = "40f160908195fe8042daeaddfdc6e7e2036aa986"
 RULE_PIN = "7aab4dd3757d347fc39e96e5abd16da02b1f43f23952edc079abbf0de9d7b1ce"
 PINS = (
     "480b27879ee98cce75a1b53e68f3f7218aa6d036c506821ffdf785f2e3f35dba",
-    "b1e73b13d87ed1812de7626108324600f478b9b862bc926f9a360ffd01d19297",
+    "602b58e9e6573f5b0523dd7584027341ce70c6d397b75cb8b50913f4c008e296",
 )
 NS = "naming_convention_attribute_namespace_collision"
 CONST = "naming_convention_attribute_constant_collision"

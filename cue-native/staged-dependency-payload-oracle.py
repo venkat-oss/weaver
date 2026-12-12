@@ -225,7 +225,7 @@ def main():
     cue_hash = file_sha(cue)
     require(stock_hash == LOCK["STOCK"], "not the pinned stock Weaver executable")
     require(subprocess.check_output([cue, "version"], env=ENV, text=True, timeout=10)
-            .splitlines()[0] == "cue version v0.17.1", "not pinned CUE 0.17.1")
+            .splitlines()[0] == "cue version v0.18.0", "not pinned CUE 0.18.0")
     with TemporaryDirectory(prefix="weaver-graph-payload-") as tmp:
         work = Path(tmp)
         evidence = args.evidence.resolve() if args.evidence else work / "evidence"
