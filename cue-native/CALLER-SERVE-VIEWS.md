@@ -11,13 +11,26 @@ views: "stable-events": {
     source: "event-summary"
     stability: "stable"
 }
+views: "stable-counters": {
+    source: "metric-inventory"
+    instrument: "counter"
+    stability: "stable"
+}
 ```
 
-The initial contract selects the base event-summary rows with one exact
+The event contract selects the base event-summary rows with one exact
 stability (`stable` or `development`). Check the resulting view with
 `GET /api/v1/registry/projection/stable-events`. Name and stability are the
 only response fields, in the existing canonical name order. This endpoint
-does not interpret query parameters or expressions; views are not arbitrary
+does not interpret query parameters or expressions. The metric contract
+selects base metric inventory rows by one instrument (`counter`,
+`updowncounter`, `gauge` or `histogram`) and one stability. Fetch it with
+`GET /api/v1/registry/projection/stable-counters`. The response is always
+an array, including zero or one result. Rows are ordered by name and
+contain instrument, name, required attribute keys, stability and unit.
+Required keys are ordered, and do not include conditionally required keys.
+
+Configured views are not arbitrary
 jq, and the existing jq endpoint still refuses requests in CUE serve.
 
 At startup Weaver reads one regular local .cue view file of at most 32 KiB

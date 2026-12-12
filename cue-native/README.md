@@ -781,3 +781,25 @@ change publication or dependency visibility, and dependency exclusion does not
 hide an attribute from its owner's generation. This JSON is not the stock
 Forge context as a whole: it projects local definitions only and does not
 invent source-file provenance. It does not run arbitrary Jinja or jq.
+
+### Fixed Rust attribute module index
+
+An explicit native target can generate just the original Weaver V1 codegen
+attribute module index from a CUE-converted registry with its authored witness:
+
+```sh
+cue-native/import-mixed.sh --with-sources client.yaml error.yaml server.yaml > registry.cue
+weaver registry generate --v2 --skip-policies --cue-file registry.cue \
+  cue-local-rust-attribute-index out
+```
+
+The fixed target uses V2's canonical model to render the bounded V1 template
+semantics, not the V2 stock Rust Forge target. It accepts dependency-free local
+V1 direct definitions in `registry.*` groups with retained origin and codegen
+selection facts, at most 64 attributes and 16 selected lowercase namespaces.
+The V1 dotless fallback is `other`; deprecated or codegen-excluded definitions
+do not contribute namespaces. No project configuration, templates, custom
+parameters, or policy overrides are used. Only `attributes/mod.rs` is written;
+the namespace implementation files and legacy Rust target remain separate.
+Linux requires an existing caller-owned, non-group-writable output parent.
+The complete file tree is published using no-replace atomic rename.

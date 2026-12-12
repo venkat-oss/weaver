@@ -107,7 +107,7 @@ pub(super) struct EventSummary {
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct MetricInventoryRow {
-    name: String,
+    pub(super) name: String,
     instrument: InstrumentSpec,
     unit: String,
     stability: Stability,

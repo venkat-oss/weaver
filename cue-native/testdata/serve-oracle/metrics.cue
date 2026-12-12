@@ -36,5 +36,11 @@ registry: {
 				"app.region": requirement_level: "recommended"
 			}
 		}
+		"app.alpha": {
+			instrument: "counter"
+			stability:  "stable"
+			unit:       "1"
+			brief:      "Additional counter for cardinality."
+		}
 	}
 }

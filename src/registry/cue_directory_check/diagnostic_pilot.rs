@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::path::{Component, Path, PathBuf};
 use std::{fs, process::Command};
 
-const PROJECTION: (&str, &str) = (
+pub(in crate::registry) const PROJECTION: (&str, &str) = (
     "check_requirement_warning_pilot.cue",
     include_str!("../../../cue-native/check-requirement-warning-pilot.cue"),
 );
@@ -32,6 +32,16 @@ fn pilot(path: &Path) -> Result<DiagnosticMessages, DiagnosticMessages> {
     // A failing resolver, invalid model or a real policy error returns here;
     // authored warning facts alone never authorize a successful result.
     let extra = registry.validate()?;
+    attach_requirement_warnings(path, &registry, warnings, extra)
+}
+
+/// Called only after complete validation and command-specific preparation.
+pub(in crate::registry) fn attach_requirement_warnings(
+    path: &Path,
+    registry: &super::CueRegistry,
+    warnings: DiagnosticMessages,
+    extra: Option<DiagnosticMessages>,
+) -> Result<DiagnosticMessages, DiagnosticMessages> {
     let facts: RequirementWarnings = registry.export("checkRequirementWarningPilot")?;
     let mut components = Path::new(&facts.file).components();
     if !matches!(components.next(), Some(Component::Normal(name)) if name == std::ffi::OsStr::new(&facts.file))

@@ -175,6 +175,8 @@ walkdir.workspace = true
 include_dir.workspace = true
 thiserror.workspace = true
 miette = { workspace = true, features = ["fancy"] }
+# Match stock diagnostic wrapping even when Forge/Jinja is compiled out.
+textwrap = { version = "0.16.4", default-features = false, features = ["smawk"] }
 schemars.workspace = true
 itertools.workspace = true
 log.workspace = true

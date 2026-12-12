@@ -1,0 +1,30 @@
+groups:
+  - id: registry.control
+    type: attribute_group
+    brief: Bounded namespace controls.
+    attributes:
+      - id: attr2
+        type: int
+        brief: Dotless key maps to other.
+        stability: stable
+      - id: hidden.only
+        type: int
+        brief: Hidden by code generation annotation.
+        stability: stable
+        annotations:
+          code_generation:
+            exclude: true
+      - id: accepted.only
+        type: int
+        brief: Explicitly included.
+        stability: stable
+        annotations:
+          code_generation:
+            exclude: false
+      - id: obsolete.only
+        type: int
+        brief: No longer used.
+        stability: stable
+        deprecated:
+          reason: obsoleted
+          note: Retired.

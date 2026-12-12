@@ -14,7 +14,7 @@ use weaver_common::diagnostic::DiagnosticMessages;
 use weaver_semconv::v2::manifest::DEFINITION_MANIFEST_FILE_FORMAT;
 
 #[cfg(test)]
-mod diagnostic_pilot;
+pub(in crate::registry) mod diagnostic_pilot;
 mod tree;
 
 const SOURCE_POLICY: &str = "registry-policy.cue";

@@ -5,6 +5,10 @@ package view
 #View: {
 	source!:    "event-summary"
 	stability!: "development" | "stable"
+} | {
+	source!:     "metric-inventory"
+	instrument!: "counter" | "updowncounter" | "gauge" | "histogram"
+	stability!:  "development" | "stable"
 }
 #NamedViews: {
 	[=~"^[a-z][a-z0-9-]{0,47}$"]: #View

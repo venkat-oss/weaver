@@ -32,3 +32,8 @@ metrics:
           conditionally_required: If the request completed.
       - ref: app.region
         requirement_level: recommended
+  - name: app.alpha
+    instrument: counter
+    stability: stable
+    unit: "1"
+    brief: Additional counter for cardinality.

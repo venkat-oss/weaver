@@ -159,6 +159,7 @@ pub(super) fn require_supported_if(enabled: bool) -> Result<(), DiagnosticMessag
 #[derive(Clone, Copy)]
 pub(super) enum OutputLayout<'a> {
     Flat,
+    RustAttributeIndex,
     AttributeTree {
         namespaces: &'a [String],
         selected: Option<&'a str>,
@@ -172,6 +173,7 @@ impl OutputLayout<'_> {
     fn version(self) -> &'static str {
         match self {
             Self::Flat => "weaver.generator.files/v1",
+            Self::RustAttributeIndex => "weaver.generator.rust-attribute-index/v1",
             Self::AttributeTree { .. } => "weaver.generator.attribute-tree/v1",
             Self::MetricTree { .. } => "weaver.generator.metric-tree/v1",
         }
@@ -180,7 +182,7 @@ impl OutputLayout<'_> {
     fn directory(self) -> Option<&'static str> {
         match self {
             Self::Flat => None,
-            Self::AttributeTree { .. } => Some("attributes"),
+            Self::RustAttributeIndex | Self::AttributeTree { .. } => Some("attributes"),
             Self::MetricTree { .. } => Some("metrics"),
         }
     }
@@ -204,6 +206,19 @@ fn validate(
 ) -> Result<(), DiagnosticMessages> {
     if version != Some(layout.version()) || !(1..=16).contains(&files.len()) {
         return Err(cue_error("expected one bounded v1 generated file plan"));
+    }
+    if matches!(layout, OutputLayout::RustAttributeIndex) {
+        return match files {
+            [file]
+                if file.path == "attributes/mod.rs"
+                    && (1..=65_536).contains(&file.contents.len()) =>
+            {
+                Ok(())
+            }
+            _ => Err(cue_error(
+                "expected exactly one bounded attributes/mod.rs artifact",
+            )),
+        };
     }
     let mut paths = BTreeSet::new();
     let mut bytes = 0;
@@ -236,7 +251,7 @@ fn validate(
             return Err(cue_error("invalid generated flat filename"));
         }
         let authorization = match layout {
-            OutputLayout::Flat => None,
+            OutputLayout::Flat | OutputLayout::RustAttributeIndex => None,
             OutputLayout::AttributeTree {
                 namespaces,
                 selected,
@@ -452,6 +467,30 @@ mod tests {
                 validate(version, &[file("metrics/app.md", 0), file(path, 0)], layout).is_err()
             );
         }
+    }
+
+    #[test]
+    fn rust_index_layout_grants_exactly_one_bounded_file() {
+        let layout = OutputLayout::RustAttributeIndex;
+        let version = Some("weaver.generator.rust-attribute-index/v1");
+        assert!(validate(version, &[file("attributes/mod.rs", 1)], layout).is_ok());
+        assert!(validate(version, &[file("attributes/mod.rs", 0)], layout).is_err());
+        assert!(validate(version, &[file("attributes/mod.rs", 65_537)], layout).is_err());
+        for wrong in [
+            "mod.rs",
+            "attributes/../mod.rs",
+            "attributes/extra.rs",
+            "attributes/mod.md",
+        ] {
+            assert!(validate(version, &[file(wrong, 1)], layout).is_err());
+        }
+        assert!(validate(
+            version,
+            &[file("attributes/mod.rs", 1), file("attributes/other.rs", 1)],
+            layout
+        )
+        .is_err());
+        assert!(validate_flat(version, &[file("attributes/mod.rs", 1)]).is_err());
     }
 
     #[test]

@@ -27,7 +27,21 @@ def args_for(binary, cfg, *args):
     return [binary, "--config", cfg, "serve", *args]
 
 
-def browse(root, args, use_cue, disabled_build=False, caller_view=None):
+named_selectors = {
+    "stable-counters": ("counter", "stable", ["app.alpha", "app.requests"]),
+    "stable-gauges": ("gauge", "stable", []),
+    "development-gauges": ("gauge", "development", ["app.throughput"]),
+}
+
+def metric_query(instrument, stability):
+    return (f'.registry.metrics[] | select(.stability == "{stability}" and .instrument == "{instrument}") | '
+            '{name, instrument, unit, stability, required_attributes: ((.attributes // []) | '
+            'map(select(.requirement_level == "required") | .key) | sort)}')
+
+def filter_url(filter_text):
+    return "/api/v1/registry/filter?" + urlencode({"filter": filter_text})
+
+def browse(root, args, use_cue, disabled_build=False, caller_view=None, named_oracle=None):
     # Native prints its actual listener address; pinned stock needs a concrete port.
     if use_cue:
         address = "127.0.0.1:0"
@@ -113,6 +127,8 @@ def browse(root, args, use_cue, disabled_build=False, caller_view=None):
                 {"name": "app.started", "stability": "development"},
             ]
             expected_inventory = [
+                {"name": "app.alpha", "instrument": "counter", "unit": "1",
+                 "stability": "stable", "required_attributes": []},
                 {"name": "app.duration", "instrument": "histogram", "unit": "s",
                  "stability": "stable", "required_attributes": []},
                 {"name": "app.requests", "instrument": "counter", "unit": "{request}",
@@ -145,7 +161,30 @@ def browse(root, args, use_cue, disabled_build=False, caller_view=None):
                     assert request(url + "?filter=.", expected=400, receipt=receipts) == {
                         "error": "Configured CUE views do not accept query parameters"}
                     assert request(url, expected=405, method="POST", receipt=receipts) == b""
+                    metric_payloads = {}
+                    assert named_oracle is not None
+                    for key, (_, _, expected_names) in named_selectors.items():
+                        metric_url = projection + "/" + key
+                        metric_receipts = []
+                        body = request(metric_url, raw=True, receipt=metric_receipts)
+                        assert body == named_oracle[key], (key, body, named_oracle[key])
+                        projected = json.loads(body)
+                        assert isinstance(projected, list) and len(projected) == len(expected_names)
+                        assert [row["name"] for row in projected] == expected_names
+                        assert request(metric_url + "?filter=.", expected=400, receipt=metric_receipts) == {
+                            "error": "Configured CUE views do not accept query parameters"}
+                        assert request(metric_url, expected=405, method="POST", receipt=metric_receipts) == b""
+                        assert metric_receipts == [(key, digest), (None, None), (None, None)]
+                        metric_payloads[key] = body
+                    neighboring = filter_url(metric_query(*named_selectors["development-gauges"][:2]))
+                    for path in (neighboring, jq_path):
+                        assert request(path, expected=501) == {
+                            "error": "jq filters are unavailable in CUE browse mode"}
                     caller_view.write_text("changed after startup")
+                    for key, body in metric_payloads.items():
+                        metric_receipts = []
+                        assert request(projection + "/" + key, raw=True, receipt=metric_receipts) == body
+                        assert metric_receipts == [(key, digest)]
                     assert request(url, raw=True, receipt=receipts) == payload
                     assert receipts == [(view_id, digest), (None, digest), (None, None),
                                         (None, None), (view_id, digest)]
@@ -167,6 +206,21 @@ def browse(root, args, use_cue, disabled_build=False, caller_view=None):
                     'map(select(.requirement_level == "required") | .key) | sort)}) | sort_by(.name)'
                 )})
                 assert request(jq_path + "?" + query) == expected_inventory
+                if named_oracle is not None:
+                    for name, (instrument, stability, expected_names) in named_selectors.items():
+                        exact_query = f"[{metric_query(instrument, stability)}] | sort_by(.name)"
+                        payload = request(filter_url(exact_query), raw=True)
+                        rows = json.loads(payload)
+                        assert isinstance(rows, list) and len(rows) == len(expected_names)
+                        assert [row["name"] for row in rows] == expected_names
+                        named_oracle[name] = payload
+                    unbracketed = request(
+                        filter_url(metric_query(*named_selectors["development-gauges"][:2])), raw=True)
+                    assert isinstance(json.loads(unbracketed), dict)
+                    assert named_oracle["development-gauges"] == b"[" + unbracketed + b"]"
+                    identity = request(jq_path, raw=True)
+                    assert request(filter_url("."), raw=True) == identity
+                    assert json.loads(identity)["schema_url"] == schema_url
             schema = request("/api/v1/schema/MaterializedRegistryV2")
             assert schema["title"] == "ForgeResolvedRegistry"
             return (stats, attribute, event, page, filtered, api["paths"], schema)
@@ -220,16 +274,21 @@ with tempfile.TemporaryDirectory() as directory:
     exemplar = args_for(stock, cfg, "--skip-policies", "-r", source)
     local = args_for(native, cfg, "--cue-file", fixture / "registry.cue", "--cue-file", metrics / "metrics.cue",
                      "--cue-file", publication)
-    expected = browse(root, exemplar, False)
+    named_oracle = {}
+    expected = browse(root, exemplar, False, named_oracle=named_oracle)
     if sys.argv[2:] == ["--stock-only"]:
-        print("Verified pinned stock jq output for all three named projections.")
+        print("Verified pinned stock jq projections, bracketed metric arrays, and neighboring controls.")
         sys.exit(0)
     views = root / "views.cue"
-    view_document = ('package view\nviews: "stable-events": '
-                     '{source: "event-summary", stability: "stable"}\n')
+    event_document = {'source': 'event-summary', 'stability': 'stable'}
+    view_document = "package view\nviews: " + json.dumps({
+        'stable-events': event_document,
+        **{key: {'source': 'metric-inventory', 'instrument': instrument, 'stability': stability}
+           for key, (instrument, stability, _) in named_selectors.items()},
+    }) + "\n"
     views.write_text(view_document)
     observed = browse(root, [*local, "--skip-policies", "--cue-view-file", views], True,
-                      caller_view=views)
+                      caller_view=views, named_oracle=named_oracle)
     views.write_text(view_document)
     # The generated schema reflects current Rust types (including today's
     # deprecation vocabulary), not the historical stock JSON Schema.
@@ -254,7 +313,7 @@ with tempfile.TemporaryDirectory() as directory:
         ("https://example.invalid/views.cue", "expected a local .cue serve view file"),
     ]
     invalid = root / "invalid-view.cue"
-    invalid.write_text(view_document.replace('stability: "stable"', 'stability: "stable", expression: "."'))
+    invalid.write_text('package view\nviews: invalid: ' + json.dumps({**event_document, 'expression': '.'}))
     view_inputs.append((invalid, "field not allowed"))
     remote = root / "external-import.cue"
     remote.write_text('package view\nimport "example.invalid/views"\nviews: views.config\n')
@@ -265,6 +324,18 @@ with tempfile.TemporaryDirectory() as directory:
     oversized = root / "oversized-config.cue"
     oversized.write_text("//" + "x" * (32 * 1024))
     view_inputs.append((oversized, "of at most 32 KiB"))
+    metric_view = {'source': 'metric-inventory', 'instrument': 'counter', 'stability': 'stable'}
+    for label, view in {
+        'missing-instrument': {'source': 'metric-inventory', 'stability': 'stable'},
+        'invalid-instrument': {**metric_view, 'instrument': 'not-an-instrument'},
+        'missing-stability': {'source': 'metric-inventory', 'instrument': 'counter'},
+        'invalid-stability': {**metric_view, 'stability': 'not-a-stability'},
+        'extra-field': {**metric_view, 'expression': '.'},
+        'wrong-kind-field': {**event_document, 'instrument': 'counter'},
+    }.items():
+        invalid = root / (label + '.cue')
+        invalid.write_text('package view\nviews: invalid: ' + json.dumps(view))
+        view_inputs.append((invalid, 'could not evaluate CUE serve view'))
     for view, diagnostic in view_inputs:
         refused([*local, "--skip-policies", "--bind", "127.0.0.1:0", "--cue-view-file", view], diagnostic)
     refused(args_for(native, cfg, "--skip-policies", "-r", source, "--bind", "127.0.0.1:0",
@@ -296,4 +367,5 @@ dependencyInputs: attributeProvider: {
     refused([*local, "--skip-policies", "--bind", "127.0.0.1:0", "--cue-file", dep],
             "registries without dependencies")
     print("Verified stock/CUE HTTP browse, typed stats, fixed projections, jq refusal and startup guards.")
-    print("Verified frozen caller-defined CUE event view, pre-bind refusal, and name-only HTTP retrieval.")
+    print("Verified frozen caller-defined event and 0/1/2 metric CUE arrays against exact stock HTTP, "
+          "pre-bind refusal, and name-only HTTP retrieval.")

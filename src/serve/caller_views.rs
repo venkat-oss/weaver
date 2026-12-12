@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Startup-only declarative event views for the frozen local CUE registry.
+//! Startup-only declarative event and metric views for the frozen local CUE registry.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -16,7 +16,8 @@ use weaver_common::diagnostic::DiagnosticMessages;
 
 use crate::registry::cue::{cue_error, CueRegistry};
 
-use super::types::EventSummary;
+use super::types::{EventSummary, MetricInventoryRow};
+use weaver_semconv::v2::metric::InstrumentSpec;
 
 const CONFIG_BYTES: u64 = 32 * 1024;
 const VIEW_BYTES: usize = 16 * 1024;
@@ -26,20 +27,19 @@ const RESERVED: [&str; 3] = ["schema-url", "event-summary", "metric-inventory"];
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ViewFile {
-    views: BTreeMap<String, EventView>,
+    views: BTreeMap<String, NamedView>,
 }
 
 #[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct EventView {
-    source: Source,
-    stability: Stability,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "kebab-case")]
-enum Source {
-    EventSummary,
+#[serde(tag = "source", rename_all = "kebab-case", deny_unknown_fields)]
+enum NamedView {
+    EventSummary {
+        stability: Stability,
+    },
+    MetricInventory {
+        instrument: InstrumentSpec,
+        stability: Stability,
+    },
 }
 
 #[derive(Deserialize, Serialize)]
@@ -136,7 +136,7 @@ pub(super) fn prepare(
         ),
         ("serve_caller_view_data.cue", &encoded),
     ])?;
-    let answers: BTreeMap<String, Vec<EventSummary>> = cue.export("serveCallerViewResults")?;
+    let answers: BTreeMap<String, serde_json::Value> = cue.export("serveCallerViewResults")?;
     if !answers.keys().eq(views.keys()) {
         return Err(cue_error(
             "CUE serve views differ from the configured names",
@@ -145,10 +145,25 @@ pub(super) fn prepare(
     let mut total = 0;
     let mut prepared = BTreeMap::new();
     for (name, rows) in answers {
-        if rows.len() > 50 || rows.iter().any(|row| row.name.len() > 256) {
-            return Err(cue_error("CUE serve view row limit exceeded"));
-        }
-        let bytes = serde_json::to_vec(&rows).map_err(cue_error)?;
+        let bytes = match &views[&name] {
+            NamedView::EventSummary { .. } => {
+                let rows: Vec<EventSummary> = serde_json::from_value(rows).map_err(cue_error)?;
+                encode_rows(&rows, |row| &row.name)?
+            }
+            NamedView::MetricInventory { .. } => {
+                let rows: Vec<MetricInventoryRow> =
+                    serde_json::from_value(rows).map_err(cue_error)?;
+                check_rows(&rows, |row| &row.name)?;
+                // Stock jq filters serialize projected object keys in lexical order.
+                // Keep the typed row check before converting to that wire order.
+                let ordered: Vec<BTreeMap<String, serde_json::Value>> = rows
+                    .into_iter()
+                    .map(|row| serde_json::to_value(row).and_then(serde_json::from_value))
+                    .collect::<Result<_, _>>()
+                    .map_err(cue_error)?;
+                serde_json::to_vec(&ordered).map_err(cue_error)?
+            }
+        };
         total += bytes.len();
         if bytes.len() > VIEW_BYTES || total > TOTAL_BYTES {
             return Err(cue_error("CUE serve view response byte limit exceeded"));
@@ -156,4 +171,19 @@ pub(super) fn prepare(
         let _ = prepared.insert(name, Bytes::from(bytes));
     }
     Ok(prepared)
+}
+
+fn encode_rows<T: Serialize>(
+    rows: &[T],
+    name: impl Fn(&T) -> &str,
+) -> Result<Vec<u8>, DiagnosticMessages> {
+    check_rows(rows, name)?;
+    serde_json::to_vec(rows).map_err(cue_error)
+}
+
+fn check_rows<T>(rows: &[T], name: impl Fn(&T) -> &str) -> Result<(), DiagnosticMessages> {
+    if rows.len() > 50 || rows.iter().any(|row| name(row).len() > 256) {
+        return Err(cue_error("CUE serve view row limit exceeded"));
+    }
+    Ok(())
 }

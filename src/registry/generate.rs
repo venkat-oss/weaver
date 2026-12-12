@@ -140,6 +140,7 @@ const CUE_LOCAL_SCHEMA_URL_TEXT: &str = "cue-local-schema-url-text";
 const CUE_LOCAL_FLAT_FILES: &str = "cue-local-flat-files";
 const CUE_LOCAL_ATTRIBUTE_TREE: &str = "cue-local-attribute-tree";
 const CUE_LOCAL_METRIC_TREE: &str = "cue-local-metric-tree";
+const CUE_LOCAL_RUST_ATTRIBUTE_INDEX: &str = "cue-local-rust-attribute-index";
 const CUE_LOCAL_ENTITY_IDENTITY: &str = "cue-local-entity-identity";
 
 pub(crate) fn cue_otel_event_projections() -> Vec<(&'static str, &'static str)> {
@@ -787,6 +788,40 @@ fn publish_schema_url_text(output: &Path, text: &str) -> Result<(), DiagnosticMe
     publish_single_text(output, "mode.txt", text)
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RustAttributeIndexPlan {
+    version: String,
+    files: Vec<LocalGeneratedFile>,
+}
+
+fn generate_cue_local_rust_attribute_index(
+    files: &[PathBuf],
+    output: &Path,
+) -> Result<ExitDirectives, DiagnosticMessages> {
+    flat::require_supported_if(true)?;
+    let cue = flat::snapshot_registry(
+        files,
+        None,
+        &[(
+            "rust_attribute_index.cue",
+            include_str!("../../cue-native/rust-attribute-index.cue"),
+        )],
+    )?;
+    let warnings = cue.validate()?;
+    let plan: RustAttributeIndexPlan = cue.export("rustAttributeIndexPlan")?;
+    flat::publish(
+        output,
+        Some(&plan.version),
+        &plan.files,
+        flat::OutputLayout::RustAttributeIndex,
+    )?;
+    Ok(ExitDirectives {
+        exit_code: 0,
+        warnings,
+    })
+}
+
 fn generate_cue_local_entity_identity(
     files: &[PathBuf],
     output: &Path,
@@ -1004,6 +1039,47 @@ pub(crate) fn command(
 ) -> Result<ExitDirectives, DiagnosticMessages> {
     let cmd_config = load_config(args, cfg)?;
     let config = &cmd_config.config;
+    if config.target == CUE_LOCAL_RUST_ATTRIBUTE_INDEX {
+        // A fixed artifact, never the Forge Rust target or its fallback.
+        let (Some(files), Some(output)) = (&args.cue_file, &args.output) else {
+            return Err(cue_error(
+                "cue-local-rust-attribute-index requires explicit --cue-file and an output directory",
+            ));
+        };
+        if args.target.as_deref() != Some(CUE_LOCAL_RUST_ATTRIBUTE_INDEX)
+            || args.registry.v2 != Some(true)
+            || args.policy.skip_policies != Some(true)
+            || cfg.is_some()
+            || args.templates.is_some()
+            || args.template_config.is_some()
+            || args.param.is_some()
+            || args.params.is_some()
+            || args.future
+            || weaver_common::diagnostic::is_future_mode_enabled()
+            || args.registry.follow_symlinks.is_some()
+            || args.registry.include_unreferenced.is_some()
+            || args.policy.policies.is_some()
+            || args.policy.policy_timeout.is_some()
+            || args.policy.display_policy_coverage.is_some()
+            || args.cue_policy_file.is_some()
+            || args.diagnostic.diagnostic_template.is_some()
+            || args.diagnostic.diagnostic_stdout == Some(true)
+        {
+            return Err(cue_error(
+                "cue-local-rust-attribute-index requires explicit --v2 and --skip-policies; it does not accept project config, templates, parameters, policies, or resolution overrides",
+            ));
+        }
+        guard_cue_registry(
+            files,
+            None,
+            cmd_config.registry.v2,
+            &cmd_config.policy,
+            &args.registry,
+            &args.policy,
+            cfg,
+        )?;
+        return generate_cue_local_rust_attribute_index(files, output);
+    }
     if config.target == CUE_LOCAL_ENTITY_IDENTITY {
         // This stock-shaped report is deliberately an explicit local lane,
         // never a fallback or a replacement for a matching Forge target.
@@ -1145,7 +1221,7 @@ pub(crate) fn command(
     }
     if config.cue_file.is_some() || config.cue_policy_file.is_some() {
         return Err(cue_error(
-            "CUE inputs require cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, cue-otel-event-markdown, cue-otel-entity-markdown, cue-otel-attribute-markdown, cue-otel-metric-markdown, cue-otel-signals-markdown, cue-grouped-attributes, cue-local-attributes, cue-local-conditional-markdown, cue-local-text-markdown, cue-local-schema-url-text, cue-local-flat-files, cue-local-attribute-tree, cue-local-metric-tree, or cue-local-entity-identity",
+            "CUE inputs require cue-metric-markdown, cue-registry-markdown, cue-otel-span-markdown, cue-otel-event-markdown, cue-otel-entity-markdown, cue-otel-attribute-markdown, cue-otel-metric-markdown, cue-otel-signals-markdown, cue-grouped-attributes, cue-local-attributes, cue-local-conditional-markdown, cue-local-text-markdown, cue-local-schema-url-text, cue-local-flat-files, cue-local-attribute-tree, cue-local-metric-tree, cue-local-entity-identity, or cue-local-rust-attribute-index",
         ));
     }
     if !cfg!(feature = "legacy-jinja") {
