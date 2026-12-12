@@ -1,4 +1,4 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // SPDX-License-Identifier: Apache-2.0
 
 package registry
@@ -8,7 +8,7 @@ import "list"
 #V1PreviewBodyField: #V1AuthoredEventBodyLeaf & {type: "enum" | "string" | "double"}
 
 #V1PreviewBody: {
-	#V1AuthoredEventBodyMetadata
+	#V1AuthoredEventBodyMetadata...
 	type: "map"
 	fields: [#V1PreviewBodyField, ...#V1PreviewBodyField]
 	if !list.UniqueItems([for field in fields {field.id}]) {
@@ -25,13 +25,13 @@ import "list"
 	requirement_level?: #SignalRequirement
 }
 #V1PreviewEvent: {
-	#V1PreviewEventHeader
+	#V1PreviewEventHeader...
 	type: "event"
 	body: #V1PreviewBody
 }
 #V1PreviewGenAIBodyEvent: {
 	id: string
-	#V1PreviewEventHeader
+	#V1PreviewEventHeader...
 	type!:       "event"
 	prefix?:     _|_
 	name!:      string
