@@ -34,6 +34,10 @@ import (
 	source!:    "span-sampling-keys"
 	kind!:      #SpanKind
 	stability!: "development" | "stable"
+} | {
+	source!:        "metrics-requiring-attribute"
+	attribute_key!: string & =~"^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$" & strings.MaxRunes(256)
+	stability!:     "development" | "stable"
 }
 
 _serveCallerViews: [string]: #ServeCallerView
@@ -111,6 +115,19 @@ serveCallerViewResults: close({
 				]) & list.MaxItems(32)
 				stability: span.stability
 				type:      spanType
+			},
+		] & list.MaxItems(50)
+	}
+	for name, spec in _serveCallerViews if spec.source == "metrics-requiring-attribute" {
+		(name): [
+			for row in serveBrowseSnapshot.projections.metric_inventory
+			let metric = resolvedRegistry.metrics[row.name]
+			if row.stability == spec.stability && list.Contains(row.required_attributes, spec.attribute_key) &&
+				!(#IsExcluded & {input: metric}).value {
+				instrument: row.instrument
+				name:       row.name
+				stability:  row.stability
+				unit:       row.unit
 			},
 		] & list.MaxItems(50)
 	}

@@ -82,6 +82,15 @@ requirement level. Spans without selected keys have an empty array.
 The view includes no refinements, values, or annotations. More than
 32 sampling keys on any selected span refuses startup.
 
+Use `source: "metrics-requiring-attribute"` with one literal
+`attribute_key` and one stability to find the local metrics that require
+that key across instruments. It returns `instrument`, `name`,
+`stability`, and `unit` in name order. Only unconditional required
+bindings match; recommended and conditional bindings, private
+definitions, and refinements do not. Keys use lowercase ASCII attribute
+segments separated by literal dots, at most 256 characters. An unknown
+key returns an empty array, not an error or wildcard match.
+
 Configured views are not arbitrary
 jq, and the existing jq endpoint still refuses requests in CUE serve.
 

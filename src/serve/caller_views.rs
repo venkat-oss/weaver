@@ -36,6 +36,10 @@ enum NamedView {
     EventSummary {
         stability: Stability,
     },
+    MetricsRequiringAttribute {
+        attribute_key: String,
+        stability: Stability,
+    },
     MetricInventory {
         instrument: InstrumentSpec,
         stability: Stability,
@@ -112,6 +116,16 @@ struct SpanSamplingKeysRow {
     sampling_keys: Vec<String>,
     stability: Stability,
     r#type: String,
+}
+
+// The reverse lookup discloses metric identity and type only.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct RequiredAttributeMetricRow {
+    instrument: InstrumentSpec,
+    name: String,
+    stability: Stability,
+    unit: String,
 }
 
 fn load(path: &Path) -> Result<ViewFile, DiagnosticMessages> {
@@ -256,6 +270,11 @@ pub(super) fn prepare(
                 let rows: Vec<AttributeKeyInventoryRow> =
                     serde_json::from_value(rows).map_err(cue_error)?;
                 encode_rows(&rows, |row| &row.key)?
+            }
+            NamedView::MetricsRequiringAttribute { .. } => {
+                let rows: Vec<RequiredAttributeMetricRow> =
+                    serde_json::from_value(rows).map_err(cue_error)?;
+                encode_rows(&rows, |row| &row.name)?
             }
             NamedView::MetricInventory { .. } => {
                 let rows: Vec<MetricInventoryRow> =
