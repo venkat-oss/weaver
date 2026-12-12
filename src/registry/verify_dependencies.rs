@@ -13,7 +13,10 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use weaver_common::diagnostic::{DiagnosticMessage, DiagnosticMessages};
 
-use crate::registry::cue::{cue_error, import_yaml_documents, strict_yaml_preflight, CueRegistry};
+use crate::registry::cue::{
+    cue_error, import_yaml_documents, reject_ambiguous_cue_yaml_numbers, strict_yaml_preflight,
+    CueRegistry,
+};
 use crate::{DiagnosticArgs, ExitDirectives};
 
 /// Read independently obtained package artifacts. No remote fetch or package
@@ -556,6 +559,8 @@ impl<'a> Artifacts<'a> {
         // bytes (including exact integers) as the source of witness values.
         let decoded = strict_yaml_preflight(&bytes)
             .map_err(|err| cue_error(format!("invalid YAML artifact {}: {err}", path.display())))?;
+        reject_ambiguous_cue_yaml_numbers(&bytes)
+            .map_err(|err| cue_error(format!("invalid YAML artifact {}: {err}", path.display())))?;
         if let Some(digests) = &mut self.exact_digests {
             let _ = digests.insert(name.to_owned(), format!("{:x}", Sha256::digest(&bytes)));
         }
@@ -684,6 +689,32 @@ impl<'a> Artifacts<'a> {
 #[cfg(test)]
 mod reexport_tests {
     use super::*;
+
+    #[test]
+    fn ambiguous_artifact_stops_before_staging_and_pin_record() {
+        let base = tempfile::tempdir().expect("artifact directory");
+        let stage = tempfile::tempdir().expect("staging directory");
+        let wire = b"attribute_catalog: [{examples: [-0123]}]\n";
+        fs::write(base.path().join("resolved.yaml"), wire).expect("artifact bytes");
+        let mut artifacts = Artifacts::new(base.path(), stage.path());
+        artifacts.exact_digests = Some(BTreeMap::new());
+
+        let diagnostics = artifacts
+            .load(Path::new("resolved.yaml"), "wire0")
+            .expect_err("ambiguous scalar must not reach CUE import");
+        let diagnostics = serde_json::to_string(&diagnostics).expect("serialize diagnostics");
+        assert!(diagnostics.contains("invalid YAML artifact"));
+        assert!(diagnostics.contains("ambiguous leading-zero YAML integer"));
+        assert!(artifacts.inputs.is_empty());
+        assert!(
+            artifacts
+                .exact_digests
+                .as_ref()
+                .is_some_and(BTreeMap::is_empty)
+        );
+        assert!(fs::read_dir(stage.path()).unwrap().next().is_none());
+        assert_eq!(fs::read(base.path().join("resolved.yaml")).unwrap(), wire);
+    }
 
     /// Run with pinned stock v0.29.0 in WEAVER and CUE v0.17.1 on PATH.
     /// Ordinary cargo test runs do not load CUE or stock Weaver.
