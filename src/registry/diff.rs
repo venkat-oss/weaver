@@ -11,9 +11,8 @@ use clap::Args;
 use include_dir::{include_dir, Dir};
 use log::info;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
-#[cfg(not(feature = "legacy-jinja"))]
 use std::process::Command;
 use weaver_common::diagnostic::DiagnosticMessages;
 use weaver_common::vdir::{VirtualDirectoryLoader, VirtualDirectoryPath};
@@ -93,6 +92,10 @@ pub struct RegistryDiffArgs {
     ])]
     #[config]
     cue_evolution_batch: Option<PathBuf>,
+
+    /// Opt into scoped stock Markdown rendered by CUE for a local V2 diff (stdout only).
+    #[arg(long)]
+    cue_stock_markdown: bool,
 
     /// Format used to render the schema changes. Predefined formats are: ansi, json,
     /// and markdown.
@@ -174,11 +177,11 @@ fn is_ordinary_markdown_target(args: &RegistryDiffArgs, cfg: Option<&WeaverConfi
         })
 }
 
-#[cfg(not(feature = "legacy-jinja"))]
 fn render_legacy_v2_builtin_text(
     changes: &crate::weaver::DiffV2Context<'_>,
     format: CueDiffFormat,
     output: Option<&Path>,
+    scoped_markdown: bool,
 ) -> Result<(), DiagnosticMessages> {
     let terminal = match format {
         CueDiffFormat::Ansi => "ANSI",
@@ -189,7 +192,9 @@ fn render_legacy_v2_builtin_text(
     let (name, source, expression) = format
         .text_projection()
         .expect("builtin text formats have a text projection");
-    let expression = if matches!(format, CueDiffFormat::Markdown) {
+    let expression = if scoped_markdown {
+        "diffMarkdownScopedStock"
+    } else if matches!(format, CueDiffFormat::Markdown) {
         "diffMarkdownStock"
     } else {
         expression
@@ -200,13 +205,24 @@ fn render_legacy_v2_builtin_text(
     let encoded = serde_json::to_string(changes).map_err(cue_error)?;
     fs::write(renderer.as_path(), source).map_err(cue_error)?;
     fs::write(&model, format!("package registry\ndiffJSON: {encoded}\n")).map_err(cue_error)?;
-    let rendered = Command::new("cue")
+    let mut command = Command::new("cue");
+    let _ = command
         .current_dir(stage.path())
         .env("CUE_REGISTRY", "none")
         .env("CUE_CACHE_DIR", stage.path().join("cue-cache"))
         .args(["export", "-e", expression, "--out", "text"])
         .arg(renderer)
-        .arg(model)
+        .arg(model);
+    if scoped_markdown {
+        let scope = stage.path().join("scoped_stock_markdown.cue");
+        fs::write(
+            &scope,
+            include_str!("../../cue-native/diff-stock-markdown-scope.cue"),
+        )
+        .map_err(cue_error)?;
+        let _ = command.arg(scope);
+    }
+    let rendered = command
         .output()
         .map_err(|error| cue_error(format!("could not run CUE {terminal} renderer: {error}")))?;
     if !rendered.status.success() {
@@ -214,6 +230,11 @@ fn render_legacy_v2_builtin_text(
             "CUE {terminal} renderer failed: {}",
             String::from_utf8_lossy(&rendered.stderr).trim()
         )));
+    }
+    if scoped_markdown && (!rendered.stderr.is_empty() || !rendered.stdout.ends_with(b"\n")) {
+        return Err(cue_error(
+            "scoped CUE Markdown renderer returned an incomplete report",
+        ));
     }
     let Some(directory) = output else {
         return io::stdout()
@@ -607,6 +628,56 @@ pub(crate) fn command(
 ) -> Result<ExitDirectives, DiagnosticMessages> {
     let cmd_config = load_config(args, cfg)?;
     let config = &cmd_config.config;
+    if args.cue_stock_markdown {
+        if args.registry.v2 != Some(true)
+            || args.format.as_deref() != Some("markdown")
+            || !matches!(
+                &args.registry.registry,
+                Some(VirtualDirectoryPath::LocalFolder { .. })
+            )
+            || !matches!(
+                &args.baseline_registry,
+                Some(VirtualDirectoryPath::LocalFolder { .. })
+            )
+            || weaver_common::diagnostic::is_future_mode_enabled()
+            || args.registry.follow_symlinks.is_some()
+            || args.registry.include_unreferenced.is_some()
+            || args.cue_pinned_role_evolution
+            || config.cue_file.is_some()
+            || config.cue_baseline_file.is_some()
+            || config.cue_evolution_map.is_some()
+            || config.cue_evolution_middle_file.is_some()
+            || config.cue_evolution_next_map.is_some()
+            || config.cue_evolution_direction.is_some()
+            || config.cue_evolution_record.is_some()
+            || config.cue_evolution_cohort.is_some()
+            || config.cue_evolution_batch.is_some()
+            || config.output.is_some()
+            || cfg.is_some_and(|cfg| {
+                cfg.registry.path.is_some()
+                    || cfg.registry.follow_symlinks.is_some()
+                    || cfg.registry.include_unreferenced.is_some()
+                    || cfg.resolve != Default::default()
+            })
+        {
+            return Err(cue_error(
+                "scoped CUE Markdown requires explicit local V2 registries and --format markdown, with no alternate resolution or output path",
+            ));
+        }
+        if config.templates != Path::new("diff_templates")
+            || !is_ordinary_markdown_target(args, cfg)
+        {
+            return Err(cue_error("scoped CUE Markdown refuses template overrides"));
+        }
+        match config.templates.join("markdown").symlink_metadata() {
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            _ => {
+                return Err(cue_error(
+                    "scoped CUE Markdown refuses ambient template overrides",
+                ))
+            }
+        }
+    }
     if args.cue_pinned_role_evolution {
         let Some(mapping) = config.cue_evolution_map.as_deref() else {
             return Err(cue_error(
@@ -768,14 +839,18 @@ pub(crate) fn command(
         && cmd_config.registry.v2
         && config.templates == Path::new("diff_templates")
         && !config.templates.join(&config.format).exists();
-    let native_legacy_text = builtin_v2_report
-        .then(|| CueDiffFormat::parse(&config.format))
-        .flatten()
-        .filter(|format| match format {
-            CueDiffFormat::Ansi | CueDiffFormat::AnsiStats => true,
-            CueDiffFormat::Markdown => is_ordinary_markdown_target(args, cfg),
-            CueDiffFormat::Json => false,
-        });
+    let native_legacy_text = if args.cue_stock_markdown {
+        Some(CueDiffFormat::Markdown)
+    } else {
+        builtin_v2_report
+            .then(|| CueDiffFormat::parse(&config.format))
+            .flatten()
+            .filter(|format| match format {
+                CueDiffFormat::Ansi | CueDiffFormat::AnsiStats => true,
+                CueDiffFormat::Markdown => is_ordinary_markdown_target(args, cfg),
+                CueDiffFormat::Json => false,
+            })
+    };
     let preflight_output = if cfg!(not(feature = "legacy-jinja")) && native_legacy_text.is_none() {
         Some(build_legacy_output()?)
     } else {
@@ -812,7 +887,6 @@ pub(crate) fn command(
         return Err(diag_msgs);
     }
 
-    #[cfg(not(feature = "legacy-jinja"))]
     if let Some(format) = native_legacy_text {
         let crate::weaver::DiffResult::V2(diff) = &diff else {
             let message = if matches!(format, CueDiffFormat::Markdown) {
@@ -826,6 +900,7 @@ pub(crate) fn command(
             &diff.as_template_context(),
             format,
             config.output.as_deref(),
+            args.cue_stock_markdown,
         )?;
         return Ok(ExitDirectives {
             exit_code: 0,
@@ -893,6 +968,7 @@ mod tests {
                     cue_baseline_file: None,
                     cue_evolution_map: None,
                     cue_pinned_role_evolution: false,
+                    cue_stock_markdown: false,
                     cue_evolution_middle_file: None,
                     cue_evolution_next_map: None,
                     cue_evolution_direction: None,
@@ -934,6 +1010,7 @@ mod tests {
                 cue_baseline_file: None,
                 cue_evolution_map: None,
                 cue_pinned_role_evolution: false,
+                cue_stock_markdown: false,
                 cue_evolution_middle_file: None,
                 cue_evolution_next_map: None,
                 cue_evolution_direction: None,
