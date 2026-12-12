@@ -34,13 +34,10 @@ import "list"
 	#V1PreviewEventHeader
 	type!:       "event"
 	prefix?:     _|_
-	Label=name!: string
+	name!:      string
 	extends!:    "gen_ai.common.event.attributes"
 	deprecated!: {reason!: "uncategorized", note: string & !=""}
-	body: (#V1AuthoredEventBodyTree & {depth: 1}).value
-	if id != "event.\(Label)" || body.id != Label || body.type != "map" {
-		error("V1 GenAI event identities must match the authored event name and root map")
-	}
+	body: (#V1AuthoredEventBodyTree & {depth: 1}).value & {type: "map"}
 }
 #V1PreviewGenAIHelper: {
 	type!:      "attribute_group"
@@ -96,6 +93,13 @@ v1EventBodyPreview: {
 		projection_loss: #V1PreviewBodyLoss & {event_name: typedEvent.name, pointer: "/groups/0/body"}
 	}
 	if len(authored.groups) != 1 {
+		// Check the source witness, not the recursive schema disjunction:
+		// inspecting a partial body during type evaluation can select its leaf arm.
+		for event in authored.groups if event.type == "event" {
+			if event.id != "event.\(event.name)" || event.body.id != event.name || event.body.type != "map" {
+				error("V1 GenAI event identities must match the authored event name and root map")
+			}
+		}
 		let typed = authored & #V1PreviewGenAIDocument
 
 		receipt_version: "weaver.cue/v1-event-body-preview/2"
