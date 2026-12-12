@@ -211,7 +211,7 @@ def qualify(candidate, candidate_sha, archive, root, *, namespace=False):
     require(sha(prefix / "libexec/weaver") == candidate_sha, "installed candidate bytes changed")
     receipt = json.loads((prefix / "receipt.json").read_text())
     require(receipt == {
-        "format": "weaver-linux-pair/v1", "target": f"linux/{native}", "cueVersion": "v0.17.1",
+        "format": "weaver-linux-pair/v1", "target": f"linux/{native}", "cueVersion": "v0.18.0",
         "cueArchiveSha256": sha(archive), "cueSha256": sha(prefix / "libexec/cue"),
         "weaverSha256": candidate_sha, "launcherSha256": sha(prefix / "weaver"),
     }, "installation receipt does not describe the installed artifacts")
@@ -228,7 +228,7 @@ def qualify(candidate, candidate_sha, archive, root, *, namespace=False):
             "launcher emitted unexpected package files")
     cue = moved / "libexec/cue"
     cue_version = run([cue, "version"], 0)
-    require(cue_version.stdout.splitlines()[0] == b"cue version v0.17.1", "wrong installed CUE version")
+    require(cue_version.stdout.splitlines()[0] == b"cue version v0.18.0", "wrong installed CUE version")
     resolved = json.loads(run([cue, "export", output / "resolved.yaml"], 0).stdout)
     package_values(resolved)
     if namespace:

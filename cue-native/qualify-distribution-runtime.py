@@ -12,10 +12,10 @@ import subprocess
 import tarfile
 from tempfile import TemporaryDirectory
 
-CUE_VERSION = "cue version v0.17.1"
+CUE_VERSION = "cue version v0.18.0"
 LINUX_CUE = {
-    "amd64": (62, "a39b0c97695069d95d276d99be0f5dbabb081d801bfdc9ba49b76efaf94e2369"),
-    "arm64": (183, "0d729be30d52c952ca38fc9dcb692caa09d8463fa0b64df5781312779183fbcd"),
+    "amd64": (62, "6f763cc20c42174344fbead70737714d63a50c3fa7ec71179e67974c4f9c5f81"),
+    "arm64": (183, "20b99a70821f358413318d80c956d36214aa98f61307af19130d31c3490b8451"),
 }
 SOURCE = b'''package registry
 publication: {

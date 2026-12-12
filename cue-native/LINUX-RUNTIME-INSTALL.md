@@ -1,7 +1,7 @@
 # Offline Linux runtime installation
 
 The optional installer puts a trusted CUE-capable Weaver executable and the
-official CUE v0.17.1 release in one relocatable directory. It does not build
+official CUE v0.18.0 release in one relocatable directory. It does not build
 Weaver, fetch artifacts, modify the system PATH, or change Weaver's default
 features. Use Python 3.11+ on a native Linux amd64 or arm64 host with a compatible
 Weaver binary. The destination parent must already exist and support Linux
@@ -13,7 +13,7 @@ cue-native/install-linux-runtime.py \
   --target amd64 \
   --weaver /path/to/cue-capable/weaver \
   --weaver-sha256 "$TRUSTED_BUILD_SHA256" \
-  --cue-archive /path/to/cue_v0.17.1_linux_amd64.tar.gz \
+  --cue-archive /path/to/cue_v0.18.0_linux_amd64.tar.gz \
   "$HOME/.local/weaver-cue"
 
 "$HOME/.local/weaver-cue/weaver" --version
@@ -41,7 +41,7 @@ Run the standalone qualification against the exact candidate you're shipping:
 cue-native/qualify-installed-linux-runtime.py \
   --candidate /path/to/cue-capable/weaver \
   --candidate-sha256 "$TRUSTED_BUILD_SHA256" \
-  --cue-archive /path/to/cue_v0.17.1_linux_amd64.tar.gz
+  --cue-archive /path/to/cue_v0.18.0_linux_amd64.tar.gz
 ```
 
 The check installs offline, moves the complete directory, invokes the user-facing
@@ -61,7 +61,7 @@ shipped with it. Use the matching pinned publisher CUE archive:
 cue-native/install-linux-runtime.py --stage-static-musl --target amd64 \
   --weaver build/weaver-x86_64-unknown-linux-musl \
   --weaver-sha256 "$TRUSTED_WEAVER_SHA256" --weaver-license LICENSE \
-  --cue-archive cue_v0.17.1_linux_amd64.tar.gz ./weaver-static-amd64
+  --cue-archive cue_v0.18.0_linux_amd64.tar.gz ./weaver-static-amd64
 ```
 
 The stager checks both ELF machines and rejects a program interpreter or a
@@ -79,7 +79,7 @@ dynamically linked amd64 GNU executable:
 ```sh
 cue-native/qualify-staged-static-runtime.py \
   --stock-archive weaver-x86_64-unknown-linux-musl.tar.xz \
-  --cue-archive cue_v0.17.1_linux_amd64.tar.gz --gnu-elf /usr/bin/true
+  --cue-archive cue_v0.18.0_linux_amd64.tar.gz --gnu-elf /usr/bin/true
 ```
 
 The control stages the exact stock and publisher bytes, checks licenses and

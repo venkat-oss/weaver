@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 INSTALLER = Path(__file__).resolve().with_name("install-linux-runtime.py")
-CUE = "b1e73b13d87ed1812de7626108324600f478b9b862bc926f9a360ffd01d19297"
+CUE = "602b58e9e6573f5b0523dd7584027341ce70c6d397b75cb8b50913f4c008e296"
 
 def sha(path):
     with path.open("rb") as f:

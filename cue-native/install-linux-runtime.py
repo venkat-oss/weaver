@@ -20,10 +20,10 @@ import sys
 import tarfile
 from tempfile import TemporaryDirectory
 
-CUE_RELEASE = "v0.17.1"
+CUE_RELEASE = "v0.18.0"
 TARGETS = {
-    "amd64": ("x86_64", 62, "a39b0c97695069d95d276d99be0f5dbabb081d801bfdc9ba49b76efaf94e2369"),
-    "arm64": ("aarch64", 183, "0d729be30d52c952ca38fc9dcb692caa09d8463fa0b64df5781312779183fbcd"),
+    "amd64": ("x86_64", 62, "6f763cc20c42174344fbead70737714d63a50c3fa7ec71179e67974c4f9c5f81"),
+    "arm64": ("aarch64", 183, "20b99a70821f358413318d80c956d36214aa98f61307af19130d31c3490b8451"),
 }
 LAUNCHER = b"""#!/bin/sh
 set -eu
@@ -226,7 +226,7 @@ def install(args):
 
 # Same pinned Linux amd64 publisher member checked in the Rust bound-CUE
 # runtime, not a value taken from the installed, editable receipt.
-NATIVE_STATS_CUE_SHA256 = "b1e73b13d87ed1812de7626108324600f478b9b862bc926f9a360ffd01d19297"
+NATIVE_STATS_CUE_SHA256 = "602b58e9e6573f5b0523dd7584027341ce70c6d397b75cb8b50913f4c008e296"
 
 
 def unique_receipt(pairs):
