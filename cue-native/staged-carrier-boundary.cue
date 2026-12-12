@@ -1,4 +1,4 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // SPDX-License-Identifier: Apache-2.0
 
 package registry
@@ -63,7 +63,7 @@ import "list"
 	binding: #DependencySymbolBinding & {symbol: #StagedBaseKey}
 	root_manifest_sha256: #ArtifactSHA256
 	catalogs: [#DependencyGraphURL]: #CarrierArtifact
-	cells: [URL=#DependencyGraphURL]: #StagedCarrierFact & {
+	cells: [#DependencyGraphURL]~(URL,_): #StagedCarrierFact & {
 		coordinate: {
 			package_url: URL
 			symbol:      binding.symbol
