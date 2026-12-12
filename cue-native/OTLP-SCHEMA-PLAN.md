@@ -1,7 +1,9 @@
 # Plan a bounded OTLP metric rename offline
-Use CUE 0.17.1 and two local JSON files. This command reads data only and emits
+Use CUE 0.18.0 and two local JSON files. This command reads data only and emits
 one JSON plan on stdout. It does not connect to a receiver, apply a change,
-write files, or fetch schema URLs.
+write files, or fetch schema URLs. The three standalone planner files declare
+native CUE 0.18.0 language semantics; this does not change other Weaver CUE
+commands or their language settings.
 
 ```sh
 CUE_REGISTRY=none cue export cue-native/otlp-schema-plan.cue \

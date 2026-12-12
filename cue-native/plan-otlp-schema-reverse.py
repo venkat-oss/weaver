@@ -47,7 +47,7 @@ def main():
     args.add_argument("batch",type=Path)
     args.add_argument("map",type=Path)
     args.add_argument("--protojson",action="store_true",help="use bounded canonical quoted ProtoJSON")
-    args.add_argument("--cue",default="cue",help="CUE executable (0.17.1 qualified)")
+    args.add_argument("--cue",default="cue",help="CUE executable (0.18.0 qualified)")
     opts=args.parse_args()
     try:
         batch=read_input(opts.batch,{"otlpProtoJSON" if opts.protojson else "otlpContextInput"})
