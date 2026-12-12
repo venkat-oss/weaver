@@ -7,7 +7,7 @@ use rustix::fs::{
 };
 use std::fs::File;
 use std::io::{self, Read};
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::path::Path;
 
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -20,10 +20,17 @@ fn pin_regular(path: &Path) -> io::Result<OwnedFd> {
     if path.extension().is_none_or(|ext| ext != "cue") {
         return Err(invalid("expected a local .cue model file"));
     }
+    pin_regular_at(CWD, path)
+}
+
+pub(in crate::registry::check) fn pin_regular_at(
+    dir: impl AsFd,
+    path: &Path,
+) -> io::Result<OwnedFd> {
     // O_PATH avoids opening the user path for I/O (including special files).
     // Without O_NOFOLLOW, NO_SYMLINKS also rejects a final symlink.
     let pin = openat2(
-        CWD,
+        dir,
         path,
         OFlags::PATH | OFlags::CLOEXEC,
         Mode::empty(),
@@ -36,7 +43,7 @@ fn pin_regular(path: &Path) -> io::Result<OwnedFd> {
     Ok(pin)
 }
 
-fn read_pinned(pin: OwnedFd) -> io::Result<String> {
+pub(in crate::registry::check) fn read_pinned(pin: OwnedFd) -> io::Result<String> {
     let proc_fds = openat(
         CWD,
         "/proc/self/fd",

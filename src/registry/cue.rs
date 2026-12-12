@@ -603,7 +603,10 @@ impl CueRegistry {
     }
 }
 
-fn policy_findings(findings: Vec<PolicyFinding>, provenance: &str) -> DiagnosticMessages {
+pub(super) fn policy_findings(
+    findings: Vec<PolicyFinding>,
+    provenance: &str,
+) -> DiagnosticMessages {
     DiagnosticMessages::new(
         findings
             .into_iter()

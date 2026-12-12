@@ -20,6 +20,7 @@ use weaver_macros::weaver_command;
 use weaver_semconv::registry_repo::RegistryRepo;
 
 mod fixed_profile;
+mod local_brief_policy;
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
 enum SourceArchiveFormat {
@@ -47,6 +48,10 @@ pub struct RegistryCheckArgs {
     /// Opt in to CUE check for one flat V2 event document, without policy overrides.
     #[arg(long, conflicts_with_all = ["baseline_registry", "cue_file", "cue_authoring_enum_file", "cue_authoring_policy_file", "cue_v1_directory", "cue_v1_event_body_preview", "cue_policy_file", "cue_baseline_file"])]
     cue_local_event_check: bool,
+
+    /// Use the fixed CUE metric brief rule for one pinned local Rego asset (Linux).
+    #[arg(long)]
+    cue_local_metric_brief_policy: bool,
 
     /// Check enum member collisions in one authored V2 enum-only YAML definition.
     #[arg(long, conflicts_with_all = ["registry", "baseline_registry", "cue_file", "cue_policy_file", "cue_baseline_file"])]
@@ -103,9 +108,9 @@ impl RegistryCheckArgs {
     /// Only these command branches return diagnostics without emitting any
     /// other payload. Refuse new/alternate selectors before command dispatch.
     pub(crate) fn admits_fixed_diagnostics(&self, cfg: Option<&WeaverConfig>) -> bool {
-        if self.cue_policy_profile.is_some() {
+        if self.cue_policy_profile.is_some() || self.cue_local_metric_brief_policy {
             // Separate bounded policies and presentation are not implicitly
-            // composable. Refuse named-profile effects before model intake.
+            // composable. Refuse these effects before model intake.
             return false;
         }
         let Ok(effective) = load_config(self, cfg) else {
@@ -147,6 +152,49 @@ pub(crate) fn command(
         .registry
         .v2
         .or_else(|| cfg.and_then(|cfg| cfg.registry.v2));
+    if args.cue_local_metric_brief_policy {
+        let Some(VirtualDirectoryPath::LocalFolder { path }) = &args.registry.registry else {
+            return Err(cue_error(
+                "local metric brief policy requires an explicit local registry",
+            ));
+        };
+        if args.registry.v2 != Some(true)
+            || weaver_common::diagnostic::is_future_mode_enabled()
+            || args.registry.follow_symlinks.is_some()
+            || args.registry.include_unreferenced.is_some()
+            || args.baseline_registry.is_some()
+            || args.cue_local_event_check
+            || args.cue_authoring_policy_file.is_some()
+            || args.cue_authoring_enum_file.is_some()
+            || args.cue_v1_directory
+            || args.cue_v1_event_body_preview.is_some()
+            || args.cue_policy_profile.is_some()
+            || cmd_config.config.cue_file.is_some()
+            || cmd_config.config.cue_baseline_file.is_some()
+            || cmd_config.config.cue_policy_file.is_some()
+            || args.policy.skip_policies.is_some()
+            || cmd_config.policy.skip_policies
+            || args.policy.display_policy_coverage.is_some()
+            || args.policy.policies.is_some()
+            || !cmd_config.policy.policies.is_empty()
+            || cfg.is_some_and(|c| {
+                c.policy != Default::default()
+                    || c.registry.path.is_some()
+                    || c.registry.follow_symlinks.is_some()
+                    || c.registry.include_unreferenced.is_some()
+            })
+            || unsupported_directory_options(
+                &args.policy,
+                &cmd_config.registry,
+                &cmd_config.policy,
+                &cmd_config.resolve,
+                cfg,
+            )
+        {
+            return Err(cue_error("local metric brief policy refuses alternate registry, policy, resolution, or future modes"));
+        }
+        return local_brief_policy::check(Path::new(path));
+    }
     if let Some(profile) = args.cue_policy_profile {
         // Do not let CLI precedence hide a configured alternative model,
         // policy, or a future command setting the fixed profile cannot honor.
@@ -608,6 +656,7 @@ mod tests {
                     baseline_registry: None,
                     cue_file: None,
                     cue_local_event_check: false,
+                    cue_local_metric_brief_policy: false,
                     cue_authoring_enum_file: None,
                     cue_authoring_policy_file: None,
                     cue_v1_directory: false,
@@ -650,6 +699,7 @@ mod tests {
                     baseline_registry: None,
                     cue_file: None,
                     cue_local_event_check: false,
+                    cue_local_metric_brief_policy: false,
                     cue_authoring_enum_file: None,
                     cue_authoring_policy_file: None,
                     cue_v1_directory: false,
@@ -686,6 +736,7 @@ mod tests {
                 baseline_registry: None,
                 cue_file: None,
                 cue_local_event_check: false,
+                cue_local_metric_brief_policy: false,
                 cue_authoring_enum_file: None,
                 cue_authoring_policy_file: None,
                 cue_v1_directory: false,
@@ -735,6 +786,7 @@ mod tests {
                 baseline_registry: None,
                 cue_file: None,
                 cue_local_event_check: false,
+                cue_local_metric_brief_policy: false,
                 cue_authoring_enum_file: None,
                 cue_authoring_policy_file: None,
                 cue_v1_directory: false,
@@ -788,6 +840,7 @@ mod tests {
                 baseline_registry: None,
                 cue_file: None,
                 cue_local_event_check: false,
+                cue_local_metric_brief_policy: false,
                 cue_authoring_enum_file: None,
                 cue_authoring_policy_file: None,
                 cue_v1_directory: false,
@@ -840,6 +893,7 @@ mod tests {
                 },
                 cue_file: None,
                 cue_local_event_check: false,
+                cue_local_metric_brief_policy: false,
                 cue_authoring_enum_file: None,
                 cue_authoring_policy_file: None,
                 cue_v1_directory: false,
@@ -890,6 +944,7 @@ mod tests {
                 baseline_registry: None,
                 cue_file: None,
                 cue_local_event_check: false,
+                cue_local_metric_brief_policy: false,
                 cue_authoring_enum_file: None,
                 cue_authoring_policy_file: None,
                 cue_v1_directory: false,
@@ -938,6 +993,7 @@ mod tests {
                 baseline_registry: None,
                 cue_file: None,
                     cue_local_event_check: false,
+                    cue_local_metric_brief_policy: false,
                     cue_authoring_enum_file: None,
                     cue_authoring_policy_file: None,
                     cue_v1_directory: false,

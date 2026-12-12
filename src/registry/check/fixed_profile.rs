@@ -8,7 +8,7 @@ use std::{fs, path::PathBuf};
 use weaver_common::diagnostic::DiagnosticMessages;
 
 #[cfg(target_os = "linux")]
-mod input;
+pub(super) mod input;
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
 pub(super) enum Profile {
