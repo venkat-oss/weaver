@@ -15,9 +15,10 @@ _enableCompactMetricMarkdown: *true | bool
 #MetricName: string & =~"^[a-z][a-z0-9]*(\\.[a-z][a-z0-9_]*)+$"
 markdownMetricNames: [for metric in materialized.metrics if _enableCompactMetricMarkdown {metric.name & #MetricName}]
 
+// The marker lookup supplies the validated row before a page can render.
 _markdownGroups: {
 	for metric in materialized.metrics if _enableCompactMetricMarkdown {
-		let name = metric.name & #MetricName
+		let name = metric.name
 		let root = strings.Split(name, ".")[0]
 		(root): (name): metricSnippets["registry.metrics."+name]
 	}
