@@ -1022,7 +1022,26 @@ _deprecatedLocalAttributes: [
 		destination: [for newKey, target in resolvedRegistry.attributes.local if newKey == attr.deprecated.renamed_to {target}]
 	},
 ]
-_deprecationRenameFindings: [
+_localMetricDeprecationRenameFindings: [
+	// The resolver checks existence and kind. The stock policy separately
+	// rejects an existing retired metric as a replacement. Limit this
+	// projection to base metrics authored in the same local registry.
+	if packagePolicy.deprecation_renames
+	for key, _ in registry.metrics
+	let metric = resolvedRegistry.metrics[key]
+	if metric.deprecated != _|_ if metric.deprecated.reason == "renamed"
+	let target = metric.deprecated.renamed_to
+	if registry.metrics[target] != _|_
+	if resolvedRegistry.metrics[target].deprecated != _|_ {
+		id: "deprecation_metric_renamed_to_invalid"
+		message: "Metric '\(key)' was renamed to '\(target)', but the new metric does not exist or is deprecated."
+		level: "violation"
+		context: renamed_to: target
+		signal_type: "metric"
+		signal_name: key
+	},
+]
+_legacyDeprecationRenameFindings: [
 	if packagePolicy.deprecation_renames
 	for row in _deprecatedLocalAttributes
 	if len(row.destination) == 0 || row.destination[0].deprecated != _|_ {
@@ -1084,6 +1103,50 @@ _deprecationRenameFindings: [
 		context: {attribute_key: key, member_id: member.id, renamed_to: target}
 	},
 ]
+
+// Regorus set order compares context maps first. This closed rule family
+// emits string-valued contexts only; compare sorted key/value pairs, then
+// the deterministic id and message. Preserve the existing attribute/enum
+// report order when the new local metric rule contributes nothing.
+let mixedDeprecationFindings = list.Concat([
+	_legacyDeprecationRenameFindings,
+	_localMetricDeprecationRenameFindings,
+])
+#DeprecationOrderKey: {
+	index: int
+	context: [...string]
+	id: string
+	message: string
+}
+let deprecationOrderKeys = [for i, f in mixedDeprecationFindings {
+	#DeprecationOrderKey
+	index: i
+	context: list.Concat([for key in list.SortStrings([for k, _ in f.context {k}]) {
+		[key, f.context[key] & string]
+	}])
+	id: f.id
+	message: f.message
+}]
+_deprecationRenameFindings: {
+	if len(_localMetricDeprecationRenameFindings) == 0 {
+		_legacyDeprecationRenameFindings
+	}
+	if len(_localMetricDeprecationRenameFindings) > 0 {
+		let order = list.Sort(deprecationOrderKeys, {
+			x: #DeprecationOrderKey
+			y: #DeprecationOrderKey
+			let differences = [for i, value in x.context if i < len(y.context)
+				if value != y.context[i] {value < y.context[i]}]
+			if len(differences) > 0 {less: differences[0]}
+			if len(differences) == 0 {
+				less: len(x.context) < len(y.context) ||
+					(len(x.context) == len(y.context) && (x.id < y.id ||
+						(x.id == y.id && x.message < y.message)))
+			}
+		})
+		[for key in order {mixedDeprecationFindings[key.index]}]
+	}
+}
 
 _declarativePolicyProviderChecks: [
 	for _, rule in packagePolicy.rules if rule.select.kind == "stable_metric_external_entity" {
