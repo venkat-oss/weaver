@@ -129,7 +129,14 @@ _spanLinkCatalogRows: [
 // when the same row reaches the catalog through a use-site projection.
 #CatalogKey: {
 	row: #CatalogRow
-	_fields: list.SortStrings([for field, _ in row {field}])
+	_notes: [for field, value in row if field == "note" {value}]
+	// Match stock's Option ordering when equal catalog rows differ by note.
+	// The presence tag is sort-only; it does not alter the published row.
+	_sortRow: {
+		for field, value in row if field != "note" {(field): value}
+		note: [len(_notes), _notes]
+	}
+	_fields: list.SortStrings([for field, _ in _sortRow {field}])
 	key: json.Marshal([
 		row.key,
 		for field in _fields if field == "deprecated" || field == "provenance" {
@@ -141,7 +148,7 @@ _spanLinkCatalogRows: [
 			]]
 		},
 		for field in _fields if field != "deprecated" && field != "provenance" {
-			[field, row[field]]
+			[field, _sortRow[field]]
 		},
 	])
 }

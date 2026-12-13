@@ -118,6 +118,48 @@ with tempfile.TemporaryDirectory(prefix="directory-publication-") as temporary:
         refusal(source, documented, "Failed to write output file")
     assert readme.read_text() == "Not a registry definition.\n"
 
+
+    # Preserve the catalog rows and reference indices when a binding adds a
+    # note without changing the canonical attribute key.
+    left = '''  - name: demo.alpha
+    instrument: counter
+    unit: "{request}"
+    stability: stable
+    brief: Alpha requests.
+    requirement_level: recommended
+    attributes:
+      - ref: demo.label
+        requirement_level: required
+        note: The first refinement.
+'''
+    right = left.replace("alpha", "beta").replace("Alpha", "Beta").replace("first", "second")
+    definitions_with_notes = '''file_format: definition/2
+attributes:
+  - key: demo.label
+    type: string
+    stability: stable
+    brief: The label.
+metrics:
+'''
+    witnesses = []
+    for label, bindings in (("forward", left + right), ("reversed", right + left)):
+        source = work / f"note-catalog-{label}"
+        source.mkdir()
+        (source / "manifest.yaml").write_text(manifest + "stability: stable\n")
+        (source / "model.yaml").write_text(definitions_with_notes + bindings)
+        expected, actual = work / f"{label}-stock", work / f"{label}-candidate"
+        stock_result = invoke(stock, source, expected)
+        actual_result = invoke(candidate, source, actual)
+        assert stock_result.returncode == actual_result.returncode == 0, (stock_result, actual_result)
+        assert inspect(actual) == inspect(expected), (inspect(actual), inspect(expected))
+        _, resolved = inspect(actual)
+        assert [row.get("note") for row in resolved["attribute_catalog"]] == [
+            None, "The first refinement.", "The second refinement."]
+        assert [(m["name"], m["attributes"][0]["base"]) for m in resolved["registry"]["metrics"]] == [
+            ("demo.alpha", 1), ("demo.beta", 2)]
+        witnesses.append(resolved)
+    assert witnesses[0] == witnesses[1]
+
     # A separately authored stock consumer resolves the CUE package by owner.
     consumer = work / "consumer"
     consumer.mkdir()
