@@ -16,6 +16,7 @@ use weaver_semconv::registry_repo::RegistryRepo;
 use weaver_semconv::v2::manifest::{PublicationRegistryManifest, RegistryManifest};
 
 use crate::registry::cue::{cue_error, guard_cue_registry_with_finding_filters, CueRegistry};
+use crate::registry::cue_directory_check::unsupported_local_options;
 use crate::registry::verify_dependencies::{
     staged_public_group_reexport_request, staged_publication_snapshot, StagedPublicationKind,
 };
@@ -252,19 +253,13 @@ pub(crate) fn command(
         return Err(Error::PackagingRequiresV2.into());
     }
 
-    let unsupported_local_options = || {
-        cmd_config.registry.follow_symlinks
-            || cmd_config.registry.include_unreferenced
-            || cmd_config.policy.display_policy_coverage
-            || args.policy.policy_timeout.is_some()
-            || !cmd_config.policy.finding_filters.is_empty()
-            || !cmd_config.resolve.schema_url_overrides.is_empty()
-            || cfg.is_some_and(|cfg| {
-                cfg.policy.paths.is_some()
-                    || cfg.policy.timeout.is_some()
-                    || cfg.policy.finding_filters.is_some()
-            })
-    };
+    let unsupported_options = unsupported_local_options(
+        &args.policy,
+        &cmd_config.registry,
+        &cmd_config.policy,
+        &cmd_config.resolve,
+        cfg,
+    );
     if let Some(request) = &args.staged_group_reexport_request {
         if !cmd_config.policy.skip_policies
             || args.registry.registry.is_some()
@@ -277,7 +272,7 @@ pub(crate) fn command(
             || cmd_config.config.staged_span_request.is_some()
             || cmd_config.config.staged_paired_request.is_some()
             || cmd_config.config.staged_base_selectors_request.is_some()
-            || unsupported_local_options()
+            || unsupported_options
         {
             return Err(cue_error(
                 "staged group re-export requires policy skipping and no other source, registry, resolution, or policy options",
@@ -302,7 +297,7 @@ pub(crate) fn command(
             || cmd_config.config.staged_span_request.is_some()
             || cmd_config.config.staged_paired_request.is_some()
             || cmd_config.config.staged_base_selectors_request.is_some()
-            || unsupported_local_options()
+            || unsupported_options
         {
             return Err(cue_error(
                 "CUE V1 directory publication requires policy skipping and no other source, registry, resolution, or policy options",
@@ -367,7 +362,7 @@ pub(crate) fn command(
             || (policy.is_some() == cmd_config.policy.skip_policies)
             || args.policy.policies.is_some()
             || !cmd_config.policy.policies.is_empty()
-            || unsupported_local_options()
+            || unsupported_options
         {
             return Err(cue_error(
                 "staged publication requires --skip-policies, or an explicit --cue-policy-file for a staged metric, span, or pair (not both); other registry, resolution, and policy inputs are unsupported",
@@ -405,7 +400,7 @@ pub(crate) fn command(
     #[cfg(not(feature = "legacy-rego"))]
     if !cmd_config.policy.skip_policies && cmd_config.policy.policies.is_empty() {
         if let VirtualDirectoryPath::LocalFolder { path } = &cmd_config.registry.registry {
-            if unsupported_local_options() {
+            if unsupported_options {
                 return Err(cue_error(
                     "local V2 directory package does not accept these registry, resolution, or policy options",
                 ));

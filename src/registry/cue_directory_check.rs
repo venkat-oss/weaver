@@ -7,11 +7,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use super::PolicyArgs;
 use crate::registry::cue::{
     cue_error, import_yaml_documents_with, reject_ambiguous_cue_yaml_numbers, strict_yaml_preflight,
     CueExecutable, CueRegistry,
 };
 use weaver_common::diagnostic::DiagnosticMessages;
+use weaver_config::WeaverConfig;
 use weaver_semconv::v2::manifest::DEFINITION_MANIFEST_FILE_FORMAT;
 
 pub(in crate::registry) mod diagnostic_pilot;
@@ -23,6 +25,26 @@ const DIRECTORY_MANIFEST: (&str, &str) = (
     "directory_manifest.cue",
     include_str!("../../cue-native/directory-manifest.cue"),
 );
+
+/// Whether effective host options are outside the local CUE adapter's scope.
+pub(super) fn unsupported_local_options(policy_args: &PolicyArgs,
+    registry: &weaver_config::EffectiveRegistryConfig,
+    policy: &weaver_config::EffectivePolicyConfig,
+    resolve: &weaver_config::EffectiveResolveConfig,
+    cfg: Option<&WeaverConfig>,
+) -> bool {
+    registry.follow_symlinks
+        || registry.include_unreferenced
+        || policy.display_policy_coverage
+        || policy_args.policy_timeout.is_some()
+        || !policy.finding_filters.is_empty()
+        || !resolve.schema_url_overrides.is_empty()
+        || cfg.is_some_and(|cfg| {
+            cfg.policy.paths.is_some()
+                || cfg.policy.timeout.is_some()
+                || cfg.policy.finding_filters.is_some()
+        })
+}
 
 /// Consume a flat directory in which every entry is accounted for. Never open
 /// a registry archive, use an external resolver, or fall back to Rego here.

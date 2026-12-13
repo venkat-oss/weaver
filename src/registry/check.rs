@@ -6,6 +6,7 @@ use crate::registry::cue::{
     check_authored_enum, cue_error, guard_cue_registry, guard_cue_registry_with_finding_filters,
     CueRegistry,
 };
+use crate::registry::cue_directory_check::unsupported_local_options;
 use crate::registry::{load_config, PolicyArgs, RegistryArgs};
 use crate::weaver::WeaverEngine;
 use crate::{DiagnosticArgs, ExitDirectives};
@@ -152,6 +153,13 @@ pub(crate) fn command(
         .registry
         .v2
         .or_else(|| cfg.and_then(|cfg| cfg.registry.v2));
+    let unsupported_options = unsupported_local_options(
+        &args.policy,
+        &cmd_config.registry,
+        &cmd_config.policy,
+        &cmd_config.resolve,
+        cfg,
+    );
     if args.cue_local_metric_brief_policy {
         let Some(VirtualDirectoryPath::LocalFolder { path }) = &args.registry.registry else {
             return Err(cue_error(
@@ -183,13 +191,7 @@ pub(crate) fn command(
                     || c.registry.follow_symlinks.is_some()
                     || c.registry.include_unreferenced.is_some()
             })
-            || unsupported_directory_options(
-                &args.policy,
-                &cmd_config.registry,
-                &cmd_config.policy,
-                &cmd_config.resolve,
-                cfg,
-            )
+            || unsupported_options
         {
             return Err(cue_error("local metric brief policy refuses alternate registry, policy, resolution, or future modes"));
         }
@@ -223,13 +225,7 @@ pub(crate) fn command(
                     || cfg.registry.follow_symlinks.is_some()
                     || cfg.registry.include_unreferenced.is_some()
             })
-            || unsupported_directory_options(
-                &args.policy,
-                &cmd_config.registry,
-                &cmd_config.policy,
-                &cmd_config.resolve,
-                cfg,
-            )
+            || unsupported_options
         {
             return Err(cue_error(
                 "named CUE policy profile requires explicit --v2, one local CUE model, and no baseline, policy, resolution, or future-mode overrides",
@@ -271,13 +267,7 @@ pub(crate) fn command(
             || cfg.is_some_and(|cfg| {
                 cfg.policy.skip.is_some() || cfg.policy.display_policy_coverage.is_some()
             })
-            || unsupported_directory_options(
-                &args.policy,
-                &cmd_config.registry,
-                &cmd_config.policy,
-                &cmd_config.resolve,
-                cfg,
-            )
+            || unsupported_options
         {
             return Err(cue_error(
                 "CUE local event check requires explicit --v2 and no baseline, resolution, or policy overrides",
@@ -299,13 +289,7 @@ pub(crate) fn command(
             || cmd_config.policy.skip_policies
             || args.policy.policies.is_some()
             || !cmd_config.policy.policies.is_empty()
-            || unsupported_directory_options(
-                &args.policy,
-                &cmd_config.registry,
-                &cmd_config.policy,
-                &cmd_config.resolve,
-                cfg,
-            )
+            || unsupported_options
         {
             return Err(cue_error(
                 "CUE event body preview does not accept registry, resolution, or policy options",
@@ -328,13 +312,7 @@ pub(crate) fn command(
             || cmd_config.registry.v2
             || args.policy.policies.is_some()
             || !cmd_config.policy.policies.is_empty()
-            || unsupported_directory_options(
-                &args.policy,
-                &cmd_config.registry,
-                &cmd_config.policy,
-                &cmd_config.resolve,
-                cfg,
-            )
+            || unsupported_options
         {
             return Err(cue_error(
                 "CUE V1 directory check requires policy skipping and no other registry, resolution, or policy options",
@@ -371,13 +349,7 @@ pub(crate) fn command(
             || explicitly_requested_v2 == Some(false)
             || args.policy.policies.is_some()
             || !cmd_config.policy.policies.is_empty()
-            || unsupported_directory_options(
-                &args.policy,
-                &cmd_config.registry,
-                &cmd_config.policy,
-                &cmd_config.resolve,
-                cfg,
-            )
+            || unsupported_options
         {
             return Err(cue_error(
                 "CUE authoring policy does not accept these registry, resolution, or policy options",
@@ -471,13 +443,7 @@ pub(crate) fn command(
         if !weaver_checker::REGO_AVAILABLE {
             if let LocalFolder { path } = &cmd_config.registry.registry {
                 if explicitly_requested_v2 == Some(false)
-                    || unsupported_directory_options(
-                        &args.policy,
-                        &cmd_config.registry,
-                        &cmd_config.policy,
-                        &cmd_config.resolve,
-                        cfg,
-                    )
+                    || unsupported_options
                 {
                     return Err(cue_error(
                         "local V2 directory check does not accept these registry, resolution, or policy options",
@@ -528,26 +494,6 @@ pub(crate) fn command(
         exit_code: 0,
         warnings: None,
     })
-}
-
-fn unsupported_directory_options(
-    policy_args: &PolicyArgs,
-    registry: &weaver_config::EffectiveRegistryConfig,
-    policy: &weaver_config::EffectivePolicyConfig,
-    resolve: &weaver_config::EffectiveResolveConfig,
-    cfg: Option<&WeaverConfig>,
-) -> bool {
-    registry.follow_symlinks
-        || registry.include_unreferenced
-        || policy.display_policy_coverage
-        || policy_args.policy_timeout.is_some()
-        || !policy.finding_filters.is_empty()
-        || !resolve.schema_url_overrides.is_empty()
-        || cfg.is_some_and(|cfg| {
-            cfg.policy.paths.is_some()
-                || cfg.policy.timeout.is_some()
-                || cfg.policy.finding_filters.is_some()
-        })
 }
 
 #[cfg(test)]
