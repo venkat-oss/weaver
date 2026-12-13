@@ -130,18 +130,20 @@ _spanLinkCatalogRows: [
 // Catalog identity is independent of the CUE declaration order, including
 // when the same row reaches the catalog through a use-site projection.
 #CatalogKey: {
-	row:    #CatalogRow
-	_notes: [for field, value in row if field == "note" {value}]
+	row: #CatalogRow
+	// Freeze the sort-only value so field lookups do not replay use-site overlays.
+	let concrete = json.Unmarshal(json.Marshal(row))
+	_notes: [for field, value in concrete if field == "note" {value}]
 	// Match stock's Option ordering when equal catalog rows differ by note.
 	// The presence tag is sort-only; it does not alter the published row.
-	_stringType: (row.type & "string") != _|_
+	_stringType: (concrete.type & "string") != _|_
 	_sortRow: {
-		for field, value in row if field != "note" && (!_stringType || field != "examples") {
+		for field, value in concrete if field != "note" && (!_stringType || field != "examples") {
 			(field): value
 		}
 		note: [len(_notes), _notes]
 		if _stringType {
-			let authoredExamples = [for field, value in row if field == "examples" {value}]
+			let authoredExamples = [for field, value in concrete if field == "examples" {value}]
 			if len(authoredExamples) == 0 {
 				examples: [0]
 			}
@@ -162,9 +164,9 @@ _spanLinkCatalogRows: [
 	}
 	_fields: list.SortStrings([for field, _ in _sortRow {field}])
 	key: json.Marshal([
-		row.key,
+		concrete.key,
 		for field in _fields if field == "deprecated" || field == "provenance" {
-			let item = row[field]
+			let item = concrete[field]
 			[field, [
 				for nested in list.SortStrings([for name, _ in item {name}]) {
 					[nested, item[nested]]
