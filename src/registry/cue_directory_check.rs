@@ -152,7 +152,11 @@ fn snapshot_local_impl(
         models,
         manifest,
         policy,
-    } = scan(path, require_manifest)?;
+    } = scan(
+        path,
+        require_manifest,
+        matches!(purpose, LocalV2Purpose::Existing(None)) && authoring_policy.is_none(),
+    )?;
     if let Some(consumer) = purpose.sidecar_denial().filter(|_| policy.is_some()) {
         return Err(cue_error(format!(
             "{consumer} does not accept a registry-policy.cue sidecar",
@@ -267,7 +271,7 @@ pub(super) fn snapshot_local_v1(
     } = if recursive {
         tree::scan(path)?
     } else {
-        scan(path, false)?
+        scan(path, false, false)?
     };
     require_models(&models, "V1")?;
     match intent {
@@ -368,7 +372,11 @@ struct LocalDirectory {
     policy: Option<PathBuf>,
 }
 
-fn scan(path: &Path, require_manifest: bool) -> Result<LocalDirectory, DiagnosticMessages> {
+fn scan(
+    path: &Path,
+    require_manifest: bool,
+    allow_readme: bool,
+) -> Result<LocalDirectory, DiagnosticMessages> {
     let mut models = Vec::new();
     let mut manifest = None;
     let mut policy = None;
@@ -391,6 +399,8 @@ fn scan(path: &Path, require_manifest: bool) -> Result<LocalDirectory, Diagnosti
             )));
         }
         let slot = match filename.to_str() {
+            // The regular-file guard above still rejects links and directories.
+            Some("README.md") if allow_readme => continue,
             Some(SOURCE_POLICY) => &mut policy,
             Some("manifest.yaml" | "manifest.yml") => &mut manifest,
             Some(name) if name.ends_with(".rego") => {

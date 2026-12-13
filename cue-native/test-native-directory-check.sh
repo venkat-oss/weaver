@@ -97,6 +97,13 @@ with tempfile.TemporaryDirectory(prefix="native-directory-policy-") as td:
         assert "does not accept these registry" in json.loads(refused.stdout)[0]["diagnostic"]["message"], refused
         assert not any(line in refused.stderr.decode().splitlines() for line in start), refused
 
+    readme = plain / "README.md"
+    readme.write_text("Not a registry definition.\n")
+    for binary in (stock, candidate):
+        documented = run(binary, plain)
+        assert documented.returncode == 0 and documented.stderr == expected.stderr, documented
+    readme.unlink()
+
     # Split untouched declarations across two files. The second file owns the
     # references to attributes in the first, so per-file validation is wrong.
     header = b"file_format: definition/2\n"
@@ -175,11 +182,14 @@ with tempfile.TemporaryDirectory(prefix="native-directory-policy-") as td:
     out = run(candidate, multi)
     assert out.returncode == 1 and out.stderr
     extra = make("extra")
-    (extra / "README.md").write_text("irrelevant")
+    (extra / "notes.md").write_text("unrecognized side file")
     expect_error(run(candidate, extra), "unsupported local directory check entry")
     symlink = make("symlink")
     (symlink / "extra.yaml").symlink_to(plain / "test.yaml")
     expect_error(run(candidate, symlink), "requires regular files")
+    readme_link = make("readme-link")
+    (readme_link / "README.md").symlink_to(plain / "test.yaml")
+    expect_error(run(candidate, readme_link), "requires regular files")
     duplicate_model = make("multi-file-duplicate")
     (duplicate_model / "also.yml").write_bytes(model)
     # Equal declarations still collide by identity before map materialization.

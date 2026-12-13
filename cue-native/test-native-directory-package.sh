@@ -97,6 +97,27 @@ with tempfile.TemporaryDirectory(prefix="directory-publication-") as temporary:
             assert reported == warnings
             refusal(source, actual, "Failed to write output file")
 
+    source = create("readme", "stable")
+    pristine = work / "pristine"
+    documented = work / "documented"
+    plain_result = invoke(candidate, source, pristine)
+    assert plain_result.returncode == 0, plain_result
+    readme = source / "README.md"
+    readme.write_text("Not a registry definition.\n")
+    with_readme = invoke(candidate, source, documented)
+    assert with_readme.returncode == 0, with_readme
+    assert sorted(json.loads(plain_result.stderr), key=warning_key) == sorted(
+        json.loads(with_readme.stderr), key=warning_key)
+    assert all((pristine / name).read_bytes() == (documented / name).read_bytes()
+               for name in ("manifest.yaml", "resolved.yaml"))
+    stock_documented = work / "stock-documented"
+    stock_result = invoke(stock, source, stock_documented)
+    assert stock_result.returncode == 0, stock_result
+    assert inspect(stock_documented) == inspect(documented)
+    if engine_free:
+        refusal(source, documented, "Failed to write output file")
+    assert readme.read_text() == "Not a registry definition.\n"
+
     # A separately authored stock consumer resolves the CUE package by owner.
     consumer = work / "consumer"
     consumer.mkdir()
@@ -191,8 +212,11 @@ with tempfile.TemporaryDirectory(prefix="directory-publication-") as temporary:
     refusal(plain, output, "at most one manifest")
     (plain / "manifest.yml").unlink()
 
-    (plain / "README.md").write_text("unaudited")
+    (plain / "notes.md").write_text("unaudited")
     refusal(plain, output, "unsupported local directory")
+    (plain / "notes.md").unlink()
+    (plain / "README.md").symlink_to(plain / "z-attributes.yaml")
+    refusal(plain, output, "requires regular files")
     (plain / "README.md").unlink()
     (plain / "alias.yaml").symlink_to(plain / "z-attributes.yaml")
     refusal(plain, output, "requires regular files")
