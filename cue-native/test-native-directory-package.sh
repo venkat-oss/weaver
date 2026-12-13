@@ -160,6 +160,29 @@ metrics:
         witnesses.append(resolved)
     assert witnesses[0] == witnesses[1]
 
+    # Absent string examples precede scalar examples; compare raw UTF-8, not
+    # their JSON escape sequences. Preserve wire values and the reference index.
+    alpha = left.replace("note: The first refinement.", 'examples: "Z"')
+    beta = right.replace("note: The second refinement.", r'examples: "\na"')
+    gamma = beta.replace("beta", "gamma").replace("Beta", "Gamma").replace(
+        r'examples: "\na"', 'examples: ["Z"]')
+    delta = alpha.replace("alpha", "delta").replace("Alpha", "Delta").replace('"Z"', '"é"')
+    authored_examples = (alpha, beta, gamma, delta)
+    for order, bindings in (("forward", authored_examples), ("reversed", reversed(authored_examples))):
+        source = work / f"example-catalog-{order}"
+        source.mkdir()
+        (source / "manifest.yaml").write_text(manifest + "stability: stable\n")
+        (source / "model.yaml").write_text(definitions_with_notes + "".join(bindings))
+        expected, actual = work / f"examples-{order}-stock", work / f"examples-{order}-candidate"
+        stock_result = invoke(stock, source, expected)
+        actual_result = invoke(candidate, source, actual)
+        assert stock_result.returncode == actual_result.returncode == 0, (stock_result, actual_result)
+        assert inspect(actual) == inspect(expected), (inspect(actual), inspect(expected))
+        _, resolved = inspect(actual)
+        assert [row.get("examples") for row in resolved["attribute_catalog"]] == [None, "\na", "Z", "é", ["Z"]]
+        assert [(m["name"], m["attributes"][0]["base"]) for m in resolved["registry"]["metrics"]] == [
+            ("demo.alpha", 2), ("demo.beta", 1), ("demo.delta", 3), ("demo.gamma", 4)]
+
     # A separately authored stock consumer resolves the CUE package by owner.
     consumer = work / "consumer"
     consumer.mkdir()

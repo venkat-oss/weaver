@@ -4,6 +4,7 @@
 package registry
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"encoding/yaml"
 	"list"
@@ -15,7 +16,7 @@ publication: stability: #V2SignalStability
 
 _resolvedRegistryURI: *"resolved.yaml" | (string & !="")
 
-_dependencyIndices: {for i, url in resolvedRegistry.dependencies.closure {(url): i}}
+_dependencyIndices:  {for i, url in resolvedRegistry.dependencies.closure {(url): i}}
 _distinctDependency: false & list.Contains(resolvedRegistry.dependencies.closure, resolvedRegistry.publication.schema_url)
 
 _manifest: {
@@ -33,7 +34,7 @@ _manifest: {
 
 #CatalogRow: {
 	#ResolvedAttributeDefinition
-	key: string
+	key:         string
 	provenance?: {source: int & >=0}
 }
 
@@ -44,7 +45,7 @@ _baseRows: {
 }
 #BoundCatalogRow: {
 	attributeKey: string
-	bound: {...}
+	bound:        {...}
 	value: #CatalogRow & {
 		key: attributeKey
 		for field, val in bound if !list.Contains(["key", "requirement_level", "sampling_relevant", "provenance"], field) {
@@ -88,18 +89,18 @@ _metricRefinementSignals: {
 	for id, ref in _publicationMetricRefinements {(id): ref.resolved}
 }
 _metricRefinementUseRows: (#SignalCatalogRows & {signals: _metricRefinementSignals}).rows
-_useRows: (#SignalCatalogRows & {signals: resolvedRegistry.metrics}).rows
+_useRows:                 (#SignalCatalogRows & {signals: resolvedRegistry.metrics}).rows
 // Concrete span rows and refinements are reused by catalog expansion and
 // by wire signals; do not replay the evaluator's group overlays per index.
-_publicationSpans: json.Unmarshal(json.Marshal(resolvedRegistry.spans))
-_spanUseRows: (#SignalCatalogRows & {signals: _publicationSpans}).rows
-_publicationSpanRefinements: json.Unmarshal(json.Marshal(resolvedRegistry.refinements.spans))
-_spanRefinementSignals: {for id, ref in _publicationSpanRefinements {(id): ref.resolved}}
-_spanRefinementUseRows: (#SignalCatalogRows & {signals: _spanRefinementSignals}).rows
-_eventUseRows: (#SignalCatalogRows & {signals: resolvedRegistry.events}).rows
+_publicationSpans:            json.Unmarshal(json.Marshal(resolvedRegistry.spans))
+_spanUseRows:                 (#SignalCatalogRows & {signals: _publicationSpans}).rows
+_publicationSpanRefinements:  json.Unmarshal(json.Marshal(resolvedRegistry.refinements.spans))
+_spanRefinementSignals:       {for id, ref in _publicationSpanRefinements {(id): ref.resolved}}
+_spanRefinementUseRows:       (#SignalCatalogRows & {signals: _spanRefinementSignals}).rows
+_eventUseRows:                (#SignalCatalogRows & {signals: resolvedRegistry.events}).rows
 _publicationEventRefinements: json.Unmarshal(json.Marshal(resolvedRegistry.refinements.events))
-_eventRefinementSignals: {for id, ref in _publicationEventRefinements {(id): ref.resolved}}
-_eventRefinementUseRows: (#SignalCatalogRows & {signals: _eventRefinementSignals}).rows
+_eventRefinementSignals:      {for id, ref in _publicationEventRefinements {(id): ref.resolved}}
+_eventRefinementUseRows:      (#SignalCatalogRows & {signals: _eventRefinementSignals}).rows
 _entityDescriptionInputs: {
 	for id, entity in resolvedRegistry.entities {(id): attributes: entity.description}
 }
@@ -128,13 +129,32 @@ _spanLinkCatalogRows: [
 // Catalog identity is independent of the CUE declaration order, including
 // when the same row reaches the catalog through a use-site projection.
 #CatalogKey: {
-	row: #CatalogRow
+	row:    #CatalogRow
 	_notes: [for field, value in row if field == "note" {value}]
 	// Match stock's Option ordering when equal catalog rows differ by note.
 	// The presence tag is sort-only; it does not alter the published row.
+	_stringType: (row.type & "string") != _|_
 	_sortRow: {
-		for field, value in row if field != "note" {(field): value}
+		for field, value in row if field != "note" && (!_stringType || field != "examples") {
+			(field): value
+		}
 		note: [len(_notes), _notes]
+		if _stringType {
+			let authoredExamples = [for field, value in row if field == "examples" {value}]
+			if len(authoredExamples) == 0 {
+				examples: [0]
+			}
+			for value in authoredExamples {
+				// Hex preserves UTF-8 order without JSON string escaping.
+				// Scalar string examples precede arrays in stock's Examples enum.
+				if (value & string) != _|_ {
+					examples: [1, hex.Encode(value)]
+				}
+				if (value & string) == _|_ {
+					examples: [2, value]
+				}
+			}
+		}
 	}
 	_fields: list.SortStrings([for field, _ in _sortRow {field}])
 	key: json.Marshal([
@@ -164,9 +184,9 @@ _entries: {
 	}
 }
 _catalogKeys: list.SortStrings([for k, _ in _entries {k}])
-_index: {for i, k in _catalogKeys {(k): i}}
-_baseKeys: list.SortStrings([for k, _ in _baseRows {k}])
-_metricKeys: list.SortStrings([for k, _ in resolvedRegistry.metrics {k}])
+_index:       {for i, k in _catalogKeys {(k): i}}
+_baseKeys:    list.SortStrings([for k, _ in _baseRows {k}])
+_metricKeys:  list.SortStrings([for k, _ in resolvedRegistry.metrics {k}])
 // Materialization carries schema URLs; protobuf/YAML catalogs index their
 // own dependency list. Translate here, not when matching an entity name.
 #WireAssociation: {
@@ -242,11 +262,11 @@ _metricRefinementWire: {
 }
 
 #SpanWireProjection: {
-	input: #ResolvedSpan
+	input:       #ResolvedSpan
 	requirement: {requirement_level?: #SignalRequirement}
-	rows: {...}
-	owner?: #SchemaURL
-	ordering: *list.SortStrings([for key, _ in input.attributes {key}]) | ([...string] & list.UniqueItems())
+	rows:        {...}
+	owner?:      #SchemaURL
+	ordering:    *list.SortStrings([for key, _ in input.attributes {key}]) | ([...string] & list.UniqueItems())
 	let sorted = list.SortStrings([for key, _ in input.attributes {key}])
 	if ordering != _|_ {
 		if list.SortStrings(ordering) != sorted {error("span wire order differs from canonical bindings")}
@@ -319,9 +339,9 @@ _spanRefinementWire: {
 }
 
 #EventWireProjection: {
-	input: #ResolvedEvent
+	input:       #ResolvedEvent
 	requirement: {requirement_level?: #SignalRequirement}
-	rows: {...}
+	rows:        {...}
 	value: {
 		for k, v in input if !list.Contains(["attributes", "requirement_level", "entity_associations", "provenance"], k) {(k): v}
 		for k, origin in input if k == "provenance" {provenance: source: _dependencyIndices[origin.source]}
@@ -364,9 +384,9 @@ _eventRefinementWire: {
 	}
 }
 #EntityWireProjection: {
-	input: #ResolvedEntity
+	input:       #ResolvedEntity
 	requirement: {requirement_level?: #SignalRequirement}
-	rows: {...}
+	rows:        {...}
 	value: {
 		for k, v in input if !list.Contains(["identity", "description", "requirement_level"], k) {(k): v}
 		for k, v in requirement if k == "requirement_level" {(k): v}
@@ -456,15 +476,15 @@ publicationArtifacts: {
 					]
 				},
 			]
-			spans: _resolvedSpans
-			metrics: [for metric in _resolvedMetrics {metric & #StockMetricConfigWire}]
+			spans:    _resolvedSpans
+			metrics:  [for metric in _resolvedMetrics {metric & #StockMetricConfigWire}]
 			events:   _resolvedEvents
 			entities: _resolvedEntities
 		}
 		refinements: {
-			spans: [for id in list.SortStrings([for id, _ in _spanRefinementWire {id}]) {_spanRefinementWire[id]}]
-			metrics: [for id in list.SortStrings([for id, _ in _metricRefinementWire {id}]) {_metricRefinementWire[id] & #StockMetricConfigWire}]
-			events: [for id in list.SortStrings([for id, _ in _eventRefinementWire {id}]) {_eventRefinementWire[id]}]
+			spans:    [for id in list.SortStrings([for id, _ in _spanRefinementWire {id}]) {_spanRefinementWire[id]}]
+			metrics:  [for id in list.SortStrings([for id, _ in _metricRefinementWire {id}]) {_metricRefinementWire[id] & #StockMetricConfigWire}]
+			events:   [for id in list.SortStrings([for id, _ in _eventRefinementWire {id}]) {_eventRefinementWire[id]}]
 			entities: [for id in list.SortStrings([for id, _ in _entityRefinementWire {id}]) {_entityRefinementWire[id]}]
 		}
 	}
