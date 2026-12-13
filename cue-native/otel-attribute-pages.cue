@@ -39,6 +39,8 @@ otelAttributeMarkdown: {
 	let source = input
 	let keyID = key
 	let anchor = (#AttributeAnchor & {key: keyID}).id
+	anchorIDs: list.Concat([[anchor], enumAnchors])
+	enumAnchors: [...string]
 	let badge = _otelSpanBadges[source.stability]
 	let description = (#OtelTableCell & {input: source.brief}).text
 	let displayKey = (#OtelAttributeDisplay & {key: keyID, type: source.type}).keyLabel
@@ -79,17 +81,20 @@ otelAttributeMarkdown: {
 		if fallbackOnly {
 			exampleText: shown + " "
 			enumTable:   ""
+			enumAnchors: []
 		}
 		if !fallbackOnly {
 			let table = #OtelDocumentedEnum & {key: keyID, members: active}
 			exampleText: shown + " [(see more)](#\(table.id)) "
 			enumTable:   table.text
+			enumAnchors: [table.id]
 		}
 	}
 	if !isEnum {
 		displayType: (#OtelAttributeDisplay & {key: keyID, type: source.type}).typeLabel &
 			("string" | "int" | "boolean" | "string[]")
 		enumTable: ""
+		enumAnchors: []
 		exampleText: strings.Join([for raw in examples {
 			let rendered = {
 				if displayType == "string[]" && (raw & [...string]) != _|_ {
@@ -134,14 +139,40 @@ otelAttributeMarkdown: {
 		#OtelAttributeDocRow & {key: row.key, input: row.input, number: ordinal}
 	}]
 	let notes = strings.Join([for row in rows if row.footnote != "" {row.footnote}], "\n")
-	let enumTables = [for row in rows if row.enumTable != "" {row.enumTable}]
-	if len(enumTables) > 1 {readme: error("multiple OTel attribute enum tables are unqualified")}
-	let enums = strings.Join(enumTables, "\n")
+	// Stock renders the tables in attribute-key order, independently of
+	// authoring order. Count table-bearing rows before rendering their bodies.
+	let enumRows = [for row in rows if len(row.enumAnchors) > 0 {row}]
+	let maxTables = {
+		if _otelMixedMode {1}
+		if !_otelMixedMode {64}
+	}
+	let enumSection = {
+		if len(enumRows) > maxTables {
+			if _otelMixedMode {text: error("multiple OTel attribute enum tables are unqualified")}
+			if !_otelMixedMode {text: error("OTel attribute enum table count exceeds \(maxTables) in namespace \(ns.id)")}
+		}
+		if len(enumRows) <= maxTables {
+			let body = strings.Join([for row in enumRows {row.enumTable}], "\n")
+			// New multi-table support shares the 256 KiB generated-plan
+			// ceiling used by the fixed generator without changing the
+			// admitted singleton or mixed behavior.
+			if len(enumRows) >= 2 {
+				let anchors = list.Concat([for row in rows {row.anchorIDs}])
+				if (anchors & list.UniqueItems()) == _|_ {
+					text: error("OTel attribute table anchors collide in namespace \(ns.id)")
+				}
+				if len(body) > 262144 {
+					text: error("OTel attribute enum tables exceed 256 KiB in namespace \(ns.id)")
+				}
+			}
+			text: body
+		}
+	}.text
 	readme: (#OtelPageHeader & {template: "namespace_readme"}).text + "# \(ns.title)\n\n- [Attributes](#attributes)\n\n" + section
 	section: "## Attributes\n\n" +
 		"Attributes defined in the `\(ns.id)` namespace. Application developers are encouraged to reuse existing attributes; see these [naming recommendations](\(otelSpanMarkdown.namingRecommendationsURL)) regarding attribute selection and naming for custom use cases.\n\n" +
 		"| Key | Stability | Value Type | Description | Example Values |\n| --- | --- | --- | --- | --- |\n" +
-		strings.Join([for row in rows {row.row}], "") + strings.Join([if notes != "" {"\n" + notes}, if enums != "" {"\n" + enums}], "")
+		strings.Join([for row in rows {row.row}], "") + strings.Join([if notes != "" {"\n" + notes}, if enumSection != "" {"\n" + enumSection}], "")
 }
 
 _otelAttributeNamespaces: {
