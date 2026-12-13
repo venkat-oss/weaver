@@ -293,7 +293,8 @@ metrics:
     refusal(plain, output, "dependencies")
     staged_manifest.write_bytes(original_manifest)
     (plain / "manifest.yml").write_bytes(original_manifest)
-    refusal(plain, output, "at most one manifest")
+    # The alias is now decoded as a model, not as second publication metadata.
+    refusal(plain, output, "file_format")
     (plain / "manifest.yml").unlink()
 
     (plain / "notes.md").write_text("unaudited")
