@@ -68,6 +68,35 @@ with tempfile.TemporaryDirectory(prefix="native-directory-policy-") as td:
     # No --v2, --cue-file, policy, or skip flag: qualification in each build.
     assert observed.returncode == 0 and observed.stderr == expected.stderr, observed
 
+    # Human progress and machine diagnostics are separate. The ordinary
+    # native and legacy routes announce the same check before intake.
+    def nonquiet(binary, *args):
+        before = snapshot(plain)
+        output = subprocess.run([binary, "--config", config, "registry", "check",
+                                 "-r", plain, "--v2", "--diagnostic-format", "json",
+                                 "--diagnostic-stdout", *args],
+                                cwd=work, env=env, capture_output=True, timeout=60)
+        assert snapshot(plain) == before, (binary, output)
+        return output
+
+    start = ["Weaver Registry Check", f"Checking registry `{plain}`"]
+
+    def assert_start(output):
+        lines = output.stderr.decode().splitlines()
+        assert lines.count(start[0]) == lines.count(start[1]) == 1, output
+        index = lines.index(start[0])
+        assert lines[index:index + len(start)] == start, output
+
+    stock_normal, candidate_normal = nonquiet(stock), nonquiet(candidate)
+    for result in (stock_normal, candidate_normal):
+        assert result.returncode == 0 and result.stdout == expected.stderr, result
+        assert_start(result)
+    if mode:
+        refused = nonquiet(candidate, "--follow-symlinks")
+        assert refused.returncode == 1, refused
+        assert "does not accept these registry" in json.loads(refused.stdout)[0]["diagnostic"]["message"], refused
+        assert not any(line in refused.stderr.decode().splitlines() for line in start), refused
+
     # Split untouched declarations across two files. The second file owns the
     # references to attributes in the first, so per-file validation is wrong.
     header = b"file_format: definition/2\n"

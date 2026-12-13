@@ -433,6 +433,10 @@ pub(crate) fn command(
     if cmd_config.config.cue_policy_file.is_some() {
         return Err(cue_error("--cue-policy-file requires CUE registry files"));
     }
+    let log_check_start = || {
+        info!("Weaver Registry Check");
+        info!("Checking registry `{}`", cmd_config.registry.registry);
+    };
     #[cfg(not(feature = "legacy-rego"))]
     if !cmd_config.policy.skip_policies
         && args.baseline_registry.is_none()
@@ -449,6 +453,7 @@ pub(crate) fn command(
                         "local V2 directory check does not accept these registry, resolution, or policy options",
                     ));
                 }
+                log_check_start();
                 let warnings = crate::registry::cue_directory_check::check(Path::new(path), None)?;
                 return Ok(ExitDirectives {
                     exit_code: 0,
@@ -458,8 +463,7 @@ pub(crate) fn command(
         }
     }
     let mut diag_msgs = DiagnosticMessages::empty();
-    info!("Weaver Registry Check");
-    info!("Checking registry `{}`", cmd_config.registry.registry);
+    log_check_start();
     let weaver = WeaverEngine::new(
         &cmd_config.registry,
         &cmd_config.policy,
