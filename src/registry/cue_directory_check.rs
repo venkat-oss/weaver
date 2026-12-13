@@ -403,6 +403,9 @@ fn scan(
             Some("README.md") if ordinary_v2 => continue,
             Some(SOURCE_POLICY) => &mut policy,
             Some("manifest.yaml") => &mut manifest,
+            // Sorted names put the regular canonical manifest first. Stock
+            // never decodes the legacy file when that canonical entry exists.
+            Some("registry_manifest.yaml") if ordinary_v2 && manifest.is_some() => continue,
             // Stock treats other YAML names as definition files in ordinary V2 directories.
             Some("manifest.yml") if !ordinary_v2 => &mut manifest,
             Some(name) if name.ends_with(".rego") => {

@@ -225,6 +225,33 @@ metrics:
     assert invoke(candidate, alias, alias_candidate).returncode == 0
     assert inspect(alias_candidate) == inspect(alias_stock)
 
+    # Canonical metadata takes precedence over a regular legacy manifest.
+    shadow = work / "shadowed-legacy"
+    shadow.mkdir()
+    (shadow / "manifest.yaml").write_text(manifest + "stability: stable\n")
+    (shadow / "model.yaml").write_bytes(authored)
+    unshadowed = work / "without-legacy"
+    assert invoke(stock, shadow, unshadowed).returncode == 0
+    legacy = shadow / "registry_manifest.yaml"
+    for i, content in enumerate(("schema_url: https://example.test/legacy/0.1.0\n", "[malformed")):
+        legacy.write_text(content)
+        stock_shadow = work / f"stock-shadow-{i}"
+        candidate_shadow = work / f"candidate-shadow-{i}"
+        assert invoke(stock, shadow, stock_shadow).returncode == 0
+        assert invoke(candidate, shadow, candidate_shadow).returncode == 0
+        assert inspect(stock_shadow) == inspect(candidate_shadow) == inspect(unshadowed)
+        assert legacy.read_text() == content
+    legacy.write_text("schema_url: https://example.test/legacy/0.1.0\n")
+    (shadow / "manifest.yaml").write_text("[malformed")
+    malformed = work / "malformed-canonical"
+    assert invoke(stock, shadow, malformed).returncode == 1 and not malformed.exists()
+    assert invoke(candidate, shadow, malformed).returncode == 1 and not malformed.exists()
+    (shadow / "manifest.yaml").write_text(manifest + "stability: stable\n")
+    legacy.unlink()
+    legacy.symlink_to(shadow / "manifest.yaml")
+    if engine_free:
+        refusal(shadow, work / "legacy-link-refused", "requires regular files")
+
     # A separately authored stock consumer resolves the CUE package by owner.
     consumer = work / "consumer"
     consumer.mkdir()

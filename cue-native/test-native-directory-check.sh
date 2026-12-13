@@ -124,6 +124,27 @@ with tempfile.TemporaryDirectory(prefix="native-directory-policy-") as td:
         assert stock_alias.returncode == candidate_alias.returncode == 0
         assert stock_alias.stderr == candidate_alias.stderr
 
+    # With canonical metadata present, stock does not read legacy metadata,
+    # even if its contents are invalid YAML or look like another definition.
+    shadow = make("shadowed-legacy")
+    (shadow / "manifest.yaml").write_text(metadata)
+    legacy = shadow / "registry_manifest.yaml"
+    baseline = run(stock, shadow)
+    for content in ("schema_url: https://example.test/legacy/0.1.0\n", "[malformed", model.decode()):
+        legacy.write_text(content)
+        for binary in (stock, candidate):
+            observed = run(binary, shadow)
+            assert observed.returncode == 0 and observed.stderr == baseline.stderr
+        assert legacy.read_text() == content
+    legacy.write_text("schema_url: https://example.test/legacy/0.1.0\n")
+    (shadow / "manifest.yaml").write_text("[malformed")
+    assert run(stock, shadow).returncode == run(candidate, shadow).returncode == 1
+    (shadow / "manifest.yaml").write_text(metadata)
+    legacy.unlink()
+    legacy.symlink_to(shadow / "manifest.yaml")
+    if mode:
+        expect_error(run(candidate, shadow), "requires regular files")
+
     # Split untouched declarations across two files. The second file owns the
     # references to attributes in the first, so per-file validation is wrong.
     header = b"file_format: definition/2\n"
