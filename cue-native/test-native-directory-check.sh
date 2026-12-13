@@ -104,6 +104,26 @@ with tempfile.TemporaryDirectory(prefix="native-directory-policy-") as td:
         assert documented.returncode == 0 and documented.stderr == expected.stderr, documented
     readme.unlink()
 
+    # Only the canonical spelling is metadata in an ordinary V2 directory.
+    # The same .yml basename is valid when its content is an authored model.
+    metadata = ("file_format: definition_manifest/2.0\n"
+                "schema_url: https://example.test/directory/1.0.0\n")
+    alias_manifest = make("alias-manifest")
+    (alias_manifest / "manifest.yml").write_text(metadata)
+    assert run(stock, alias_manifest).returncode == run(candidate, alias_manifest).returncode == 1
+    (alias_manifest / "manifest.yaml").write_text(metadata)
+    assert run(stock, alias_manifest).returncode == run(candidate, alias_manifest).returncode == 1
+    alias_model = work / "alias-model"
+    alias_model.mkdir()
+    (alias_model / "manifest.yml").write_bytes(model)
+    for with_canonical in (False, True):
+        if with_canonical:
+            (alias_model / "manifest.yaml").write_text(metadata)
+        stock_alias = run(stock, alias_model)
+        candidate_alias = run(candidate, alias_model)
+        assert stock_alias.returncode == candidate_alias.returncode == 0
+        assert stock_alias.stderr == candidate_alias.stderr
+
     # Split untouched declarations across two files. The second file owns the
     # references to attributes in the first, so per-file validation is wrong.
     header = b"file_format: definition/2\n"

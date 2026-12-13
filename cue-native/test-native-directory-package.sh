@@ -183,6 +183,25 @@ metrics:
         assert [(m["name"], m["attributes"][0]["base"]) for m in resolved["registry"]["metrics"]] == [
             ("demo.alpha", 2), ("demo.beta", 1), ("demo.delta", 3), ("demo.gamma", 4)]
 
+    # A .yml alias cannot authorize publication. A legitimate definition
+    # of that name still participates when canonical metadata is present.
+    alias = work / "manifest-alias"
+    alias.mkdir()
+    (alias / "model.yaml").write_bytes(authored)
+    (alias / "manifest.yml").write_text(manifest + "stability: stable\n")
+    missing = work / "missing-canonical"
+    assert invoke(stock, alias, missing).returncode == 1 and not missing.exists()
+    refusal(alias, missing, "does not contain a manifest file")
+    (alias / "manifest.yaml").write_text(manifest + "stability: stable\n")
+    assert invoke(stock, alias, missing).returncode == 1 and not missing.exists()
+    assert invoke(candidate, alias, missing).returncode == 1 and not missing.exists()
+    (alias / "manifest.yml").write_bytes(authored)
+    (alias / "model.yaml").unlink()
+    alias_stock, alias_candidate = work / "valid-alias-stock", work / "valid-alias-candidate"
+    assert invoke(stock, alias, alias_stock).returncode == 0
+    assert invoke(candidate, alias, alias_candidate).returncode == 0
+    assert inspect(alias_candidate) == inspect(alias_stock)
+
     # A separately authored stock consumer resolves the CUE package by owner.
     consumer = work / "consumer"
     consumer.mkdir()

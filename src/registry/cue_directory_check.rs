@@ -375,7 +375,7 @@ struct LocalDirectory {
 fn scan(
     path: &Path,
     require_manifest: bool,
-    allow_readme: bool,
+    ordinary_v2: bool,
 ) -> Result<LocalDirectory, DiagnosticMessages> {
     let mut models = Vec::new();
     let mut manifest = None;
@@ -400,9 +400,11 @@ fn scan(
         }
         let slot = match filename.to_str() {
             // The regular-file guard above still rejects links and directories.
-            Some("README.md") if allow_readme => continue,
+            Some("README.md") if ordinary_v2 => continue,
             Some(SOURCE_POLICY) => &mut policy,
-            Some("manifest.yaml" | "manifest.yml") => &mut manifest,
+            Some("manifest.yaml") => &mut manifest,
+            // Stock treats other YAML names as definition files in ordinary V2 directories.
+            Some("manifest.yml") if !ordinary_v2 => &mut manifest,
             Some(name) if name.ends_with(".rego") => {
                 if require_manifest {
                     return Err(
