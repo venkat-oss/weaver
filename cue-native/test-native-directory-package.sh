@@ -183,6 +183,29 @@ metrics:
         assert [(m["name"], m["attributes"][0]["base"]) for m in resolved["registry"]["metrics"]] == [
             ("demo.alpha", 2), ("demo.beta", 1), ("demo.delta", 3), ("demo.gamma", 4)]
 
+    # Match stock's lexicographic Vec<String> order, including shorter
+    # shared prefixes and strings that JSON would sort by their escape.
+    vectors = [("",), ("", "/"), ("\na",), ("/",), ("Z",), ("Z", ""), ("Z", "x"),
+               ("ZZ",), ("é",)]
+    vector_bindings = [left.replace("demo.alpha", f"demo.vector_{i}").replace(
+        "note: The first refinement.", f"examples: {json.dumps(list(values))}")
+        for i, values in enumerate(vectors)]
+    for order, bindings in (("forward", vector_bindings), ("reversed", reversed(vector_bindings))):
+        source = work / f"vector-catalog-{order}"
+        source.mkdir()
+        (source / "manifest.yaml").write_text(manifest + "stability: stable\n")
+        (source / "model.yaml").write_text(definitions_with_notes + "".join(bindings))
+        expected, actual = work / f"vectors-{order}-stock", work / f"vectors-{order}-candidate"
+        stock_result = invoke(stock, source, expected)
+        actual_result = invoke(candidate, source, actual)
+        assert stock_result.returncode == actual_result.returncode == 0, (stock_result, actual_result)
+        assert inspect(actual) == inspect(expected), (inspect(actual), inspect(expected))
+        _, resolved = inspect(actual)
+        assert [row.get("examples") for row in resolved["attribute_catalog"]] == [
+            None, *(list(values) for values in vectors)]
+        assert [(m["name"], m["attributes"][0]["base"]) for m in resolved["registry"]["metrics"]] == [
+            (f"demo.vector_{i}", i + 1) for i in range(len(vectors))]
+
     # A .yml alias cannot authorize publication. A legitimate definition
     # of that name still participates when canonical metadata is present.
     alias = work / "manifest-alias"

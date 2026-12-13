@@ -9,6 +9,7 @@ import (
 	"encoding/yaml"
 	"list"
 	"math"
+	"strings"
 )
 
 // Publication records the exact versioned URLs selected from local inputs.
@@ -151,7 +152,10 @@ _spanLinkCatalogRows: [
 					examples: [1, hex.Encode(value)]
 				}
 				if (value & string) == _|_ {
-					examples: [2, value]
+					// '/' sorts before hex digits but after the closing
+					// JSON quote, so shorter elements and shorter arrays
+					// sort first when the other value shares their prefix.
+					examples: [2, strings.Join([for item in value {"\(hex.Encode(item))/"}], "")]
 				}
 			}
 		}
