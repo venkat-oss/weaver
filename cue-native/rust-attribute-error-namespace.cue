@@ -1,4 +1,4 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // Copyright The OpenTelemetry Authors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -29,7 +29,7 @@ import (
 	examples: [string & =~"^[A-Za-z0-9_.-]{1,70}$", ...string & =~"^[A-Za-z0-9_.-]{1,70}$"] & list.MaxItems(8)
 }
 #ErrorSourceAttribute: {
-	#ErrorAttribute
+	#ErrorAttribute...
 	id: "error.type"
 }
 rustAttributeNamespace: "error"

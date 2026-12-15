@@ -1,4 +1,4 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // SPDX-License-Identifier: Apache-2.0
 
 package registry
@@ -13,22 +13,38 @@ import (
 #OtelEntitySection: {
 	input: #ResolvedEntity & {type: #OtelSpanDocKey}
 	let entity = input
-	let identityKeys = [for attr in entity.identity {attr.key}]
-	let descriptionKeys = [for key, _ in entity.description {key}]
+	let identityKeys = [for attr in entity.identity {
+		attr.key...
+	}]
+	let descriptionKeys = [for key, _ in entity.description {
+		key...
+	}]
 	let keys = list.Concat([identityKeys, descriptionKeys])
 	if (keys & list.UniqueItems()) == _|_ {
 		body: error("duplicate identity/description keys are not supported for \(entity.type)")
 	}
 	let entityAttrs = {
-		for attr in entity.identity {(attr.key): {for k, v in attr {(k): v}, requirement_level: "required"}}
-		for k, attr in entity.description {(k): {key: k, attr}}
+		for attr in entity.identity {
+			(attr.key): {for k, v in attr {
+				(k): v...
+			}, requirement_level: "required"}
+		}
+		for k, attr in entity.description {
+			(k): {
+				key: k...
+				attr...
+			}
+		}
 	}
 	for name, attr in entityAttrs for field, _ in attr if field == "provenance" {
 		body: error("upstream OTel entity attribute \(name) is outside the qualified projection")
 	}
 	let enums = {
 		for k, attr in entityAttrs if (attr.type & #EnumType) != _|_ {
-			(k): (#OtelDocumentedEnum & {key: k, members: attr.type.members})
+			(k): (#OtelDocumentedEnum & {
+				key:     k...
+				members: attr.type.members...
+			})...
 		}
 	}
 
@@ -36,11 +52,15 @@ import (
 	let rows = {
 		for k, attr in entityAttrs {
 			(k): {
-				for field, item in attr if field != "type" {(field): item}
-				if (attr.type & #EnumType) == _|_ {type: attr.type}
+				for field, item in attr if field != "type" {
+					(field): item...
+				}
+				if (attr.type & #EnumType) == _|_ {
+					type: attr.type...
+				}
 				if (attr.type & #EnumType) != _|_ {
 					type:     "string"
-					examples: enums[k].examples
+					examples: enums[k].examples...
 					for field, _ in attr if field == "examples" || field == "deprecated" {
 						examples: error("explicit examples and deprecation are unqualified for OTel entity enum \(k)")
 					}
@@ -56,15 +76,23 @@ import (
 		less: a < b || (a == b && x < y)
 	})])
 	let layout = #OtelNumberedAttributes & {ordered: sortedKeys, attributes: rows, scope: "entity.\(entity.type)", allowRenamed: true}
-	let depr = [for k, v in entity if k == "deprecated" {v & {reason: "renamed" | "obsoleted" | "uncategorized", note: #OtelDeprecationText}}]
+	let depr = [for k, v in entity if k == "deprecated" {
+		close((v & {reason: "renamed" | "obsoleted" | "uncategorized", note: #OtelDeprecationText...}))...
+	}]
 	let labels = {renamed: "Renamed", obsoleted: "Obsoleted", uncategorized: "Uncategorized"}
 	current: len(depr) == 0
-	badge: strings.Join([if len(depr) > 0 {_otelDeprecatedBadge}, _otelSpanBadges[entity.stability]], " ")
+	badge: strings.Join([if len(depr) > 0 {
+		_otelDeprecatedBadge...
+	}, _otelSpanBadges[entity.stability]], " ")
 	deprecation: strings.Join([for d in depr {"<br>**\(labels[d.reason]):** \(d.note)"}], "")
 	let bodyNote = strings.Join([for k, v in entity if k == "note" && v != "" {"\n\n" + strings.TrimSpace(v)}], "")
-	let enumKeys = list.SortStrings([for k, _ in enums {k}])
+	let enumKeys = list.SortStrings([for k, _ in enums {
+		k...
+	}])
 	if len(enumKeys) > 1 {body: error("multiple OTel entity enum tables are unqualified")}
-	let enumTables = strings.Join([for k in enumKeys {enums[k].text}], "\n")
+	let enumTables = strings.Join([for k in enumKeys {
+		enums[k].text...
+	}], "\n")
 	body: "**Status:** \(badge)\(deprecation)\n\n" +
 		strings.TrimSpace(entity.brief) + bodyNote + "\n\n" +
 		"**Type:** `\(entity.type)`\n\n" +
@@ -95,19 +123,34 @@ import (
 		for id, entity in resolvedRegistry.entities if strings.Split(id, ".")[0] == ns.id if !activeOnly || entity.deprecated == _|_ {
 			(id): {
 				let signalID = id
-				let title = (#OtelSignalHeading & {id: signalID})
-				heading: title.text
-				anchor:  title.anchor
-				brief: (#OtelTableCell & {input: entity.brief}).text
-				section: (#OtelEntitySection & {input: entity})
+				let title = (#OtelSignalHeading & {
+					id: signalID...
+				})
+
+				heading: title.text...
+				anchor:  title.anchor...
+				brief: (#OtelTableCell & {
+					input: entity.brief...
+				}).text...
+				section: (#OtelEntitySection & {
+					input: entity...
+				})...
 			}
 		}
 	}
-	let ids = list.SortStrings([for id, _ in entities {id}])
-	let active = [for id in ids if entities[id].section.current {id}]
-	let deprecated = [for id in ids if !entities[id].section.current {id}]
+	let ids = list.SortStrings([for id, _ in entities {
+		id...
+	}])
+	let active = [for id in ids if entities[id].section.current {
+		id...
+	}]
+	let deprecated = [for id in ids if !entities[id].section.current {
+		id...
+	}]
 
-	let anchors = [for id in ids {entities[id].anchor}]
+	let anchors = [for id in ids {
+		entities[id].anchor...
+	}]
 	if len(ids) > 0 if (anchors & list.UniqueItems()) == _|_ {text: error("entity Markdown headings must have unique anchors")}
 	let tableHeading = "| Type | Stability | Description |\n| --- | --- | --- |\n"
 	let rows = {for id in ids {
@@ -118,12 +161,16 @@ import (
 		"<!-- see templates/docs/markdown/entity_namespace.md.j2 -->\n\n" +
 		"# \(ns.title) entities\n\n" + tableHeading +
 		strings.Join([if len(active) > 0 {
-			strings.Join([for id in active {rows[id]}], "") + "\n" +
-			strings.Join([for id in active {"## \(entities[id].heading)\n\n" + entities[id].section.body}], "\n---\n\n")
+			strings.Join([for id in active {
+				rows[id]...
+			}], "") + "\n" +
+				strings.Join([for id in active {"## \(entities[id].heading)\n\n" + entities[id].section.body}], "\n---\n\n")
 		}], "") + strings.Join([if len(deprecated) > 0 {
-			"\n## Deprecated\n\n" + tableHeading + strings.Join([for id in deprecated {rows[id]}], "") + "\n" +
+		"\n## Deprecated\n\n" + tableHeading + strings.Join([for id in deprecated {
+			rows[id]...
+		}], "") + "\n" +
 			strings.Join([for id in deprecated {"### \(entities[id].heading)\n\n" + entities[id].section.body}], "\n---\n\n")
-		}], "")
+	}], "")
 }
 
 _otelEntityNamespaces: {
@@ -132,7 +179,11 @@ _otelEntityNamespaces: {
 otelEntityPages: {
 	if !_otelMixedMode {
 		for nsID, _ in _otelEntityNamespaces {
-			(nsID): (#OtelEntityPage & {namespace: {id: nsID}}).text
+			(nsID): (#OtelEntityPage & {
+				namespace: {
+					id: nsID...
+				}
+			}).text...
 		}
 	}
 }

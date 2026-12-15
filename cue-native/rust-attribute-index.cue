@@ -1,4 +1,4 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // Copyright The OpenTelemetry Authors
 // SPDX-License-Identifier: Apache-2.0
 

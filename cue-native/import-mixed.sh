@@ -50,7 +50,6 @@ else
     exit "$status"
 fi
 "$cue" import -p registry -l mixedStage: "$tmp/stage.json" -o "$tmp/stage.cue"
-"$cue" vet -c "$module/registry.cue" "$module/import-v2.cue" "$module/import-mixed-result.cue" "$tmp/stage.cue"
-"$cue" export "$module/registry.cue" "$module/import-v2.cue" "$module/import-mixed-result.cue" \
-    "$tmp/stage.cue" -e mixedImport >"$tmp/import.json"
+"$cue" export "$module/registry.cue" "$module/import-v2.cue" "$module/import-mixed-result.cue" "$tmp/stage.cue" >"$tmp/full-root.json"
+"$cue" export "$tmp/full-root.json" -e mixedImport >"$tmp/import.json"
 "$cue" import -p registry "$tmp/import.json" -o -

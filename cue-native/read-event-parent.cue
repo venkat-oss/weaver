@@ -1,4 +1,4 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // SPDX-License-Identifier: Apache-2.0
 
 package registry
@@ -44,16 +44,15 @@ _eventPackage: eventResolved & {
 	attributes: [{base: int & >=0, requirement_level: #Requirement}, ...{base: int & >=0, requirement_level: #Requirement}]
 }
 #EventParentMemberWire: {
-	#ResolvedAttributeDefinition
+	#ResolvedAttributeDefinition...
 	key: string & !=""
 	provenance: {source: 0}
 }
 _eventMatches: [for event in _eventPackage.registry.events if event.name == requestedEvent {event}]
 _eventMatches: [#EventParentWire]
 _eventParent: _eventMatches[0]
-// Materialize the exact indexed wire row before schema unification. CUE
-// 0.17.1 can otherwise leak optional fields from another catalog row with
-// the same key when traversing the constrained list.
+// Materialize the exact indexed wire row before schema unification so optional
+// fields cannot leak between catalog rows that share the same key.
 _eventBoundMembers: [
 	for use in _eventParent.attributes {
 		row:         json.Unmarshal(json.Marshal(eventResolved.attribute_catalog[use.base])) & #EventParentMemberWire

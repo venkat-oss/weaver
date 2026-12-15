@@ -1,4 +1,4 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // SPDX-License-Identifier: Apache-2.0
 
 // Private executable fixture lane. Only case-specific, independently frozen

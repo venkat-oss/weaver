@@ -1,4 +1,4 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // SPDX-License-Identifier: Apache-2.0
 
 package registry
@@ -102,7 +102,7 @@ _stagedPayloadPackages: {
 	if (use & #StagedWireUse) == _|_ {key: error("unsupported staged attribute binding")}
 
 	value: {
-		#ResolvedAttributeUse
+		#ResolvedAttributeUse...
 		sampling_relevant?: bool
 		// Scoped readback admits owned published base attributes, not
 		// transitive attribute suppliers independent of the signal.

@@ -17,7 +17,6 @@ from urllib.parse import urlencode
 from urllib.request import ProxyHandler, Request, build_opener
 
 STOCK_SHA = "480b27879ee98cce75a1b53e68f3f7218aa6d036c506821ffdf785f2e3f35dba"
-PREDECESSOR_CUE_SHA = "b1e73b13d87ed1812de7626108324600f478b9b862bc926f9a360ffd01d19297"
 CUE_SHA = "602b58e9e6573f5b0523dd7584027341ce70c6d397b75cb8b50913f4c008e296"
 URL = "https://example.test/attribute-inventory/1.0.0"
 CATALOG = "/api/v1/registry/projection"
@@ -114,29 +113,9 @@ def refuse(root, args, env, diagnostic, *, timeout=45):
     assert "HTTP server listening on" not in result.stdout + result.stderr + "".join(messages), result
 
 
-def predecessor_cue_path(parser, opts, current):
+def require_compiled_cue(parser, opts, current):
     if opts.candidate and (current.name != "cue" or not os.access(current, os.X_OK)):
         parser.error("compiled qualification requires the pinned current executable named cue")
-    if opts.same_role_predecessor_cue is None:
-        return None
-    if not (opts.candidate and opts.same_role_predecessor):
-        parser.error("a predecessor CUE pin requires both compiled roles")
-    try:
-        old_cue = opts.same_role_predecessor_cue.resolve(strict=True)
-        if not old_cue.is_file() or not os.access(old_cue, os.X_OK) or sha(old_cue) != PREDECESSOR_CUE_SHA:
-            parser.error("predecessor CUE must be the pinned v0.17.1 executable")
-    except OSError:
-        parser.error("predecessor CUE must be the pinned v0.17.1 executable")
-    return old_cue
-
-
-def predecessor_surface_env(root, env, old_cue):
-    if old_cue is None:
-        return env
-    old_tools = root / "predecessor-tools"
-    old_tools.mkdir()
-    (old_tools / "cue").symlink_to(old_cue)
-    return {**env, "PATH": str(old_tools) + ":/usr/bin:/bin"}
 
 
 def main():
@@ -145,7 +124,6 @@ def main():
     parser.add_argument("cue", type=Path)
     parser.add_argument("--candidate", type=Path)
     parser.add_argument("--same-role-predecessor", type=Path)
-    parser.add_argument("--same-role-predecessor-cue", type=Path)
     opts = parser.parse_args()
     if bool(opts.candidate) != bool(opts.same_role_predecessor):
         parser.error("candidate requires a same-role predecessor, and vice versa")
@@ -153,7 +131,7 @@ def main():
     c = repo / "cue-native"
     stock, cue = opts.stock.absolute(), opts.cue.absolute()
     assert sha(stock) == STOCK_SHA and sha(cue) == CUE_SHA
-    predecessor_cue = predecessor_cue_path(parser, opts, cue)
+    require_compiled_cue(parser, opts, cue)
     candidate = opts.candidate.absolute() if opts.candidate else None
     parent = opts.same_role_predecessor.absolute() if opts.same_role_predecessor else None
     if candidate:
@@ -252,7 +230,6 @@ def main():
             return
         def local(exe, *args):
             return serve(exe, "--cue-file", model, "--cue-file", publication, *args)
-        prior_env = predecessor_surface_env(root, env, predecessor_cue)
         for mode in ("legacy", "plain-cue"):
             def args(exe):
                 return serve(exe, "-r", src) if mode == "legacy" else local(exe)
@@ -262,7 +239,7 @@ def main():
                     assert api[0] == 200 and CATALOG not in json.loads(api[4])["paths"]
                     assert fallback[0] in (200, 404) and not fallback[1].startswith("application/json")
                     return api, fallback
-            assert surface(parent, prior_env) == surface(candidate, env), mode
+            assert surface(parent, env) == surface(candidate, env), mode
         configure(specs)
         native = local(candidate, "--cue-view-file", views)
         with serving(root, native, env, True) as http:

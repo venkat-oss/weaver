@@ -1,4 +1,4 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // SPDX-License-Identifier: Apache-2.0
 
 package registry
@@ -39,12 +39,12 @@ let sourceBinding = {source: 0}
 }
 #RelayWireEvent: #RelayWireShared
 #RelayWireMetric: {
-	#RelayWireShared
+	#RelayWireShared...
 	instrument: #Instrument
 	unit:       string & !=""
 }
 #RelayWireAttribute: {
-	#ResolvedAttributeDefinition
+	#ResolvedAttributeDefinition...
 	key: string & !=""
 	provenance?: {source: int & >=0}
 }

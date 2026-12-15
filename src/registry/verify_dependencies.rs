@@ -643,8 +643,8 @@ impl<'a> Artifacts<'a> {
         }
 
         // Open a new evaluator on each concrete event seed. The batch
-        // provenance checks have already run; lazy nested re-entry can
-        // produce CUE v0.17.1 structural cycles even for valid inputs.
+        // provenance checks have already run. Freezing the seed avoids lazy
+        // cross-stage structural cycles for valid inputs.
         let proof_path = self.stage.join("event_carrier_proof.cue");
         for handoff in handoffs {
             fs::write(
@@ -716,7 +716,7 @@ mod reexport_tests {
         assert_eq!(fs::read(base.path().join("resolved.yaml")).unwrap(), wire);
     }
 
-    /// Run with pinned stock v0.29.0 in WEAVER and CUE v0.17.1 on PATH.
+    /// Run with pinned stock v0.29.0 in WEAVER and CUE v0.18.0 on PATH.
     /// Ordinary cargo test runs do not load CUE or stock Weaver.
     #[test]
     #[ignore = "requires the pinned Weaver and CUE differential executables"]

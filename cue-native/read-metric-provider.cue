@@ -1,4 +1,4 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // SPDX-License-Identifier: Apache-2.0
 
 package registry
@@ -173,7 +173,7 @@ middleEdgeChecks: {
 	entity_associations?: [...#WireEntityAssociation]
 }
 #ProviderRow: {
-	#Attribute
+	#Attribute...
 	type: #ConcreteAttributeType
 	key:  string & !=""
 	provenance?: {source: int & >=0}

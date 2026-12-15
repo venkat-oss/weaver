@@ -1,4 +1,4 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // SPDX-License-Identifier: Apache-2.0
 
 // Closed data projection for the locked Weaver Packages compact diagnostic
@@ -21,7 +21,7 @@ import (
 	provenance:  #Text
 }
 #Finding: {
-	context: {[string & =~"^[A-Za-z0-9_.-]+$"]: #Text}
+	context:     {[string & =~"^[A-Za-z0-9_.-]+$"]: #Text}
 	id:          #Text
 	level:       "violation"
 	message:     #Text
@@ -57,7 +57,10 @@ _rows: [
 	for row in diagnostics {
 		if row.error.FailToResolveDefinition.MissingRequirementLevelWarning != _|_ {
 			let source = row.error.FailToResolveDefinition.MissingRequirementLevelWarning
-			diagnostic: {message: row.diagnostic.message, severity: row.diagnostic.severity}
+			diagnostic: {
+				message:  row.diagnostic.message...
+				severity: row.diagnostic.severity...
+			}
 			error: FailToResolveDefinition: MissingRequirementLevelWarning: {
 				group_id:    source.group_id
 				path_or_url: source.path_or_url
@@ -65,7 +68,10 @@ _rows: [
 		}
 		if row.error.FailToResolveDefinition.UnstableFileFormat != _|_ {
 			let source = row.error.FailToResolveDefinition.UnstableFileFormat
-			diagnostic: {message: row.diagnostic.message, severity: row.diagnostic.severity}
+			diagnostic: {
+				message:  row.diagnostic.message...
+				severity: row.diagnostic.severity...
+			}
 			error: FailToResolveDefinition: UnstableFileFormat: {
 				file_format: source.file_format
 				provenance:  source.provenance
@@ -73,14 +79,18 @@ _rows: [
 		}
 		if row.error.violation != _|_ {
 			let finding = row.error.violation
-			diagnostic: message: row.diagnostic.message
+			diagnostic: {
+				message: row.diagnostic.message...
+			}
 			error: {
 				provenance: row.error.provenance
 				type:       row.error.type
 				violation: {
 					context: {
-						for key in list.SortStrings([for label, _ in finding.context {label}]) {
-							(key): finding.context[key]
+						for key in list.SortStrings([for label, _ in finding.context {
+							label...
+						}]) {
+							(key): finding.context[key]...
 						}
 					}
 					id:          finding.id

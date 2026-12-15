@@ -1,4 +1,4 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // SPDX-License-Identifier: Apache-2.0
 
 package registry
@@ -30,7 +30,7 @@ providerResolved: {
 // exports definitions. Demand exactly one declared definition for this key.
 _exportedDefinitions: [for i in providerResolved.registry.attributes {providerResolved.attribute_catalog[i]}]
 _selected: [for row in _exportedDefinitions if row.key == requested && !(#IsExcluded & {input: row}).value {row}]
-_selected: [{#Attribute, key: requested, type: #ConcreteAttributeType, provenance?: _|_}]
+_selected: [{#Attribute..., key: requested, type: #ConcreteAttributeType, provenance?: _|_}]
 
 let provider = {
 	schema_url: providerManifest.schema_url

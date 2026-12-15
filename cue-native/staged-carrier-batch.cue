@@ -1,4 +1,4 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // SPDX-License-Identifier: Apache-2.0
 
 package registry
@@ -6,7 +6,7 @@ package registry
 import "encoding/json"
 
 _confirmedDependencyReport: {
-	graph: {#SelectedDependencyGraph, original_closure: [...#DependencyGraphURL]}
+	graph: {#SelectedDependencyGraph..., original_closure: [...#DependencyGraphURL]}
 	symbols: [...{binding: #DependencySymbolBinding, ...}]
 }
 _rootCarrierDigest: #ArtifactSHA256

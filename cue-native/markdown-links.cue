@@ -1,4 +1,5 @@
-@version(v0.17.0)
+@version(v0.18.0)
+
 // SPDX-License-Identifier: Apache-2.0
 
 package registry
@@ -23,16 +24,18 @@ markdownLinks?: {
 }
 
 #AttributeDocLink: {
-	_href: string
+	_href:     string
 	attribute: {key: #MarkdownAttributeKey, ...}
-	anchor: #AttributeAnchor & {key: attribute.key}
-	text: "`\(attribute.key)`"
+	anchor:    #AttributeAnchor & {key: attribute.key}
+	text:      "`\(attribute.key)`"
 	if attribute.provenance == _|_ {
 		_href: "\(markdownLinks.registryRoot)/attributes/\(anchor.namespace).md#\(anchor.id)"
 	}
 	if attribute.provenance != _|_ {
 		_owner: attribute.provenance.source & #SchemaURL
-		_mapping: [for url, template in markdownLinks.upstream if url == _owner {template}]
+		_mapping: [for url, template in markdownLinks.upstream if url == _owner {
+			template...
+		}]
 		if len(_mapping) == 0 {_href: ""}
 		if len(_mapping) == 1 {
 			_href: strings.Replace(_mapping[0], "{namespace}", anchor.namespace, -1) & !~"[{}]"
@@ -46,7 +49,9 @@ markdownSpanIDs: [
 	for span in materialized.spans if markdownLinks != _|_ {
 		{
 			type: span.type & #MarkdownAttributeKey
-			attributes: [for attr in span.attributes {attr.key & #MarkdownAttributeKey}]
+			attributes: [for attr in span.attributes {
+				(attr.key & #MarkdownAttributeKey)...
+			}]
 		}
 	},
 ]
@@ -54,10 +59,18 @@ markdownSpanIDs: [
 spanReferenceSnippets: {
 	if markdownLinks != _|_ {
 		for span in materialized.spans {
-			let attrs = {for attr in span.attributes {(attr.key): attr}}
-			let keys = list.SortStrings([for k, _ in attrs {k}])
+			let attrs = {for attr in span.attributes {
+				(attr.key): attr...
+			}}
+			let keys = list.SortStrings([for k, _ in attrs {
+				k...
+			}])
 			("registry.spans." + span.type): "### `\(span.type)` attributes\n\n" + strings.Join([
-				for key in keys {(#AttributeDocLink & {attribute: attrs[key]}).row},
+				for key in keys {
+					(#AttributeDocLink & {
+						attribute: attrs[key]...
+					}).row...
+				},
 			], "")
 		}
 	}

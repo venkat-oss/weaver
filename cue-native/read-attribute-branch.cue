@@ -1,4 +1,4 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // SPDX-License-Identifier: Apache-2.0
 
 package registry
@@ -90,7 +90,7 @@ let imported = [
 ]
 let selected = [
 	for row in branchDefinitions if row.key == requested && !(#IsExcluded & {input: row}).value {row},
-] & [{#Attribute, key: requested, type: #ConcreteAttributeType}]
+] & [{#Attribute..., key: requested, type: #ConcreteAttributeType}]
 let allImportsVerified = len(imported) > 0 && len(imported) == len(branchWire.attribute_catalog)-len(branchIDs)
 
 attributeBranchProjection: {

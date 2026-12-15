@@ -1,4 +1,4 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // SPDX-License-Identifier: Apache-2.0
 
 package registry
@@ -96,8 +96,9 @@ _stagedRoot: #SelectDependencyGraph & {input: _stagedEvidence}
 // Export-branch guards also require validation when the caller exports
 // only this expression without an explicit vet of the whole package.
 stagedDependencyGraph: {
-	_stagedRoot.output
+	// Keep the historical raw graph serialization: this field precedes the selected graph.
 	original_closure: _stagedOriginalClosure & _stagedProvidedClosure
+	_stagedRoot.output...
 	if _stagedOriginalClosure != _stagedProvidedClosure {
 		original_closure: error("staged package set must match exact authored dependency closure")
 	}

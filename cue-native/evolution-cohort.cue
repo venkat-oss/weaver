@@ -1,4 +1,4 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // SPDX-License-Identifier: Apache-2.0
 
 package registry
@@ -29,23 +29,31 @@ import "list"
 #RollbackPartitionScan: {
 	partition!:  string & !=""
 	generation!: string & !=""
-	records!: [...#RollbackScannedGaugeRecord] & list.MaxItems(256)
+	records!:    [...#RollbackScannedGaugeRecord] & list.MaxItems(256)
 }
 rollbackInventory: close({
 	scope!: #RollbackCohortScope
 	// This is a declared assertion, not independent evidence from CUE.
 	writer_fence!: "all_writers_fenced"
-	partitions!: [#RollbackPartitionWindow, ...#RollbackPartitionWindow] & list.MaxItems(32)
+	partitions!:   [#RollbackPartitionWindow, ...#RollbackPartitionWindow] & list.MaxItems(32)
 })
 rollbackScans: close({
-	scope!: #RollbackCohortScope
+	scope!:      #RollbackCohortScope
 	partitions!: [#RollbackPartitionScan, ...#RollbackPartitionScan] & list.MaxItems(32)
 })
 
-_inventoryPartitionIDs: list.SortStrings([for p in rollbackInventory.partitions {p.partition}])
-_scannedPartitionIDs: list.SortStrings([for p in rollbackScans.partitions {p.partition}])
-_expectedWindows: {for p in rollbackInventory.partitions {(p.partition): p}}
-_scannedWindows: {for p in rollbackScans.partitions {(p.partition): p}}
+_inventoryPartitionIDs: list.SortStrings([for p in rollbackInventory.partitions {
+	p.partition...
+}])
+_scannedPartitionIDs: list.SortStrings([for p in rollbackScans.partitions {
+	p.partition...
+}])
+_expectedWindows: {for p in rollbackInventory.partitions {
+	(p.partition): p...
+}}
+_scannedWindows: {for p in rollbackScans.partitions {
+	(p.partition): p...
+}}
 _checkedWindows: [
 	for id in _inventoryPartitionIDs {
 		let expected = _expectedWindows[id]
@@ -65,8 +73,10 @@ _checkedWindows: [
 		]
 		valid: actual.generation == expected.generation &&
 			len(actual.records) == expected.after_last_offset-expected.first_offset &&
-			([for row in actual.records {row.offset}] ==
-			[for index, _ in actual.records {expected.first_offset + index}]) &&
+			([for row in actual.records {
+				row.offset...
+			}] ==
+				[for index, _ in actual.records {expected.first_offset + index}]) &&
 			([for check in rowChecks {check.metricOK && check.schemaOK && check.payloadOK}] == [for _ in rowChecks {true}])
 	},
 ]
@@ -81,7 +91,9 @@ _cohortReady: _cohortOperation.kind == "integer_gauge_widen" &&
 	list.UniqueItems(_inventoryPartitionIDs) &&
 	list.UniqueItems(_scannedPartitionIDs) &&
 	_inventoryPartitionIDs == _scannedPartitionIDs &&
-	([for window in _checkedWindows {window.valid}] == [for _ in _checkedWindows {true}])
+	([for window in _checkedWindows {
+		window.valid...
+	}] == [for _ in _checkedWindows {true}])
 
 rollbackCohortAssessment: close({
 	contract_version:                "weaver.cue/rollback-cohort/1"
@@ -93,10 +105,14 @@ rollbackCohortAssessment: close({
 		disposition:           "inverse_domain_checked_for_declared_cohort"
 		scope:                 rollbackInventory.scope
 		asserted_writer_fence: rollbackInventory.writer_fence
-		checked_record_count: list.Sum([for window in _checkedWindows {window.count}])
+		checked_record_count: list.Sum([for window in _checkedWindows {
+			window.count...
+		}])
 		partitions: [
 			for window in _checkedWindows {
-				for k, v in window if k != "valid" {(k): v}
+				for k, v in window if k != "valid" {
+					(k): v...
+				}
 			},
 		]
 	}

@@ -1,4 +1,4 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // SPDX-License-Identifier: Apache-2.0
 
 package registry
@@ -12,7 +12,9 @@ _otelSpanPageNames: {
 	for _, span in resolvedRegistry.spans {(strings.Split(span.type, ".")[0]): true}
 	for attr, _ in resolvedRegistry.attributes.local {(strings.Split(attr, ".")[0]): true}
 }
-_otelNamespaceIDs: list.SortStrings([for id, _ in _otelSpanPageNames {id}])
+_otelNamespaceIDs: list.SortStrings([for id, _ in _otelSpanPageNames {
+	id
+}])
 
 #OtelSpanSummaryRow: {
 	input: #ResolvedSpan
@@ -27,26 +29,39 @@ _otelNamespaceIDs: list.SortStrings([for id, _ in _otelSpanPageNames {id}])
 	namespace: #OtelNamespace
 	let ns = namespace
 	let spanIDs = list.SortStrings([
-		for id, model in resolvedRegistry.spans if strings.Split(model.type, ".")[0] == ns.id {id},
+		for id, model in resolvedRegistry.spans if strings.Split(model.type, ".")[0] == ns.id {
+			id
+		},
 	])
 	let attributeIDs = list.SortStrings([
-		for id, _ in resolvedRegistry.attributes.local if strings.Split(id, ".")[0] == ns.id {id},
+		for id, _ in resolvedRegistry.attributes.local if strings.Split(id, ".")[0] == ns.id {
+			id
+		},
 	])
 	let spanOverview = "| Type | Stability | Description |\n| --- | --- | --- |\n"
 	let header = (#OtelPageHeader & {template: "namespace_readme"}).text
 	let namespaceAttrs = {
 		for id in attributeIDs {
 			let attr = resolvedRegistry.attributes.local[id]
-			(id): {key: id, requirement_level: "recommended", attr}
+			(id): {
+				key:               id...
+				requirement_level: "recommended"
+				attr...
+			}
 		}
 	}
 	let noteLayout = #OtelNumberedAttributes & {ordered: attributeIDs, attributes: namespaceAttrs, scope: ""}
-	let attrsTable = strings.Join([for row in noteLayout.rows {row.namespaceRow}], "") + noteLayout.notes
+	let attrsTable = strings.Join([for row in noteLayout.rows {
+		row.namespaceRow
+	}], "") + noteLayout.notes
 	let readmeSpans = strings.Join([
 		if len(spanIDs) > 0 {
 			"\n## Spans\n\n" + spanOverview + strings.Join([
 				for id in spanIDs {
-					(#OtelSpanSummaryRow & {input: resolvedRegistry.spans[id], path: "\(ns.url)/spans.md"}).text
+					(#OtelSpanSummaryRow & {
+						input: resolvedRegistry.spans[id]...
+						path:  "\(ns.url)/spans.md"
+					}).text
 				},
 			], "")
 		},
@@ -54,9 +69,9 @@ _otelNamespaceIDs: list.SortStrings([for id, _ in _otelSpanPageNames {id}])
 	let readmeAttributes = strings.Join([
 		if len(attributeIDs) > 0 {
 			"\n## Attributes\n\n" +
-			"Attributes defined in the `\(ns.id)` namespace. Application developers are encouraged to reuse existing attributes; see these [naming recommendations](\(otelSpanMarkdown.namingRecommendationsURL)) regarding attribute selection and naming for custom use cases.\n\n" +
-			"| Key | Stability | Value Type | Description | Example Values |\n| --- | --- | --- | --- | --- |\n" +
-			attrsTable
+				"Attributes defined in the `\(ns.id)` namespace. Application developers are encouraged to reuse existing attributes; see these [naming recommendations](\(otelSpanMarkdown.namingRecommendationsURL)) regarding attribute selection and naming for custom use cases.\n\n" +
+				"| Key | Stability | Value Type | Description | Example Values |\n| --- | --- | --- | --- | --- |\n" +
+				attrsTable
 		},
 	], "")
 	readme: header + "# \(ns.title)\n\n" + strings.Join([
@@ -67,21 +82,34 @@ _otelNamespaceIDs: list.SortStrings([for id, _ in _otelSpanPageNames {id}])
 		let pageHeader = (#OtelPageHeader & {template: "span_namespace"}).text
 		let headings = {
 			for spanID in spanIDs {
-				(spanID): (#OtelSignalHeading & {id: spanID})
+				(spanID): (#OtelSignalHeading & {
+					id: spanID...
+				})...
 			}
 		}
-		let anchors = [for spanID in spanIDs {headings[spanID].anchor}]
+		let anchors = [for spanID in spanIDs {
+			headings[spanID].anchor
+		}]
 		if (anchors & list.UniqueItems()) == _|_ {
 			spans: error("span headings must have unique anchors in namespace \(ns.id)")
 		}
 		spans: pageHeader + "# \(ns.title) spans\n\n" + spanOverview + strings.Join([
-			for id in spanIDs {(#OtelSpanSummaryRow & {input: resolvedRegistry.spans[id], path: ""}).text},
+			for id in spanIDs {
+				(#OtelSpanSummaryRow & {
+					input: resolvedRegistry.spans[id]...
+					path:  ""
+				}).text
+			},
 		], "") + "\n" + strings.Join([
 			for id in spanIDs {
 				let span = resolvedRegistry.spans[id]
 				let padding = {
-					if len([for key, _ in span.attributes {key}]) == 0 {"\n\n"}
-					if len([for key, _ in span.attributes {key}]) > 0 {""}
+					if len([for key, _ in span.attributes {
+						key
+					}]) == 0 {"\n\n"}
+					if len([for key, _ in span.attributes {
+						key
+					}]) > 0 {""}
 				}
 				"## \(headings[id].text)\n\n" + otelSpanBodies[id] + padding
 			},
@@ -99,8 +127,14 @@ otelSpanPages: {
 	index: (#OtelRegistryReadme & {ids: _otelNamespaceIDs}).text
 	namespaces: {
 		for namespaceID in _otelNamespaceIDs {
-			let pages = (#OtelNamespacePages & {namespace: {id: namespaceID}})
-			(namespaceID): {for key, value in pages if key != "namespace" {(key): value}}
+			let pages = (#OtelNamespacePages & {
+				namespace: {
+					id: namespaceID...
+				}
+			})
+			(namespaceID): {for key, value in pages if key != "namespace" {
+				(key): value...
+			}}
 		}
 	}
 }

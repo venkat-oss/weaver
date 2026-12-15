@@ -1,19 +1,19 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // SPDX-License-Identifier: Apache-2.0
 
 package registry
 
 // Same artifact labels and normalized checks as the existing staged
 // request. Only the host selects this projection after frozen source decode.
-_stagedArtifactPurpose: "public_group"
-_stagedSelectorsManifest: [#StagedGroupRootAuthority]
+_stagedArtifactPurpose:     "public_group"
+_stagedSelectorsManifest:   [#StagedGroupRootAuthority]
 _stagedSelectorsDefinition: [#StagedAuthoredDirectGroupDefinition]
-stagedGroupRootAuthority:  _stagedSelectorsManifest[0]
-stagedAuthoredDirectGroup: _stagedSelectorsDefinition[0]
+stagedGroupRootAuthority:   _stagedSelectorsManifest[0]
+stagedAuthoredDirectGroup:  _stagedSelectorsDefinition[0]
 
 _rootManifest: [{
-	file_format: "manifest/2.0"
-	schema_url:  stagedGroupRootAuthority.schema_url
+	file_format:  "manifest/2.0"
+	schema_url:   stagedGroupRootAuthority.schema_url
 	dependencies: [for pin in stagedGroupRootAuthority.dependencies {{schema_url: pin.schema_url}}]
 }]
 

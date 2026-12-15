@@ -1,4 +1,4 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // SPDX-License-Identifier: Apache-2.0
 
 package statscandidate
@@ -63,7 +63,7 @@ package statscandidate
 
 #Diagnostic: {
 	diagnostic: {severity?: string, ...}
-	error: _
+	error:      _
 }
 #Warning: #Diagnostic & {diagnostic: severity: "Warning"}
 
@@ -72,11 +72,11 @@ package statscandidate
 	// A subprocess must either have a verified successful snapshot/export
 	// or fail. No diagnostic, result, or fallback can invent success.
 	staged: {
-		exit_code: 0
-		report:    string & !=""
+		exit_code:   0
+		report:      string & !=""
 		diagnostics: [...#Warning]
 	} | {
-		exit_code: int & >=1
+		exit_code:   int & >=1
 		diagnostics: [#Diagnostic, ...#Diagnostic]
 	}
 	let admitted = route
@@ -87,14 +87,18 @@ package statscandidate
 			stdout: finished.report
 			// Stock stats drops accumulated warnings after successful
 			// reporting. The explicitly requested native route does not.
-			if admitted == "explicit" {diagnostics: finished.diagnostics}
+			if admitted == "explicit" {
+
+				diagnostics: finished.diagnostics...
+			}
 			if admitted == "paired_candidate" {diagnostics: []}
 		}
 		if finished.exit_code != 0 {
-			diagnostics: finished.diagnostics
+
+			diagnostics: finished.diagnostics...
 		}
 	}
 }
 
-qualificationPlan: #LocalStatsPlan
+qualificationPlan:   #LocalStatsPlan
 qualificationEffect: #StatsEffect & {route: qualificationPlan.result.route}

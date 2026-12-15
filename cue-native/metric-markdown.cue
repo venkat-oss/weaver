@@ -1,4 +1,4 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // SPDX-License-Identifier: Apache-2.0
 
 package registry
@@ -13,23 +13,31 @@ import (
 _enableCompactMetricMarkdown: *true | bool
 
 #MetricName: string & =~"^[a-z][a-z0-9]*(\\.[a-z][a-z0-9_]*)+$"
-markdownMetricNames: [for metric in materialized.metrics if _enableCompactMetricMarkdown {metric.name & #MetricName}]
+markdownMetricNames: [for metric in materialized.metrics if _enableCompactMetricMarkdown {
+	(metric.name & #MetricName)...
+}]
 
 // The marker lookup supplies the validated row before a page can render.
 _markdownGroups: {
 	for metric in materialized.metrics if _enableCompactMetricMarkdown {
 		let name = metric.name
 		let root = strings.Split(name, ".")[0]
-		(root): (name): metricSnippets["registry.metrics."+name]
+		(root): {
+			(name): metricSnippets["registry.metrics."+name]...
+		}
 	}
 }
 
 // Match the v2_forge Markdown metric-namespace target without jq or MiniJinja.
 metricMarkdown: {
 	for root, metrics in _markdownGroups {
-		let names = list.SortStrings([for name, _ in metrics {name}])
+		let names = list.SortStrings([for name, _ in metrics {
+			name...
+		}])
 		(root): "# \(root) Metrics\n\n\n" + strings.Join([
-			for name in names {metrics[name]},
+			for name in names {
+				metrics[name]...
+			},
 		], "\n")
 	}
 }

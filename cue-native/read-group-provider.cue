@@ -1,4 +1,4 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // SPDX-License-Identifier: Apache-2.0
 
 package registry
@@ -37,7 +37,7 @@ _groupResolved: groupResolved & {
 // A leaf row is owned by its package. The transitive lane requires
 // every requested member to be owned by the sole upstream dependency.
 #GroupMemberRow: {
-	#ResolvedAttributeDefinition
+	#ResolvedAttributeDefinition...
 	key: string & !=""
 	if readerMode == "transitive" {provenance: source: 0}
 }

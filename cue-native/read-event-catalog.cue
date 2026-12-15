@@ -1,4 +1,4 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // SPDX-License-Identifier: Apache-2.0
 
 package registry
@@ -51,7 +51,7 @@ eventCatalogReadback: dependencyInputs: eventImportCatalog: #EventImportCatalog 
 			let event = _eventCatalogWireRows[i]
 			let members = [
 				for field, bindings in event if field == "attributes" for binding in bindings {
-					row: json.Unmarshal(json.Marshal(eventCatalogResolved.attribute_catalog[binding.base])) & {#ResolvedAttributeDefinition, key: string & !=""}
+					row: json.Unmarshal(json.Marshal(eventCatalogResolved.attribute_catalog[binding.base])) & {#ResolvedAttributeDefinition..., key: string & !=""}
 					requirement: binding.requirement_level
 				},
 			]

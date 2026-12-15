@@ -1,4 +1,4 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // SPDX-License-Identifier: Apache-2.0
 
 package inference
@@ -7,7 +7,7 @@ import "list"
 
 #ObservationType: "boolean" | "int" | "double" | "string" |
 	"boolean[]" | "int[]" | "double[]" | "string[]"
-#Int64: int & >=-9223372036854775808 & <=9223372036854775807
+let Int64 = int & >=-9223372036854775808 & <=9223372036854775807
 
 // Inference has not supplied semantic requirements or documentation.
 #DelimitedObservation: {
@@ -15,14 +15,14 @@ import "list"
 	stability: "development"
 }
 #InferredAttribute: {
-	#DelimitedObservation
+	#DelimitedObservation...
 	key:  string & !=""
 	type: #ObservationType
 	if type == "boolean" {
 		examples?: bool | ([bool, bool, ...bool] & list.MaxItems(5) & list.UniqueItems())
 	}
 	if type == "int" {
-		examples?: #Int64 | ([#Int64, #Int64, ...#Int64] & list.MaxItems(5) & list.UniqueItems())
+		examples?: Int64 | ([Int64, Int64, ...Int64] & list.MaxItems(5) & list.UniqueItems())
 	}
 	if type == "double" {
 		examples?: float | ([float, float, ...float] & list.MaxItems(5) & list.UniqueItems())
@@ -33,21 +33,21 @@ import "list"
 }
 #InferredBinding: {ref: string & !=""}
 #InferredSignal: {
-	#DelimitedObservation
+	#DelimitedObservation...
 	attributes?: [...#InferredBinding]
 }
 #InferredEvent: {
-	#InferredSignal
+	#InferredSignal...
 	name: string & !=""
 }
 #InferredMetric: {
-	#InferredSignal
+	#InferredSignal...
 	name:       string & !=""
 	instrument: "counter" | "updowncounter" | "gauge" | "histogram"
 	unit:       string
 }
 #InferredSpan: {
-	#InferredSignal
+	#InferredSignal...
 	type: string & !=""
 	kind: "internal" | "server" | "client" | "producer" | "consumer"
 	name: note: type

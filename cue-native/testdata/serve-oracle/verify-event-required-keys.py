@@ -23,13 +23,12 @@ def main():
     p.add_argument("cue", type=Path)
     p.add_argument("--candidate", type=Path)
     p.add_argument("--same-role-predecessor", type=Path)
-    p.add_argument("--same-role-predecessor-cue", type=Path)
     args = p.parse_args()
     stock, cue = args.stock.resolve(), args.cue.resolve()
     assert fixture.sha(stock) == fixture.STOCK_SHA and fixture.sha(cue) == fixture.CUE_SHA
     if bool(args.candidate) != bool(args.same_role_predecessor):
         p.error("candidate and same-role predecessor must be supplied together")
-    predecessor_cue = fixture.predecessor_cue_path(p, args, cue)
+    fixture.require_compiled_cue(p, args, cue)
     c = Path(__file__).resolve().parents[2]
     codec = fixture.encode
     attr = dict(type="string", stability="stable", brief="Fixture key.", examples="x")
@@ -136,7 +135,6 @@ def main():
         assert fixture.sha(new) != fixture.sha(old)
         def local(exe, *flags):
             return cli(exe,"--cue-file",model,"--cue-file",manifest,*flags)
-        prior_env = fixture.predecessor_surface_env(root, env, predecessor_cue)
         for plain in (False, True):
             def surface(exe, surface_env):
                 cmd = local(exe,"--skip-policies") if plain else cli(exe,"--skip-policies","-r",src)
@@ -145,7 +143,7 @@ def main():
                     assert api[0]==200 and fixture.CATALOG not in json.loads(api[4])["paths"]
                     assert spa[0] in (200,404) and spa[2:4]==(None,None) and not spa[1].startswith("application/json")
                     return api,spa
-            assert surface(old,prior_env)==surface(new,env)
+            assert surface(old,env)==surface(new,env)
         set_config(configs)
         native = local(new,"--cue-view-file",conf)
         with fixture.serving(root,[*native,"--skip-policies"],env,True) as http:

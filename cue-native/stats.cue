@@ -1,4 +1,4 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // SPDX-License-Identifier: Apache-2.0
 
 package registry
@@ -21,7 +21,11 @@ import (
 	if len(count) < 3 {value: "enum(card:\(strings.Repeat("0", 3-len(count)))\(count))"}
 }
 _attrTypeLabels: [for _, attr in resolvedRegistry.attributes.local {
-	(#AttributeTypeLabel & {input: attr.type}).value
+
+	(#AttributeTypeLabel & {
+
+		input: attr.type...
+	}).value...
 }]
 _attrTypes: {
 	for label in _attrTypeLabels {
@@ -48,9 +52,15 @@ _units: {
 		(m.unit): len([for _, n in resolvedRegistry.metrics if m.unit == n.unit {1}])
 	}
 }
-_metricCount: len([for _, m in resolvedRegistry.metrics {m}])
+_metricCount: len([for _, m in resolvedRegistry.metrics {
+
+	m...
+}])
 _metricNotesCount: len([for _, metric in resolvedRegistry.metrics for field, note in metric if field == "note" && note != "" {1}])
-_attrCount: len([for _, a in resolvedRegistry.attributes.local {a}])
+_attrCount: len([for _, a in resolvedRegistry.attributes.local {
+
+	a...
+}])
 
 _spanStability: {
 	for _, span in resolvedRegistry.spans {
@@ -63,13 +73,19 @@ _spanKinds: {
 	}
 }
 _spanTextKinds: {
-	for kind, count in _spanKinds {(strings.ToUpper(strings.SliceRunes(kind, 0, 1)) + strings.SliceRunes(kind, 1, len(kind))): count}
+	for kind, count in _spanKinds {
+
+		(strings.ToUpper(strings.SliceRunes(kind, 0, 1)) + strings.SliceRunes(kind, 1, len(kind))): count...
+	}
 }
 _spanCommon: {
-	count: len([for _, span in resolvedRegistry.spans {span}])
+	count: len([for _, span in resolvedRegistry.spans {
+
+		span...
+	}])
 	stability_breakdown: _spanStability
 	deprecated_count:    0
-	total_with_note: len([for _, span in resolvedRegistry.spans for k, _ in span if k == "note" {1}])
+	total_with_note:     len([for _, span in resolvedRegistry.spans for k, _ in span if k == "note" {1}])
 }
 
 _eventStability: {
@@ -77,15 +93,21 @@ _eventStability: {
 		(event.stability): len([for _, other in resolvedRegistry.events if event.stability == other.stability {1}])
 	}
 }
-_eventNames: list.SortStrings([for name, _ in resolvedRegistry.events {name}])
+_eventNames: list.SortStrings([for name, _ in resolvedRegistry.events {
+
+	name...
+}])
 _eventCommon: {
 	count:               len(_eventNames)
 	stability_breakdown: _eventStability
 	deprecated_count:    0
-	total_with_note: len([for _, event in resolvedRegistry.events for k, _ in event if k == "note" {1}])
+	total_with_note:     len([for _, event in resolvedRegistry.events for k, _ in event if k == "note" {1}])
 }
 
-_entityTypesForStats: list.SortStrings([for name, _ in resolvedRegistry.entities {name}])
+_entityTypesForStats: list.SortStrings([for name, _ in resolvedRegistry.entities {
+
+	name...
+}])
 _entityStability: {
 	for _, entity in resolvedRegistry.entities {
 		(entity.stability): len([for _, other in resolvedRegistry.entities if entity.stability == other.stability {1}])
@@ -101,13 +123,16 @@ _entityCommon: {
 	count:               len(_entityTypesForStats)
 	stability_breakdown: _entityStability
 	deprecated_count:    0
-	total_with_note: len([for _, entity in resolvedRegistry.entities for k, _ in entity if k == "note" {1}])
+	total_with_note:     len([for _, entity in resolvedRegistry.entities for k, _ in entity if k == "note" {1}])
 }
 
 #Lines: {
 	counts: [string]: int
 	sortByCount: bool
-	let keys = list.SortStrings([for k, _ in counts {k}])
+	let keys = list.SortStrings([for k, _ in counts {
+
+		k...
+	}])
 	let byCount = list.Sort(keys, {x: string, y: string, less: counts[x] > counts[y] || (counts[x] == counts[y] && x < y)})
 	value: strings.Join([for k in (ifSort.result) {"    - \(k): \(counts[k])\n"}], "")
 	ifSort: {
@@ -155,13 +180,16 @@ statsText: """
 	"""
 
 _attributeGroupCommon: {
-	count: len(_publicAttributeGroupIDs)
+	count:               len(_publicAttributeGroupIDs)
 	stability_breakdown: {}
-	deprecated_count: 0
-	total_with_note:  0
+	deprecated_count:    0
+	total_with_note:     0
 }
 
-_statsMetricNames: list.SortStrings([for name, _ in resolvedRegistry.metrics {name}])
+_statsMetricNames: list.SortStrings([for name, _ in resolvedRegistry.metrics {
+
+	name...
+}])
 
 statsStructured: {
 	version: "v2"

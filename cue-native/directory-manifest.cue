@@ -1,4 +1,4 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // SPDX-License-Identifier: Apache-2.0
 
 package registry
@@ -15,7 +15,7 @@ package registry
 // name to identify, resolve, or publish the registry. Only read-only stats
 // may retain this authored label; check and package keep the strict schema.
 #DirectoryStatsManifest: {
-	#DirectoryDefinitionManifest
+	#DirectoryDefinitionManifest...
 	name?: string
 }
 _statsManifestSource: *false | bool

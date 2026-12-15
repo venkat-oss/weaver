@@ -20,10 +20,9 @@ cue export cue-native/registry.cue cue-native/testdata/http/*.cue -e output
 ```
 
 Use the official CUE OSS v0.18.0 executable. Standalone contracts declare
-their language version per file during the migration. A v0.17.0 declaration
-retains the earlier source rules, not the old evaluator. A v0.18.0
-declaration opts that contract into the newer language. The common
-registry still uses the v0.17.0 rule for closed structs.
+their language version per file. The common registry declares
+`@version(v0.18.0)` and uses the 0.18 rules for closed structs.
+See [migration verification](CUE-018-VERIFICATION.md) for checks.
 Do not put these standalone contract files inside a CUE module that already
 declares its language version. No Rust build, YAML registry input, Rego,
 MiniJinja, or jq is needed to author, validate, and export this slice. The test reads

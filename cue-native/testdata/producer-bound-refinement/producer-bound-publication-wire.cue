@@ -1,4 +1,4 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // SPDX-License-Identifier: Apache-2.0
 
 // Pure, test-only stock wire projection from the checked deep snapshot.
@@ -24,7 +24,7 @@ let deepWireDependencyIndex = {for i, owner in deepWireDependencies {(owner): i}
 // attributes. Catalog rows are the exact resolved binding occurrences.
 // Use package.cue's shared complete-row identity, not key+owner alone.
 #DeepWireCatalogRow: {
-	#CatalogRow
+	#CatalogRow...
 	key:   string & !=""
 	type:  "int" | "string"
 	brief: string & !=""

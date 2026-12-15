@@ -1,4 +1,4 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // SPDX-License-Identifier: Apache-2.0
 
 package registry
@@ -30,11 +30,35 @@ diffInput: #DiffSide & {
 		parts[len(parts)-1]
 	}
 	categories: {
-		registry_attributes: {for name, item in resolvedRegistry.attributes.local {(name): {for k, v in item if k == "deprecated" {(k): v}}}}
-		attribute_groups: {for name, item in _publicAttributeGroups {(name): {for k, v in item if k == "deprecated" {(k): v}}}}
-		metrics: {for name, item in resolvedRegistry.metrics {(name): {for k, v in item if k == "deprecated" {(k): v}}}}
-		events: {for name, item in resolvedRegistry.events {(name): {for k, v in item if k == "deprecated" {(k): v}}}}
-		spans: {for name, item in resolvedRegistry.spans {(name): {for k, v in item if k == "deprecated" {(k): v}}}}
-		resources: {for name, item in resolvedRegistry.entities {(name): {for k, v in item if k == "deprecated" {(k): v}}}}
+		registry_attributes: {for name, item in resolvedRegistry.attributes.local {
+			(name): {for k, v in item if k == "deprecated" {
+				(k): v...
+			}}
+		}}
+		attribute_groups: {for name, item in _publicAttributeGroups {
+			(name): {for k, v in item if k == "deprecated" {
+				(k): v...
+			}}
+		}}
+		metrics: {for name, item in resolvedRegistry.metrics {
+			(name): {for k, v in item if k == "deprecated" {
+				(k): v...
+			}}
+		}}
+		events: {for name, item in resolvedRegistry.events {
+			(name): {for k, v in item if k == "deprecated" {
+				(k): v...
+			}}
+		}}
+		spans: {for name, item in resolvedRegistry.spans {
+			(name): {for k, v in item if k == "deprecated" {
+				(k): v...
+			}}
+		}}
+		resources: {for name, item in resolvedRegistry.entities {
+			(name): {for k, v in item if k == "deprecated" {
+				(k): v...
+			}}
+		}}
 	}
 }

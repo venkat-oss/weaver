@@ -1,4 +1,4 @@
-@version(v0.17.0)
+@version(v0.18.0)
 // SPDX-License-Identifier: Apache-2.0
 
 package registry
@@ -10,7 +10,10 @@ import "strings"
 otelEntitySnippets: {
 	for id, entity in resolvedRegistry.entities {
 		let inputEntity = entity
-		let section = #OtelEntitySection & {input: inputEntity}
-		(id): (#OtelPackageSnippet & {body: strings.TrimSpace(section.body) + "\n\n"}).text
+		let section = #OtelEntitySection & {
+			input: inputEntity...
+		}
+
+		(id): (#OtelPackageSnippet & {body: strings.TrimSpace(section.body) + "\n\n"}).text...
 	}
 }
