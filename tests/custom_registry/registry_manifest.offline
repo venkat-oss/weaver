@@ -1,0 +1,7 @@
+name: acme
+description: This registry contains the semantic conventions for the Acme vendor.
+semconv_version: 0.1.0
+schema_base_url: https://acme.com/schemas/
+dependencies:
+  - schema_url: https://opentelemetry.io/schemas/1.30.0
+    registry_path: tests/custom_registry_dep_v130

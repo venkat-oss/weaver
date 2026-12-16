@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+load("@rules_python//python:defs.bzl", "py_test")
+exports_files(["profiles.bzl", "test_runner.bzl", "test_runner.sh"])
+py_test(
+    name = "toolchain_pins_test",
+    srcs = ["check_toolchain.py"],
+    main = "check_toolchain.py",
+    args = ["$(rootpath //:rust-toolchain.toml)", "$(rootpath //bazel:rust.MODULE.bazel)"],
+    data = ["//:rust-toolchain.toml", "//bazel:rust.MODULE.bazel"],
+    visibility = ["//:__pkg__"],
+)

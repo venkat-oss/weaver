@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+set -euo pipefail
+root=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+read -r version < "$root/.bazelversion"
+[[ "$version" == 9.3.2 ]] || { echo 'Unexpected .bazelversion: update pinned hashes.' >&2; exit 1; }
+case "$(uname -s)/$(uname -m)" in
+    Linux/x86_64) platform=linux-x86_64; sha=2e14c55c298752d71e8a0bbd762665ffce5966c9ad00ec5d1a8b82a58e7bfa06 ;;
+    Linux/aarch64|Linux/arm64) platform=linux-arm64; sha=13d5677509ac5e52f28139d76b1343e8a4aa494451558222599abbb86bff92cb ;;
+    Darwin/x86_64) platform=darwin-x86_64; sha=b6560debbfff9dfb6a52b7aea6fce1465f737790fe4b99c0bb2c6059390c0dbb ;;
+    Darwin/arm64) platform=darwin-arm64; sha=33fc3b489d159a86be0b465e9d1a58e5d03d2cc55faa87d8a19cd4de0a65f569 ;;
+    *) echo 'Use bazelw on Linux/macOS x64/arm64, or bazelw.ps1 on Windows.' >&2; exit 1 ;;
+esac
+digest() {
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi
+}
+cache="${XDG_CACHE_HOME:-${HOME:?HOME must be set}/.cache}/weaver/bazel/$version"
+bin="$cache/bazel-$version-$platform"
+if [[ ! -e "$bin" ]]; then
+    umask 077
+    mkdir -p -- "$cache"
+    dl=$(mktemp "$cache/.bazel.XXXXXXXX")
+    trap 'rm -f -- "$dl"' EXIT
+    curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error --retry 2 \
+        --output "$dl" "https://releases.bazel.build/$version/release/${bin##*/}"
+    actual=$(digest "$dl")
+    [[ "${actual%% *}" == "$sha" ]] || { echo 'Downloaded Bazel checksum mismatch.' >&2; exit 1; }
+    chmod 0755 "$dl"
+    mv -f -- "$dl" "$bin"
+fi
+actual=$(digest "$bin")
+[[ "${actual%% *}" == "$sha" ]] || { printf 'Cached Bazel checksum mismatch: %s\n' "$bin" >&2; exit 1; }
+export DO_NOT_TRACK=1
+cd "$root"
+if [[ $# -eq 1 && $1 == --version ]]; then exec "$bin" --version; fi
+exec "$bin" --nosystem_rc --nohome_rc "$@"

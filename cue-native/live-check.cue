@@ -30,7 +30,7 @@ liveCheckRegistry: {
 		attributes: [
 			for attributeKey in list.SortStrings([for k, _ in resolvedRegistry.attributes.local {k}]) {
 				key: attributeKey
-				resolvedRegistry.attributes.local[attributeKey]
+				for field, value in resolvedRegistry.attributes.local[attributeKey] if field != "key" {(field): value}
 			},
 		]
 		spans: [

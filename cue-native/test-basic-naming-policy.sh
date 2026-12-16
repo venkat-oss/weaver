@@ -5,12 +5,20 @@ cd "$(dirname "$0")/.."
 cue=${CUE:-cue}
 stock=${WEAVER:-weaver}
 native=${WEAVER_CLI:-target/debug/weaver}
-packages=${WEAVER_PACKAGES:?A local checkout of the pinned Weaver Packages oracle is required}
 pin=40f160908195fe8042daeaddfdc6e7e2036aa986
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 "$stock" --version | grep -Fx 'weaver 0.29.0' >/dev/null
-git -C "$packages" archive "$pin" policies/check/naming_conventions diagnostic_templates | tar -xf - -C "$tmp"
+if [ -n "${WEAVER_PACKAGES_ARCHIVE:-}" ]; then
+    printf '%s  %s\n' "7aa164e63a8386ce6b3d8a2a0b27f8cdf55a44f1913eb7604c82b0fec1b08344" \
+        "$WEAVER_PACKAGES_ARCHIVE" | sha256sum -c --status
+    top="opentelemetry-weaver-packages-$pin"
+    tar --strip-components=1 -xzf "$WEAVER_PACKAGES_ARCHIVE" -C "$tmp" \
+        "$top/policies/check/naming_conventions" "$top/diagnostic_templates"
+else
+    packages=${WEAVER_PACKAGES:?A local checkout of the pinned Weaver Packages oracle is required}
+    git -C "$packages" archive "$pin" policies/check/naming_conventions diagnostic_templates | tar -xf - -C "$tmp"
+fi
 source="$tmp/policies/check/naming_conventions"
 printf '# Isolated configuration.\n' >"$tmp/weaver.toml"
 mkdir "$tmp/control" "$tmp/rules"

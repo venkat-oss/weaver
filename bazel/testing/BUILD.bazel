@@ -1,0 +1,146 @@
+# SPDX-License-Identifier: Apache-2.0
+load("@rules_python//python:defs.bzl", "py_test")
+load(":loopback.bzl", "loopback_tests")
+load(":otel_git.bzl", "otel_git_tests")
+load(":release_shell.bzl", "release_shell_tests")
+load(":scenario.bzl", "scenario")
+load(":scenarios.bzl", "declare_scenarios")
+load(":alternate_profiles.bzl", "alternate_profile_tests")
+load(":snapshot_cohorts.bzl", "snapshot_cohorts")
+
+alternate_profile_tests()
+declare_scenarios()
+release_shell_tests()
+loopback_tests()
+
+# Bounded local developer loop; do not expand this to an entire release suite.
+test_suite(
+    name = "fast_regressions",
+    tests = [
+        ":entity_refinements_test",
+        ":event_refinement_attributes_test",
+        ":event_refinement_metadata_test",
+        ":metric_refinement_chains_test",
+        ":metric_refinements_test",
+        ":span_baseline_test",
+        ":span_refinements_test",
+        ":spans_test",
+    ],
+)
+
+scenario(
+    name = "official_policy_test",
+    script = "//cue-native:bazel-official-policy.sh",
+    fixtures = [
+        "//cue-native:association_resolution_evidence.py",
+        "//cue-native:authored-enum-policy.cue",
+        "//cue-native:enum_id_boundary_evidence.py",
+        "//cue-native:import-v2.cue",
+        "//cue-native:materialized.cue",
+        "//cue-native:package-policy.cue",
+        "//cue-native:policy-baseline.cue",
+        "//cue-native:qualify-official-policy.py",
+        "//cue-native:registry.cue",
+        "//cue-native:testdata/official-policy/ledger.json",
+    ],
+    parity = True,
+    packages_oracle = True,
+)
+
+# Git fixtures reconstruct the historical commits from the existing pinned archives.
+scenario(
+    name = "composed_jvm_rename_cli_test",
+    script = "//cue-native:test-composed-jvm-rename-cli.sh",
+    fixtures = [
+        "//cue-native:evolution-batch.cue",
+        "//cue-native:evolution-composition.cue",
+        "//cue-native:evolution-projection-seed.cue",
+        "//cue-native:evolution.cue",
+        "//cue-native:registry.cue",
+    ],
+    git_archive = "@semconv_v140//:archive",
+    git_commit = ":semconv-v140.commit.b64",
+    git_fixture_kind = "semconv_v140",
+)
+
+scenario(
+    name = "deprecation_rename_policy_test",
+    script = "//cue-native:test-deprecation-rename-policy.sh",
+    fixtures = [
+        "//cue-native:import-v2.cue",
+        "//cue-native:materialized.cue",
+        "//cue-native:package-policy.cue",
+        "//cue-native:registry.cue",
+        "//cue-native:testdata/package/publication.cue",
+    ],
+    git_archive = "@weaver_packages//:archive",
+    git_commit = ":packages.commit.b64",
+    git_fixture_kind = "packages",
+    parity = True,
+)
+
+test_suite(
+    name = "git_fixture_regressions",
+    tests = [
+        ":composed_jvm_rename_cli_test",
+        ":deprecation_rename_policy_test",
+    ],
+)
+
+otel_git_tests()
+
+snapshot_cohorts()
+
+# This original check explicitly depends on a complete Git index. The local,
+# noncacheable boundary is deliberate; a reduced runfile tree cannot stand in
+# for the tracked Docker build context.
+_DOCKER_CONTEXT_INPUTS = [
+    "//cue-native:test-docker-build-context.sh",
+    "//cue-native:check-docker-build-context.py",
+    "//:Dockerfile",
+    "//:.dockerignore",
+]
+
+py_test(
+    name = "docker_build_context_test",
+    srcs = ["run_docker_context.py"],
+    main = "run_docker_context.py",
+    args = ["$(rlocationpath %s)" % label for label in _DOCKER_CONTEXT_INPUTS],
+    data = _DOCKER_CONTEXT_INPUTS,
+    deps = ["@rules_python//python/runfiles"],
+    env_inherit = ["WEAVER_SOURCE_ROOT"],
+    legacy_create_init = 0,
+    tags = ["block-network", "local", "manual", "no-cache"],
+    target_compatible_with = ["@platforms//cpu:x86_64", "@platforms//os:linux"],
+)
+
+# Explicit full offline subset (not the whole historical release gate).
+test_suite(
+    name = "offline_regressions",
+    tests = [
+        ":git_fixture_regressions",
+        ":local_cli_surfaces_regressions",
+        ":local_directory_model_regressions",
+        ":local_evolution_regressions",
+        ":local_generator_regressions",
+        ":local_graph_regressions",
+        ":local_misc_regressions",
+        ":local_provider_regressions",
+        ":local_replay_regressions",
+        ":local_staged_regressions",
+        ":model_regressions",
+        ":otel_git_regressions",
+        ":packages_snapshot_extra_regressions",
+        ":packages_snapshot_policy_regressions",
+        ":parity",
+        ":semconv_snapshot_directory_regressions",
+        ":semconv_snapshot_exclusive_regressions",
+        ":semconv_snapshot_extra_regressions",
+        ":semconv_snapshot_regressions",
+        ":v1_db_deprecation_provenance_test",
+        ":v1_mcp_helper_note_inheritance_test",
+        ":v1_metric_deprecation_test",
+        ":v1_private_helper_extends_test",
+    ],
+    tags = ["manual"],
+)

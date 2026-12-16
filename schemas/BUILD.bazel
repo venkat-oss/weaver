@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+
+exports_files(
+    [
+        "definition-manifest.v2.json",
+        "policy.finding.json",
+        "publication-manifest.v2.json",
+        "semconv.diff.v2.json",
+        "semconv.materialized.v2.json",
+        "semconv.resolved.v2.json",
+        "semconv.schema.v2.json",
+        "weaver-config.json",
+    ],
+    visibility = ["//bazel/ci:__pkg__"],
+)

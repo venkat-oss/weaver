@@ -4,7 +4,12 @@
 
 use assert_cmd::Command;
 use std::fs;
-use std::path::Path;
+use std::path::{absolute, Path, PathBuf};
+
+fn fixture_root() -> PathBuf {
+    // Bazel's manifest dir is relative to the Rust test cwd, not the CLI's temp project.
+    absolute(env!("CARGO_MANIFEST_DIR")).expect("Failed to resolve test fixture root")
+}
 
 /// This test checks the CLI interface for the registry generate command.
 /// This test doesn't count for the coverage report as it runs a separate process.
@@ -62,7 +67,7 @@ fn test_cli_interface() {
 /// flag, which collides with `generate`'s own `-c`).
 #[test]
 fn test_generate_merges_template_acronyms_from_weaver_toml() {
-    let registry = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let registry = fixture_root()
         .join("crates")
         .join("weaver_codegen_test")
         .join("semconv_registry");
@@ -128,7 +133,7 @@ fn test_generate_merges_template_acronyms_from_weaver_toml() {
 
 #[test]
 fn test_generate_merges_template_text_maps_from_weaver_toml() {
-    let registry = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let registry = fixture_root()
         .join("crates")
         .join("weaver_codegen_test")
         .join("semconv_registry");
@@ -205,7 +210,7 @@ templates:
 
 #[test]
 fn test_generate_loads_jq_modules_from_template_package() {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let fixture = fixture_root()
         .join("tests")
         .join("registry_generate")
         .join("jq_modules");
@@ -263,7 +268,7 @@ fn test_generate_loads_jq_modules_from_template_package() {
 /// package's modules without replacing Weaver's built-in JQ prelude.
 #[test]
 fn test_generate_loads_jq_modules_from_weaver_toml() {
-    let registry = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let registry = fixture_root()
         .join("crates")
         .join("weaver_codegen_test")
         .join("semconv_registry");
@@ -326,7 +331,7 @@ fn test_generate_loads_jq_modules_from_weaver_toml() {
 
 #[test]
 fn test_generate_reports_invalid_jq_module_source() {
-    let registry = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let registry = fixture_root()
         .join("crates")
         .join("weaver_codegen_test")
         .join("semconv_registry");
@@ -386,7 +391,7 @@ fn test_generate_reports_invalid_jq_module_source() {
 /// when the param flips the `when` expression to true.
 #[test]
 fn test_generate_template_when_gates_output() {
-    let registry = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let registry = fixture_root()
         .join("crates")
         .join("weaver_codegen_test")
         .join("semconv_registry");

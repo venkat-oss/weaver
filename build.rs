@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use std::{path::Path, time::SystemTime};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    println!("cargo::rustc-check-cfg=cfg(weaver_bazel)");
     emit_legacy_helper_digest();
     // The gRPC OTLP Receiver is vendored in `src/otlp_receiver/receiver` to avoid
     // depending on protoc in GitHub Actions.

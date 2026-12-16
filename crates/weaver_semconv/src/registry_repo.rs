@@ -742,8 +742,7 @@ mod tests {
 
         // Verify archive entry count limit via LocalArchive.
         let archive_path = VirtualDirectoryPath::LocalArchive {
-            path: "../../crates/weaver_common/tests/test_data/semconv_registry_v1.26.0.zip"
-                .to_owned(),
+            path: "tests/test_data/semconv_registry_v1.26.0.zip".to_owned(),
             sub_folder: Some("model".to_owned()),
         };
         let too_few_files = VirtualDirectoryLoader::new().with_limits(VdirLimits {

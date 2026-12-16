@@ -1,0 +1,23 @@
+# Native platform packages provide the required binaries without lifecycle scripts.
+allowBuilds: {}
+
+# Hoisting hides these undeclared package edges. Use the existing pinned versions.
+packageExtensions:
+  '@swagger-api/apidom-ns-asyncapi-3@1.13.3':
+    dependencies:
+      '@swagger-api/apidom-error': 1.13.3
+      '@swagger-api/apidom-ns-json-schema-draft-7': 1.13.3
+  '@swagger-api/apidom-reference@1.13.3':
+    dependencies:
+      '@swagger-api/apidom-ns-asyncapi-3': 1.13.3
+  '@swaggerexpert/json-pointer@2.10.2':
+    dependencies:
+      '@swagger-api/apidom-core': 1.13.3
+      immutable: 5.1.9
+      minim: 0.23.8
+  safe-buffer@5.2.1:
+    dependencies:
+      buffer: 6.0.3
+  swagger-ui-react@5.34.1:
+    dependencies:
+      to-buffer: 1.2.2

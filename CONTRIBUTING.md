@@ -15,6 +15,9 @@ For a guide on making schema changes, see [docs/developer-guide.md](docs/develop
 
 ### How to build and test a change
 
+A parallel [Bazel development and release path](docs/bazel.md) is available for
+Linux x64 candidate builds. Keep the checks below for coverage not yet migrated.
+
 Run `cargo xtask validate` to check the structure of the project.
 
 Run `cargo test --all` to run the tests. Alternatively, use

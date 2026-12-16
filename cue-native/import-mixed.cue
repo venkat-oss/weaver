@@ -326,10 +326,10 @@ import (
 #DispatchLegacyGroup: {
 	raw:     #LegacyGroupHeader
 	checked: raw
-	if raw.type == "metric" {checked: #LegacyMetricGroup...}
-	if raw.type == "span" {checked: #LegacySpanGroup...}
-	if raw.type == "event" {checked: #LegacyEventGroup...}
-	if raw.type == "entity" {checked: #LegacyEntityGroup...}
+	if raw.type == "metric" {checked: __closeAll({#LegacyMetricGroup...})}
+	if raw.type == "span" {checked: __closeAll({#LegacySpanGroup...})}
+	if raw.type == "event" {checked: __closeAll({#LegacyEventGroup...})}
+	if raw.type == "entity" {checked: __closeAll({#LegacyEntityGroup...})}
 	if raw.type == "attribute_group" {
 		let keys = [for k, _ in raw {
 			k
@@ -337,16 +337,16 @@ import (
 		let isPublic = list.Contains(keys, "visibility")
 		let extends = list.Contains(keys, "extends")
 		if isPublic {
-			if extends {checked: #LegacyPublicGroupExtension...}
-			if !extends {checked: #LegacyPublicGroupDefinition...}
+			if extends {checked: __closeAll({#LegacyPublicGroupExtension...})}
+			if !extends {checked: __closeAll({#LegacyPublicGroupDefinition...})}
 		}
 		if !isPublic {
 			let defs = [for k, v in raw if k == "attributes" for attr in v
 			for field, _ in attr if field == "id" {
 				field
 			}]
-			if len(defs) > 0 {checked: #LegacyAttributeGroup...}
-			if len(defs) == 0 {checked: #LegacyPrivateHelper...}
+			if len(defs) > 0 {checked: __closeAll({#LegacyAttributeGroup...})}
+			if len(defs) == 0 {checked: __closeAll({#LegacyPrivateHelper...})}
 		}
 	}
 }
@@ -435,7 +435,7 @@ _mixedInputs: [
 		if !list.Contains(versions, "definition/2") {
 			validated: (#DispatchLegacySource & {
 				raw: definition...
-			}).checked...
+			}).checked
 		}
 	},
 ]
@@ -1265,7 +1265,7 @@ _v1BodyPreflightStructure: [
 
 			document: (#DispatchLegacySource & {
 				raw: structural...
-			}).checked...
+			}).checked
 		}
 	},
 ]

@@ -26,7 +26,8 @@ mod role_evolution;
 
 /// Embedded default schema changes templates
 #[cfg(feature = "legacy-jinja")]
-static DEFAULT_DIFF_TEMPLATES: Dir<'_> = include_dir!("defaults/diff_templates");
+static DEFAULT_DIFF_TEMPLATES: Dir<'_> =
+    include_dir!("$CARGO_MANIFEST_DIR/defaults/diff_templates");
 
 /// Compare two versions of a semantic convention registry and report the differences.
 #[weaver_command(section = "diff", no_policy)]

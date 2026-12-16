@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+load("@aspect_rules_js//js:defs.bzl", "js_binary", "js_run_binary")
+load("@weaver_ui_npm//:defs.bzl", "npm_link_all_packages")
+load(":exec_dist.bzl", "exec_dist")
+load(":verification.bzl", "ui_verification")
+npm_link_all_packages(name = "node_modules")
+exports_files([".npmrc", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"])
+# Tailwind's legacy Vite build scanned these UI inputs, including prose and
+# fixture values. Declare them so the sandbox reproduces the same CSS without
+# scanning unrelated repository files or the Bazel launcher scripts.
+js_binary(
+    name = "vite_build",
+    entry_point = "build-bazel.mjs",
+    data = [
+        ":node_modules",
+        ".npmrc",
+        "README.md",
+        "eslint.config.js",
+        "index.html",
+        "package.json",
+        "playwright.config.ts",
+        "tsconfig.app.json",
+        "tsconfig.json",
+        "tsconfig.node.json",
+        "vite.config.ts",
+    ] + glob(["e2e/**", "public/**", "src/**"]),
+)
+js_run_binary(name = "build_dist", tool = ":vite_build", chdir = package_name(), out_dirs = ["dist"])
+exec_dist(name = "dist", source = ":build_dist", visibility = ["//visibility:public"])
+ui_verification()

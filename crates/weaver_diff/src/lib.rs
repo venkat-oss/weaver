@@ -309,19 +309,12 @@ mod tests {
 
     #[test]
     fn test_diff_dir() {
-        let expected_dir = "./src";
-        let observed_dir = "./src";
-
-        let are_identical =
-            diff_dir(&expected_dir, &observed_dir).expect("Failed to diff directories");
-        assert!(are_identical);
-
-        let expected_dir = "./src";
-        let observed_dir = "../weaver_cache/src";
-
-        let are_identical =
-            diff_dir(&expected_dir, &observed_dir).expect("Failed to diff directories");
-        assert!(!are_identical);
+        let expected_dir = "tests/fixtures/diff/expected";
+        let observed_dir = "tests/fixtures/diff/observed";
+        assert!(Path::new(expected_dir).join("content.txt").is_file());
+        assert!(Path::new(observed_dir).join("content.txt").is_file());
+        assert!(diff_dir(&expected_dir, &expected_dir).expect("Failed to diff directories"));
+        assert!(!diff_dir(&expected_dir, &observed_dir).expect("Failed to diff directories"));
     }
 
     #[test]

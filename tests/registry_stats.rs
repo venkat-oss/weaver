@@ -10,12 +10,29 @@ use assert_cmd::Command;
 /// This test doesn't count for the coverage report as it runs a separate process.
 #[test]
 fn test_cli_interface() {
+    // Keep the original remote manifest usable as a transport probe, but do
+    // not make the CLI stats assertion depend on GitHub availability.
+    let registry = tempfile::tempdir().expect("failed to create custom registry directory");
+    // The registry walker skips hidden directories, including tempfile roots.
+    let registry_path = registry.path().join("registry");
+    std::fs::create_dir(&registry_path).expect("failed to create registry fixture root");
+    for (source, destination) in [
+        ("custom_registry.yaml", "custom_registry.yaml"),
+        ("registry_manifest.offline", "registry_manifest.yaml"),
+    ] {
+        std::fs::copy(
+            Path::new("tests/custom_registry").join(source),
+            registry_path.join(destination),
+        )
+        .expect("failed to stage custom registry fixture");
+    }
+
     let mut cmd = Command::cargo_bin("weaver").unwrap();
     let output = cmd
         .arg("registry")
         .arg("stats")
         .arg("-r")
-        .arg("tests/custom_registry")
+        .arg(&registry_path)
         .timeout(std::time::Duration::from_secs(60))
         .output()
         .expect("failed to execute process");
@@ -24,6 +41,12 @@ fn test_cli_interface() {
         output.status.success(),
         "Process did not exit successfully. Stderr: {}",
         String::from_utf8_lossy(&output.stderr)
+    );
+    let stats = String::from_utf8_lossy(&output.stdout);
+    assert!(stats.contains("- 2 groups"), "unexpected registry stats: {stats}");
+    assert!(
+        stats.contains("Total number of attributes: 3"),
+        "dependency attribute was not resolved: {stats}"
     );
 }
 

@@ -33,10 +33,17 @@ fn test_cli_interface() {
 
     // Load the official semantic convention registry into a local cache.
     // No parsing errors should be observed.
-    let registry_path = VirtualDirectoryPath::GitRepo {
-        url: SEMCONV_REGISTRY_URL.to_owned(),
-        sub_folder: Some(SEMCONV_REGISTRY_MODEL.to_owned()),
-        refspec: Some(String::from("main")),
+    let registry_path = match std::env::var("WEAVER_BAZEL_SEMCONV_V140_ARCHIVE") {
+        Ok(path) => VirtualDirectoryPath::LocalArchive {
+            path,
+            sub_folder: Some(SEMCONV_REGISTRY_MODEL.to_owned()),
+        },
+        Err(std::env::VarError::NotPresent) => VirtualDirectoryPath::GitRepo {
+            url: SEMCONV_REGISTRY_URL.to_owned(),
+            sub_folder: Some(SEMCONV_REGISTRY_MODEL.to_owned()),
+            refspec: Some(String::from("main")),
+        },
+        Err(error) => panic!("invalid test archive path: {error}"),
     };
 
     let schema_url: Option<SchemaUrl> = Some(

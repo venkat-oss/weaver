@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: Apache-2.0
+module(
+    name = "weaver",
+    version = "0.29.0",
+    bazel_compatibility = [">=9.3.2"],
+)
+
+bazel_dep(name = "bazel_lib", version = "3.7.0")
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_cc", version = "0.2.29")
+bazel_dep(name = "rules_python", version = "2.5.2")
+bazel_dep(name = "rules_rust", version = "0.75.0")
+bazel_dep(name = "rules_shell", version = "0.10.0")
+# This BCR release includes the upstream Bazel 9 compatibility patch.
+bazel_dep(name = "toolchains_musl", version = "0.1.27.bcr.1")
+
+musl_cc = use_extension("@toolchains_musl//:toolchains_musl.bzl", "toolchains_musl")
+musl_cc.config(extra_target_compatible_with = ["//bazel/package:musl"])
+use_repo(musl_cc, "musl_toolchains_hub")
+register_toolchains("@musl_toolchains_hub//:all")
+register_toolchains("//bazel/package:linux_amd64_static_test_host")
+
+include("//bazel:rust.MODULE.bazel")
+
+python = use_extension("@rules_python//python/extensions:python.bzl", "python")
+python.toolchain(is_default = True, python_version = "3.13.18")
+
+# Cargo is dependency metadata only. Compilation and tests use Bazel actions.
+crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
+# Generated dependency selects live in external repos; these labels refer
+# back to the main Weaver repository and distinguish Linux's libc axis.
+crate.render_config(
+    platforms_template = "@@//bazel/triples:{triple}",
+    repositories = ["crates"],
+)
+crate.from_cargo(
+    name = "crates",
+    cargo_lockfile = "//:Cargo.lock",
+    host_tools = "@weaver_rust_host_tools",
+    manifests = ["//:Cargo.toml"],
+    skip_cargo_lockfile_overwrite = True,
+    supported_platform_triples = [
+        "aarch64-apple-darwin",
+        "aarch64-pc-windows-msvc",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-unknown-linux-musl",
+        "x86_64-apple-darwin",
+        "x86_64-pc-windows-msvc",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-linux-musl",
+    ],
+)
+use_repo(crate, "crates")
+
+weaver_tools = use_extension("//bazel:bootstrap.bzl", "tools")
+use_repo(
+    weaver_tools,
+    "cue_darwin_amd64",
+    "cue_darwin_arm64",
+    "cue_linux_amd64",
+    "cue_linux_arm64",
+    "cue_runtime",
+    "cue_windows_amd64",
+    "cue_windows_arm64",
+    "semconv_v140",
+    "weaver_packages",
+    "weaver_stock",
+)
+include("//ui:ui.MODULE.bazel")
+include("//bazel/package/global_release:installer-rendering.MODULE.bazel")

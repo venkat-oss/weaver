@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+
+http_archive(
+    name = "weaver_dist_templates",
+    urls = ["https://codeload.github.com/axodotdev/cargo-dist/tar.gz/refs/tags/v0.34.0"],
+    type = "tar.gz",
+    sha256 = "3bf0351c118f8f601a985c35f442ab7564eb4979bd9f8a6b6ef88bedf5d37675",
+    strip_prefix = "cargo-dist-0.34.0",
+    build_file_content = """
+exports_files([
+    "cargo-dist/templates/installer/installer.sh.j2",
+    "cargo-dist/templates/installer/installer.ps1.j2",
+    "LICENSE-APACHE",
+    "LICENSE-MIT",
+])
+""",
+)
+
+# Only the release renderer uses this wheel. It does not add MiniJinja
+# as a runtime dependency of Weaver or of the rendered scripts.
+http_file(
+    name = "weaver_installer_minijinja",
+    urls = ["https://files.pythonhosted.org/packages/ad/ed/14056592c0008a0945e96966c5e2b215579d6f3487032d7ba2d8ad2e9c12/minijinja-2.24.0-cp38-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"],
+    downloaded_file_path = "minijinja-2.24.0-cp38-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+    sha256 = "b5a4dbd73f2c02ab6d0ab0b62b68a7d2557e5d45723d3b4e423b7c3877f31cad",
+)

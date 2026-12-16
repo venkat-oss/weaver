@@ -25,7 +25,8 @@ use weaver_macros::weaver_command;
 
 /// Embedded default stats templates.
 #[cfg(feature = "legacy-jinja")]
-static DEFAULT_STATS_TEMPLATES: Dir<'_> = include_dir!("defaults/stats_templates");
+static DEFAULT_STATS_TEMPLATES: Dir<'_> =
+    include_dir!("$CARGO_MANIFEST_DIR/defaults/stats_templates");
 
 const STATS_PROJECTION: (&str, &str) = ("stats.cue", include_str!("../../cue-native/stats.cue"));
 
@@ -509,14 +510,17 @@ mod bound_runtime_tests {
     use crate::registry::cue::CueExecutable;
     use crate::registry::cue_directory_check::snapshot_local_for_stats_with;
     use sha2::{Digest, Sha256};
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     use std::process::Command;
     use std::{fs, io};
 
     #[test]
     #[ignore = "requires the pinned tool archive, stock Weaver, and a poisoned PATH fixture"]
     fn local_stats_uses_one_immutable_cue_for_every_stage() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR")
+                .unwrap_or_else(|| env!("CARGO_MANIFEST_DIR").into()),
+        );
         let archive = std::env::var_os("WEAVER_CUE_ARCHIVE").expect("absolute pinned CUE archive");
         let stock =
             PathBuf::from(std::env::var_os("WEAVER").expect("absolute pinned stock Weaver"));

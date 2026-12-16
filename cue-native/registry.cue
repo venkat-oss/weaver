@@ -19,7 +19,7 @@ import (
 #ExplainedRecommendation: close({recommended: string, conditionally_required?: _|_, opt_in?: _|_})
 #ExplainedOptIn: close({opt_in: string, conditionally_required?: _|_, recommended?: _|_})
 #OptInRequirement:        "opt_in" | #ExplainedOptIn
-#Requirement:             "required" | "recommended" | #OptInRequirement | #ConditionalRequirement | #ExplainedRecommendation
+#Requirement:             "required" | "recommended" | #OptInRequirement | #ConditionalRequirement | #ExplainedRecommendation | error("requirement_level: expected one valid binding requirement")
 
 #ScalarType:             "string" | "int" | "boolean" | "double"
 #ArrayType:              "string[]" | "int[]" | "boolean[]" | "double[]"
@@ -432,7 +432,7 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	note?:              string
 	requirement_level?: #SignalRequirement
 	attributes: [string]: #Reference
-	if attribute_entries != _|_ {attributes: close({})...}
+	if attribute_entries != _|_ {attributes: close({})}
 }
 
 #AttributeRemoval: {ref?: _|_, ref_group?: _|_, unref: string & !=""}
@@ -594,7 +594,7 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 #Span: {
 	legacy_binding_stability?: [string & !=""]: #V2SignalStability
 	attribute_entries?: #SpanGroupEntries
-	if attribute_entries != _|_ {attributes: close({})...}
+	if attribute_entries != _|_ {attributes: close({})}
 	deprecated?:  #V2Deprecation
 	annotations?: #SpanPolicyAnnotations
 	#HasAssociations...
@@ -610,7 +610,7 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 
 #Event: {
 	attribute_entries?: #GroupEntries
-	if attribute_entries != _|_ {attributes: close({})...}
+	if attribute_entries != _|_ {attributes: close({})}
 	deprecated?:  #V2Deprecation
 	annotations?: #EventAnnotations
 	#HasAssociations...
@@ -1053,9 +1053,9 @@ _localEntityAssociationIDs: list.Concat([_declaredEntityTypes, _entityRefinement
 	provenance: {source: #SchemaURL}
 	identity:   [__closeAll({#Attribute..., key: string & !="", type: #ConcreteAttributeType}), ...__closeAll({#Attribute..., key: string & !="", type: #ConcreteAttributeType})]
 }
-#BoundEntityAssociation: #BoundEntityLeaf |
-	{one_of: [#BoundEntityAssociation, ...#BoundEntityAssociation]} |
-	{all_of: [#BoundEntityAssociation, ...#BoundEntityAssociation]}
+#BoundEntityAssociation: (#BoundEntityLeaf & {one_of?: _|_, all_of?: _|_}) |
+	{one_of: [#BoundEntityAssociation, ...#BoundEntityAssociation], all_of?: _|_, type?: _|_, provenance?: _|_, identity?: _|_} |
+	{all_of: [#BoundEntityAssociation, ...#BoundEntityAssociation], one_of?: _|_, type?: _|_, provenance?: _|_, identity?: _|_}
 #ProjectBoundAssociation: {
 	input: #BoundEntityAssociation
 	value: {
@@ -4043,7 +4043,7 @@ _eventImportChecks: {
 						nonemptyNote: value & !=""
 					}
 					for field, removals in decl if field == "attributes" {
-						bindingRemovals: removals & [...#AttributeRemoval]
+						bindingRemovals: (removals & [...#AttributeRemoval]) | error("bindingRemovals: wildcard event refinements permit only attribute removals")
 					}
 				}
 			}
@@ -5861,7 +5861,7 @@ resolvedRegistry: #ResolvedRegistry & {
 		// Freeze the witnessed value before it meets the canonical model's
 		// constraints. Unification alone permits adding optional metadata.
 		let sealed = {(id): json.Unmarshal(json.Marshal(staged.payload))}
-		imported_public_attribute_groups: close(sealed)...
+		imported_public_attribute_groups: close(sealed)
 		if imported_public_attribute_groups != sealed {
 			error("resolved public group facts differ from the sealed staged proof")
 		}

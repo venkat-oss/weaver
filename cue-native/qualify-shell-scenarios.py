@@ -134,6 +134,8 @@ def main():
                         help="local OpenTelemetry semantic conventions checkout containing v1.40.0")
     parser.add_argument("--exclusive-scenario", action="append", default=[], metavar="NAME",
                         help="run an additional named scenario without other shell scenarios active")
+    parser.add_argument("--exclusive-cue-memory-mib", type=int, metavar="MIB",
+                        help="Go soft memory budget for CUE in serial scenarios only")
     parser.add_argument("--cue", default="cue", type=executable)
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--timeout-seconds", type=int, default=300,
@@ -142,6 +144,8 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.jobs <= 32:
         parser.error("--jobs must be between 1 and 32")
+    if args.exclusive_cue_memory_mib is not None and not 512 <= args.exclusive_cue_memory_mib <= 4096:
+        parser.error("--exclusive-cue-memory-mib must be between 512 and 4096")
     if not 1 <= args.timeout_seconds <= 3600:
         parser.error("--timeout-seconds must be between 1 and 3600")
     if run(args.stock, "--version") != "weaver 0.29.0":
@@ -193,6 +197,8 @@ def main():
         "exclusiveScenarios": sorted(exclusive),
         "scenarioTimeoutSeconds": args.timeout_seconds,
     }
+    if args.exclusive_cue_memory_mib is not None:
+        manifest["exclusiveCueMemoryMiB"] = args.exclusive_cue_memory_mib
     if evidence.exists():
         parser.error("evidence directory already exists")
     hashes = {path.name: sha(path) for path in cases}
@@ -200,10 +206,15 @@ def main():
 
     def invoke(path):
         log = evidence / f"{path.name}.log"
+        # Fixture checkouts are bound after invoke is defined. Derive the
+        # per-case environment at launch, not from an early snapshot.
+        case_env = env
+        if args.exclusive_cue_memory_mib is not None and path.name in exclusive:
+            case_env = dict(env, GOMEMLIMIT=f"{args.exclusive_cue_memory_mib}MiB")
         timed_out = False
         with log.open("wb") as stream:
             proc = subprocess.Popen(
-                [str(path)], cwd=ROOT, env=env, stdout=stream,
+                [str(path)], cwd=ROOT, env=case_env, stdout=stream,
                 stderr=subprocess.STDOUT, start_new_session=True,
             )
             try:

@@ -9,12 +9,15 @@ use assert_cmd::Command;
 #[test]
 fn test_cli_interface() {
     // Test OTel official semantic convention registry.
-    // This test requires internet access to fetch the registry.
+    // Bazel stages the pinned official registry for its offline suite.
+    // Cargo and the explicit network target exercise the default download.
     // This registry should always be valid!
     let mut cmd = Command::cargo_bin("weaver").unwrap();
+    cmd.arg("registry").arg("check");
+    if let Ok(archive) = std::env::var("WEAVER_BAZEL_SEMCONV_V140_ARCHIVE") {
+        cmd.args(["-r", &format!("{archive}[model]")]);
+    }
     let output = cmd
-        .arg("registry")
-        .arg("check")
         .timeout(std::time::Duration::from_secs(60))
         .output()
         .expect("failed to execute process");

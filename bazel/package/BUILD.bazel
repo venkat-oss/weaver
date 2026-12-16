@@ -1,0 +1,234 @@
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_python//python:defs.bzl", "py_binary", "py_test")
+load(":package.bzl", "linux_pair", "oci_layout", "release_archive")
+
+py_binary(name = "pair_tar", srcs = ["pair_tar.py"])
+py_binary(name = "oci_layout_tool", srcs = ["oci_layout.py"], main = "oci_layout.py")
+py_binary(name = "release_archive_tool", srcs = ["release_archive.py"], main = "release_archive.py")
+
+_LINUX = ["@platforms//os:linux"]
+_AMD64 = ["@platforms//cpu:x86_64"]
+_ARM64 = ["@platforms//cpu:aarch64"]
+_LINUX_ARCHES = (("amd64", _AMD64), ("arm64", _ARM64))
+
+constraint_setting(
+    name = "linux_libc",
+    default_constraint_value = ":non_musl",
+    visibility = ["//visibility:public"],
+)
+constraint_value(name = "non_musl", constraint_setting = ":linux_libc", visibility = ["//visibility:public"])
+constraint_value(name = "musl", constraint_setting = ":linux_libc", visibility = ["//visibility:public"])
+config_setting(name = "default_artifact_abi", constraint_values = [":non_musl"], visibility = ["//visibility:public"])
+
+[
+    platform(
+        name = "linux_" + arch + "_musl",
+        constraint_values = _LINUX + cpu + [":musl"],
+        visibility = ["//visibility:public"],
+    )
+    for arch, cpu in _LINUX_ARCHES
+]
+
+[
+    linux_pair(
+        name = "linux_" + arch,
+        arch = arch,
+        cue_archive = "@cue_linux_" + arch + "//:archive",
+        installer = "//cue-native:install-linux-runtime.py",
+        license = "//:LICENSE",
+        weaver = "//:weaver",
+        exec_compatible_with = _LINUX + cpu,
+        tags = ["manual"] if arch == "arm64" else [],
+        target_compatible_with = _LINUX + cpu + [":non_musl"],
+    )
+    for arch, cpu in _LINUX_ARCHES
+]
+
+[
+    linux_pair(
+        name = "linux_" + arch + "_static",
+        arch = arch,
+        cue_archive = "@cue_linux_" + arch + "//:archive",
+        installer = "//cue-native:install-linux-runtime.py",
+        license = "//:LICENSE",
+        static_musl = True,
+        weaver = "//:weaver",
+        exec_compatible_with = _LINUX,
+        tags = ["manual"],
+        target_compatible_with = _LINUX + cpu + [":musl"],
+    )
+    for arch, cpu in _LINUX_ARCHES
+]
+
+[
+    linux_pair(
+        name = "linux_amd64_" + role,
+        cue_archive = "@cue_linux_amd64//:archive",
+        installer = "//cue-native:install-linux-runtime.py",
+        license = "//:LICENSE",
+        profile = role + "-local-v2-stats",
+        weaver = "//:weaver",
+        exec_compatible_with = _LINUX + _AMD64,
+        tags = ["manual"],
+        target_compatible_with = _LINUX + _AMD64 + [":non_musl"],
+    )
+    for role in ("paired", "native")
+]
+
+linux_pair(
+    name = "linux_amd64_static_stock_control",
+    cue_archive = "@cue_linux_amd64//:archive",
+    installer = "//cue-native:install-linux-runtime.py",
+    license = "//:LICENSE",
+    static_musl = True,
+    weaver = "@weaver_stock//:weaver",
+    exec_compatible_with = _LINUX + _AMD64,
+    tags = ["manual"],
+    target_compatible_with = _LINUX + _AMD64,
+)
+
+[
+    filegroup(name = target + "_checksum", srcs = [":" + target], output_group = "checksum", tags = ["manual"])
+    for target in ("linux_amd64", "linux_amd64_static", "linux_amd64_static_stock_control")
+]
+
+[
+    oci_layout(
+        name = "linux_" + arch + "_oci",
+        arch = arch,
+        pair = ":linux_" + arch + "_static",
+        tags = ["manual"],
+        target_compatible_with = _LINUX + cpu + [":musl"],
+    )
+    for arch, cpu in _LINUX_ARCHES
+]
+
+oci_layout(
+    name = "linux_amd64_oci_stock_control",
+    arch = "amd64",
+    pair = ":linux_amd64_static_stock_control",
+    tags = ["manual"],
+    target_compatible_with = _LINUX + _AMD64,
+)
+
+[
+    release_archive(
+        name = name + "_release_archive",
+        changelog = "//:CHANGELOG.md",
+        license = "//:LICENSE",
+        readme = "//:README.md",
+        tags = ["manual"],
+        target = triple,
+        target_compatible_with = platform + select({
+            "//:weaver_all_off": ["@platforms//:incompatible"],
+            "//:weaver_paired": ["@platforms//:incompatible"],
+            "//:weaver_paired_native": ["@platforms//:incompatible"],
+            "//conditions:default": [],
+        }),
+        weaver = "//:weaver",
+    )
+    for name, triple, platform in (
+        ("linux_amd64_gnu", "x86_64-unknown-linux-gnu", _LINUX + _AMD64 + [":non_musl"]),
+        ("linux_arm64_gnu", "aarch64-unknown-linux-gnu", _LINUX + _ARM64 + [":non_musl"]),
+        ("linux_amd64_musl", "x86_64-unknown-linux-musl", _LINUX + _AMD64 + [":musl"]),
+        ("linux_arm64_musl", "aarch64-unknown-linux-musl", _LINUX + _ARM64 + [":musl"]),
+        ("macos_amd64", "x86_64-apple-darwin", _AMD64 + ["@platforms//os:osx"]),
+        ("macos_arm64", "aarch64-apple-darwin", _ARM64 + ["@platforms//os:osx"]),
+        ("windows_amd64", "x86_64-pc-windows-msvc", _AMD64 + ["@platforms//os:windows"]),
+    )
+]
+
+py_test(
+    name = "linux_amd64_test",
+    srcs = ["pair_smoke.py"],
+    main = "pair_smoke.py",
+    args = [
+        "$(rlocationpath :linux_amd64)",
+        "$(rlocationpath :linux_amd64_checksum)",
+        "$(rlocationpath //cue-native:qualify-installed-linux-runtime.py)",
+    ],
+    data = [":linux_amd64", ":linux_amd64_checksum", "//cue-native:qualify-installed-linux-runtime.py"],
+    deps = ["@rules_python//python/runfiles"],
+    exec_compatible_with = _LINUX + _AMD64,
+    target_compatible_with = _LINUX + _AMD64 + [":non_musl"],
+)
+
+# A static musl ELF can run directly on a same-architecture GNU/Linux
+# worker. The test harness is GNU-hosted Python; none of its libraries are
+# attributed to the statically linked candidate.
+toolchain(
+    name = "linux_amd64_static_test_host",
+    exec_compatible_with = _LINUX + _AMD64 + [":non_musl"],
+    target_compatible_with = _LINUX + _AMD64 + [":musl"],
+    toolchain = "@bazel_tools//tools/test:empty_toolchain",
+    toolchain_type = "@bazel_tools//tools/test:default_test_toolchain_type",
+)
+
+py_test(
+    name = "linux_amd64_static_test",
+    srcs = ["pair_smoke.py"],
+    main = "pair_smoke.py",
+    args = [
+        "--static-runtime",
+        "$(rlocationpath :linux_amd64_static)",
+        "$(rlocationpath :linux_amd64_static_checksum)",
+        "$(rlocationpath //cue-native:qualify-installed-linux-runtime.py)",
+        "$(rlocationpath //cue-native:install-linux-runtime.py)",
+        "$(rlocationpath //:weaver)",
+        "$(rlocationpath @cue_linux_amd64//:archive)",
+        "$(rlocationpath //:LICENSE)",
+    ],
+    data = [
+        ":linux_amd64_static", ":linux_amd64_static_checksum",
+        "//cue-native:qualify-installed-linux-runtime.py", "//cue-native:install-linux-runtime.py",
+        "//:weaver", "@cue_linux_amd64//:archive", "//:LICENSE",
+    ],
+    deps = ["@rules_python//python/runfiles"],
+    exec_compatible_with = _LINUX + _AMD64,
+    tags = ["manual"],
+    target_compatible_with = _LINUX + _AMD64 + [":musl"],
+)
+
+py_test(
+    name = "linux_amd64_static_stock_test",
+    srcs = ["pair_smoke.py"],
+    main = "pair_smoke.py",
+    args = [
+        "$(rlocationpath :linux_amd64_static_stock_control)",
+        "$(rlocationpath :linux_amd64_static_stock_control_checksum)",
+        "$(rlocationpath //cue-native:qualify-installed-linux-runtime.py)",
+        "$(rlocationpath //cue-native:install-linux-runtime.py)",
+        "$(rlocationpath @weaver_stock//:weaver)",
+        "$(rlocationpath @cue_linux_amd64//:archive)",
+        "$(rlocationpath //:LICENSE)",
+    ],
+    data = [
+        ":linux_amd64_static_stock_control", ":linux_amd64_static_stock_control_checksum",
+        "//cue-native:qualify-installed-linux-runtime.py", "//cue-native:install-linux-runtime.py",
+        "@weaver_stock//:weaver", "@cue_linux_amd64//:archive", "//:LICENSE",
+    ],
+    deps = ["@rules_python//python/runfiles"],
+    size = "small",
+    tags = ["manual"],
+    target_compatible_with = _LINUX + _AMD64,
+)
+
+py_test(
+    name = "linux_amd64_oci_stock_test",
+    srcs = ["oci_smoke.py"],
+    main = "oci_smoke.py",
+    args = ["$(rlocationpath :linux_amd64_oci_stock_control)"],
+    data = [":linux_amd64_oci_stock_control"],
+    deps = ["@rules_python//python/runfiles"],
+    size = "small",
+    tags = ["manual"],
+    target_compatible_with = _LINUX + _AMD64,
+)
+
+py_test(
+    name = "release_archive_test",
+    srcs = ["release_archive.py", "release_archive_test.py"],
+    imports = ["."],
+    size = "small",
+)

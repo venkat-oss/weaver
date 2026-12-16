@@ -9,7 +9,8 @@
 use log::error;
 use miette::Diagnostic;
 use std::collections::HashMap;
-use std::io::Write;
+use std::fs;
+use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::exit;
 use weaver_common::vdir::VirtualDirectoryPath;
@@ -33,14 +34,32 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
 
     // Get the output directory from Cargo
-    let target_dir = std::env::var("OUT_DIR").expect("Failed to get OUT_DIR from Cargo");
+    let target_dir = PathBuf::from(std::env::var("OUT_DIR").expect("Failed to get OUT_DIR from Cargo"));
+
+    // Bazel declares these assets as BuildScript data, represented by
+    // symlinks. Preserve the registry's refusal to follow links by using
+    // real copies rather than relaxing its resolver settings.
+    let materialized = std::env::var_os("WEAVER_CODEGEN_BAZEL_RUNFILES")
+        .map(|_| target_dir.join(".weaver-inputs"));
+    let input_root = materialized.as_deref().unwrap_or_else(|| Path::new("."));
+    let registry_input = input_root.join(SEMCONV_REGISTRY_PATH);
+    let templates_input = input_root.join(TEMPLATES_PATH);
+    if materialized.is_some() {
+        materialize(Path::new(SEMCONV_REGISTRY_PATH), &registry_input)
+            .expect("materialize Bazel codegen registry fixtures");
+        materialize(Path::new(TEMPLATES_PATH), &templates_input)
+            .expect("materialize Bazel codegen templates");
+    }
 
     // Create an in-memory logger as stdout and stderr are not "classically" available in build.rs.
     let logger = MemLog::new();
 
     // Load and resolve the semantic convention registry
     let registry_path = VirtualDirectoryPath::LocalFolder {
-        path: SEMCONV_REGISTRY_PATH.into(),
+        path: registry_input
+            .to_str()
+            .expect("UTF-8 codegen registry path")
+            .to_owned(),
     };
     let registry_repo = RegistryRepo::try_new(None, &registry_path, &mut vec![])
         .unwrap_or_else(|e| process_error(&logger, e));
@@ -54,14 +73,13 @@ fn main() {
         .into_v1()
         .expect("Only V1 schemas are supported in this codegen test");
 
-    let loader = FileSystemFileLoader::try_new(TEMPLATES_PATH.into(), TARGET)
+    let loader = FileSystemFileLoader::try_new(templates_input.clone(), TARGET)
         .unwrap_or_else(|e| process_error(&logger, e));
-    let config = WeaverConfig::try_from_path("./templates/registry/rust")
+    let config = WeaverConfig::try_from_path(templates_input.join(TARGET))
         .unwrap_or_else(|e| process_error(&logger, e));
     let template_registry =
         ResolvedRegistry::try_from_resolved_registry(&schema.registry, schema.catalog())
             .unwrap_or_else(|e| process_error(&logger, e));
-    let target_dir: PathBuf = target_dir.into();
     let mut output = OutputProcessor::from_template_config(
         config,
         loader,
@@ -75,12 +93,32 @@ fn main() {
 
     print_logs(&logger);
 
+    if let Some(path) = materialized {
+        fs::remove_dir_all(path).expect("clean materialized Bazel inputs");
+    }
+
     // For the purpose of the integration test located in `tests/codegen.rs`, we need to:
     // - Combine all generated files to form a single file containing all the generated code
     // organized in nested modules.
     // - Replace `//!` with `//`
     // - Remove `pub mod` lines
     create_single_generated_rs_file(target_dir.as_path());
+}
+
+fn materialize(source: &Path, destination: &Path) -> io::Result<()> {
+    for entry in walkdir::WalkDir::new(source).follow_links(true) {
+        let entry = entry?;
+        let relative = entry.path().strip_prefix(source).map_err(io::Error::other)?;
+        let target = destination.join(relative);
+        if entry.file_type().is_dir() {
+            fs::create_dir_all(target)?;
+        } else if entry.file_type().is_file() {
+            fs::copy(entry.path(), target)?;
+        } else {
+            return Err(io::Error::other("unsupported Bazel codegen fixture type"));
+        }
+    }
+    Ok(())
 }
 
 /// Create a single generated.rs file containing all the generated code organized in nested modules.

@@ -462,9 +462,29 @@ def qualify_native(row, binary, cue, source, corpus, fixture, evidence):
 
 
 
+def extract_declared_archive(archive, corpus, revision):
+    checksum = digest(archive)
+    require(checksum == "7aa164e63a8386ce6b3d8a2a0b27f8cdf55a44f1913eb7604c82b0fec1b08344", "unexpected official packages archive digest")
+    prefix = "opentelemetry-weaver-packages-" + revision + "/"
+    trees = ("policies/check", "diagnostic_templates")
+    with tarfile.open(archive) as bundle:
+        selected = []
+        for member in bundle.getmembers():
+            if not member.name.startswith(prefix):
+                continue
+            path = member.name.removeprefix(prefix)
+            if any(path == tree or path.startswith(tree + "/") for tree in trees):
+                member.name = path
+                selected.append(member)
+        require(bool(selected), "official archive has no declared policy trees")
+        bundle.extractall(corpus, members=selected, filter="data")
+    return checksum
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("packages", type=Path, help="local weaver-packages Git checkout")
+    parser.add_argument("packages", type=Path, nargs="?", help="local weaver-packages Git checkout")
+    parser.add_argument("--packages-archive", type=Path, help="SHA-256 pinned Bazel fixture archive")
     parser.add_argument("evidence", type=Path, help="fresh result directory (raw streams kept separately)")
     parser.add_argument("--stock", default=os.environ.get("WEAVER", "weaver"))
     parser.add_argument("--current-legacy", help="optional same-candidate legacy binary through the same cases")
@@ -477,7 +497,9 @@ def main():
                         help="fail until every pinned case has an executed native mapping")
     parser.add_argument("--require-enum-boundary-evidence", action="store_true",
                         help="record the structural enum ID refusal separately; requires native and legacy binaries")
-    options = parser.parse_args()
+    options = parser.parse_intermixed_args()
+    if bool(options.packages) == bool(options.packages_archive):
+        parser.error("supply either a local packages checkout or --packages-archive")
     if options.require_enum_boundary_evidence and not (options.native and options.current_legacy):
         parser.error("--require-enum-boundary-evidence requires --native and --current-legacy")
     ledger = json.loads((Path(__file__).parent / "testdata/official-policy/ledger.json").read_bytes())
@@ -513,15 +535,18 @@ def main():
     evidence.mkdir(parents=True)
     with tempfile.TemporaryDirectory(prefix="weaver-official-policy-") as tmp:
         corpus = Path(tmp)
-        archive = corpus / "pinned.tar"
-        with archive.open("wb") as stream:
-            subprocess.run(
-                ["git", "-C", str(options.packages.resolve()), "archive", ledger["corpus_commit"],
-                 "policies/check", "diagnostic_templates"], stdout=stream, check=True
-            )
-        archive_hash = digest(archive)
-        with tarfile.open(archive) as bundle:
-            bundle.extractall(corpus, filter="data")
+        if options.packages_archive:
+            archive_hash = extract_declared_archive(options.packages_archive, corpus, ledger["corpus_commit"])
+        else:
+            archive = corpus / "pinned.tar"
+            with archive.open("wb") as stream:
+                subprocess.run(
+                    ["git", "-C", str(options.packages.resolve()), "archive", ledger["corpus_commit"],
+                     "policies/check", "diagnostic_templates"], stdout=stream, check=True
+                )
+            archive_hash = digest(archive)
+            with tarfile.open(archive) as bundle:
+                bundle.extractall(corpus, filter="data")
         initial = tree(corpus)
         discovered = {
             f"{fixture.parent.parent.name}/{fixture.name}": fixture
@@ -591,6 +616,8 @@ def main():
         } if native_cue else None,
         "native_release_gate": gate,
     }
+    if options.packages_archive:
+        result["archive_kind"] = "pinned-github-source-archive"
     if boundary:
         result["enum_id_boundary"] = boundary
     (evidence / "result.json").write_text(json.dumps(result, indent=2) + "\n")

@@ -19,7 +19,7 @@ use weaver_common::diagnostic::{DiagnosticMessage, DiagnosticMessages};
 /// Embedded default diagnostic templates for the legacy renderer.
 #[cfg(feature = "legacy-jinja")]
 pub(crate) static DEFAULT_DIAGNOSTIC_TEMPLATES: Dir<'_> =
-    include_dir!("defaults/diagnostic_templates");
+    include_dir!("$CARGO_MANIFEST_DIR/defaults/diagnostic_templates");
 
 /// Errors emitted by the `diagnostic` sub-commands
 #[derive(thiserror::Error, Debug, Serialize, Diagnostic)]

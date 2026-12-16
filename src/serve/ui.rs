@@ -10,6 +10,10 @@ use include_dir::{include_dir, Dir};
 
 /// Embedded UI distribution files.
 /// These are built from the ui/ directory using `npm run build`.
+#[cfg(weaver_bazel)]
+static UI_DIST: Dir<'_> = include_dir!("$WEAVER_UI_DIST");
+
+#[cfg(not(weaver_bazel))]
 static UI_DIST: Dir<'_> = include_dir!("ui/dist");
 
 /// Serve embedded UI files with SPA fallback.

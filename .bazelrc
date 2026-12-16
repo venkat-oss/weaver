@@ -1,0 +1,10 @@
+# Explicit opt-out for build tooling that reads this conventional setting.
+common --repo_env=DO_NOT_TRACK=1
+
+# Converted tests should not pick up user-level compilers and environment flags.
+build --incompatible_strict_action_env
+build --nostamp
+test --test_output=errors
+
+# Run Python targets with their Bazel-provisioned interpreter, not PATH python.
+build --@rules_python//python/config_settings:bootstrap_impl=script

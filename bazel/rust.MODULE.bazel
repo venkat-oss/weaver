@@ -1,0 +1,134 @@
+# SPDX-License-Identifier: Apache-2.0
+# SHA-256 values from https://static.rust-lang.org/dist/channel-rust-1.100.1.toml
+RUST_VERSION = "1.100.1"
+RUST_SHA256 = {
+    "cargo-1.100.1-aarch64-apple-darwin.tar.xz": "cac3f5071773bce283547d7077c6503762d416f30eaf6cfdb0fca7664bd1887f",
+    "cargo-1.100.1-aarch64-pc-windows-msvc.tar.xz": "d8de68189b2a627ab3f16e2db50ded062b32f31d55cb3ece71e8414836d5b715",
+    "cargo-1.100.1-aarch64-unknown-linux-gnu.tar.xz": "c1996df187de68a3b637a211424ad17988c78eed483199067333081f38989ee9",
+    "cargo-1.100.1-aarch64-unknown-linux-musl.tar.xz": "cbafeb3969e4a2de9ed81bcbca267f5a4a52b104410cf4fff074abcc2e471a44",
+    "cargo-1.100.1-x86_64-apple-darwin.tar.xz": "fdca44fb047b4a105cdf507c5698fa880990d7130edeb7ba21dcf017c4c560ba",
+    "cargo-1.100.1-x86_64-pc-windows-msvc.tar.xz": "2b11b1e1838b7a4725d3a1c9a8ada9224725a288a7aefaa2f63a172f2428fc1c",
+    "cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz": "f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638",
+    "cargo-1.100.1-x86_64-unknown-linux-musl.tar.xz": "251a031c09809386cf277b11d496006e661c438c2345f8663e17739b5c95966f",
+    "clippy-1.100.1-aarch64-apple-darwin.tar.xz": "0eb73a6b5b7c6cbf44da39f0da017b23442a500b4ba565ea880af48df10bde82",
+    "clippy-1.100.1-aarch64-pc-windows-msvc.tar.xz": "6c74c313828af93bee2076b8944628f3ba32570e715692eef37730c89aa19340",
+    "clippy-1.100.1-aarch64-unknown-linux-gnu.tar.xz": "36a39a923464d01444ec50b61704abbeefff2f226ad1b0b12e3081f6852aad9c",
+    "clippy-1.100.1-aarch64-unknown-linux-musl.tar.xz": "40ed91776077fb88200f000efc92438873f3889de8fd34b5395bac86dea782ec",
+    "clippy-1.100.1-x86_64-apple-darwin.tar.xz": "8ba8851420710e0359caceeda1a4e050194bd61a49ad2c6b9c54b642ff51166b",
+    "clippy-1.100.1-x86_64-pc-windows-msvc.tar.xz": "78502889fbea917ea9facd92a7a6dda57126740da06b3ebab67fb1ad6e4bfb57",
+    "clippy-1.100.1-x86_64-unknown-linux-gnu.tar.xz": "b52b5e99cefde12a46f861c39f335a4fc441e5c56bddf1f4884536ebf29a6fd7",
+    "clippy-1.100.1-x86_64-unknown-linux-musl.tar.xz": "fe21370eb3af36e1113035e2513a98b29cbcf1b6f1995ba2c019a5d850411b47",
+    "llvm-tools-1.100.1-aarch64-apple-darwin.tar.xz": "82033b7ab7a1dfbf4a34e7520cc8d1c743561db5ddd26b0c555bf624dc30790f",
+    "llvm-tools-1.100.1-aarch64-pc-windows-msvc.tar.xz": "cb0c58bd6a13d4a5033e44cfaa98e769d34309f42c48e815b61564bd3776233f",
+    "llvm-tools-1.100.1-aarch64-unknown-linux-gnu.tar.xz": "9d5ffafd47bbdc409ec6e8ae7c8ed12f9b056da495d4af9d1d0ebd9f7e6ca9fa",
+    "llvm-tools-1.100.1-aarch64-unknown-linux-musl.tar.xz": "ca30ebcffdf8cf258e958182c321c3c9f29492eef653cbd94e4de74aad786c8b",
+    "llvm-tools-1.100.1-x86_64-apple-darwin.tar.xz": "a92c8f17729a5e2f56df2fe5b385325e9a7f3d355c6c233d904c2eeb02cffa2f",
+    "llvm-tools-1.100.1-x86_64-pc-windows-msvc.tar.xz": "04288c9e0a7193a46adde2bdecaa8130fd51d60beb7c5aadb5b21b476ca7ce67",
+    "llvm-tools-1.100.1-x86_64-unknown-linux-gnu.tar.xz": "0b5daa0ac9606041741552495a5bd8824623afe723a05d7f5deb657264c696bd",
+    "llvm-tools-1.100.1-x86_64-unknown-linux-musl.tar.xz": "9391d1e9d51ff0608d4d598cc560bb2b91ef1e3f3ed4d7d51a9729037ab6d4c3",
+    "rust-analyzer-1.100.1-aarch64-apple-darwin.tar.xz": "3eef9372cecdb02994e1b9f423b1862f802bbb61d2a5536770d96c6c3e4ce972",
+    "rust-analyzer-1.100.1-aarch64-pc-windows-msvc.tar.xz": "a098104af76ec900e0bedfe64f7ed9e37eda38ba0857082e77587b0d488c52e6",
+    "rust-analyzer-1.100.1-aarch64-unknown-linux-gnu.tar.xz": "4b2544b54a61c6922679291cdd202db72fb671bbd45c2fc369b8670a8ace2cd7",
+    "rust-analyzer-1.100.1-aarch64-unknown-linux-musl.tar.xz": "4f5eb0b53a31fcf1922084082565299a321ea8b5fcb51bd5e88f3ae2596cdf63",
+    "rust-analyzer-1.100.1-x86_64-apple-darwin.tar.xz": "9616a9fdbb61a9c88491bcd459aaf3dd79ef1b8f1878b55d24ba3effad458109",
+    "rust-analyzer-1.100.1-x86_64-pc-windows-msvc.tar.xz": "517b4a71e84a327233c07c7b91eb0c6d143a37ad4facba03e8e3d23d7d28d083",
+    "rust-analyzer-1.100.1-x86_64-unknown-linux-gnu.tar.xz": "ccabb1ce7b77e7522f8ff857182630d3c2a459405b31a01dcb2541e8042d41b5",
+    "rust-analyzer-1.100.1-x86_64-unknown-linux-musl.tar.xz": "942b23dae653ca1d499d819627ab6ba3ef924ab9880aab1db4e6db5da1e234c8",
+    "rust-src-1.100.1.tar.xz": "7fa2b6310c255785f6567c5745b38a7c75070703f777d0c8c53a867019b31128",
+    "rust-std-1.100.1-aarch64-apple-darwin.tar.xz": "8095a1b29a4ea8cc9233515a47aacc7708c2ff79a5b9b914242ce4dff1627b84",
+    "rust-std-1.100.1-aarch64-pc-windows-msvc.tar.xz": "4990d34020bda10de25057b13af118df48139af599d10e62621e0b865af4793b",
+    "rust-std-1.100.1-aarch64-unknown-linux-gnu.tar.xz": "0d3133492cb063e54073458f05dc59d7ec05a944f6942f47854b6aef74b6ec26",
+    "rust-std-1.100.1-aarch64-unknown-linux-musl.tar.xz": "af15016b12ee0e63c54c6142c4dd141a6cdbd98cba2ccecbc1e1ab22eadc7353",
+    "rust-std-1.100.1-x86_64-apple-darwin.tar.xz": "c3e882195d02fc6af0444a67e2929431f041d867ca1018a853acb61052108c4c",
+    "rust-std-1.100.1-x86_64-pc-windows-msvc.tar.xz": "d0c5ef973943cc926f5d57716ffbaec82f94f30557da4607a668ba9b09b922a6",
+    "rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz": "27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1",
+    "rust-std-1.100.1-x86_64-unknown-linux-musl.tar.xz": "077a34ee391534782ff4b33e7d47f9517f694b92ae7c60e2a8526cce043da8ad",
+    "rustc-1.100.1-aarch64-apple-darwin.tar.xz": "48a4996564c1abca4cc127fb6c4a074fa3f30a5a4e28541352410507dd994201",
+    "rustc-1.100.1-aarch64-pc-windows-msvc.tar.xz": "39538d2fc9a3fbd4c33a4f209a666f2b357366872e4641b5c7b2566e9ca18c0a",
+    "rustc-1.100.1-aarch64-unknown-linux-gnu.tar.xz": "1c195c642704e29d908f784e4df6b3fd90bc792f8ac8a1b222b1dfa36c8f9e40",
+    "rustc-1.100.1-aarch64-unknown-linux-musl.tar.xz": "eeda24a5c2077d3e9377ee223ac93810d1fe27e5b8e6b6e3475a4158dfa709d4",
+    "rustc-1.100.1-x86_64-apple-darwin.tar.xz": "443b5a764d1d9ab3ccd3b21d21a9fb24068efa5165eb6e202c6b53277b50db7b",
+    "rustc-1.100.1-x86_64-pc-windows-msvc.tar.xz": "89d7f3846c892f5c025dfbb8b9a0291895cf51c80441b9e9e4a1139b7218ea6c",
+    "rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz": "e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e",
+    "rustc-1.100.1-x86_64-unknown-linux-musl.tar.xz": "9fd334daa13e6c7a12ca0dd7ebeb5a10a4001c0969ce82be01cbc46de8d834f1",
+    "rustfmt-1.100.1-aarch64-apple-darwin.tar.xz": "714c9d5f41eaaaf4b436b0880eec137a19daf98966514eeba435fdb040ea18e1",
+    "rustfmt-1.100.1-aarch64-pc-windows-msvc.tar.xz": "402cc6d577e7a1cb64a80dd96d52fedeceed8369cdb410180ba897f612a1edc2",
+    "rustfmt-1.100.1-aarch64-unknown-linux-gnu.tar.xz": "c6a64e6b7fd254fb1aa30c64dc41df583f55a3366f42831b1a2d3103701eeea4",
+    "rustfmt-1.100.1-aarch64-unknown-linux-musl.tar.xz": "7c1d0eae74b2680bb40078d194829a6330d99d10c636f9f49bebbba9220bafdd",
+    "rustfmt-1.100.1-x86_64-apple-darwin.tar.xz": "6f48ad9b244211d5c1001d7550e549371a6cf1a0ed6c209cc8aec57272a2842f",
+    "rustfmt-1.100.1-x86_64-pc-windows-msvc.tar.xz": "da68c5a10f0dab0bdedde5f7772b146b3baf5fdfa2418a61624157a3995eba5f",
+    "rustfmt-1.100.1-x86_64-unknown-linux-gnu.tar.xz": "26c96dbf9253c9be9c340233d91ca9e385095335fd8a97a2698373e188620461",
+    "rustfmt-1.100.1-x86_64-unknown-linux-musl.tar.xz": "ca5c8892d0c948ceb9a2a6a120358affe6893ddaa873f0769f74ea47a94a5942",
+}
+
+rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
+rust.toolchain(
+    edition = "2021",
+    rustfmt_version = RUST_VERSION,
+    sha256s = RUST_SHA256,
+    # Built-in rules_rust Linux toolchains match by CPU and OS alone.
+    target_settings = ["//bazel/package:default_artifact_abi"],
+    versions = [RUST_VERSION],
+)
+
+# The compiler and proc macros run on GNU workers. Each repository_set
+# implicitly emits a toolchain for its exec triple: declare that triple
+# explicitly, so it cannot match a musl target on the same architecture.
+LINUX = "@platforms//os:linux"
+CPU_X64 = "@platforms//cpu:x86_64"
+CPU_ARM64 = "@platforms//cpu:aarch64"
+GNU = "//bazel/package:non_musl"
+MUSL = "//bazel/package:musl"
+
+rust.repository_set(
+    name = "weaver_rust_from_linux_amd64",
+    edition = "2021",
+    exec_triple = "x86_64-unknown-linux-gnu",
+    rustfmt_version = RUST_VERSION,
+    sha256s = RUST_SHA256,
+    target_compatible_with = [CPU_X64, LINUX, GNU],
+    target_triple = "x86_64-unknown-linux-gnu",
+    versions = [RUST_VERSION],
+)
+rust.repository_set(
+    name = "weaver_rust_from_linux_amd64",
+    target_compatible_with = [CPU_X64, LINUX, MUSL],
+    target_triple = "x86_64-unknown-linux-musl",
+)
+rust.repository_set(
+    name = "weaver_rust_from_linux_amd64",
+    target_compatible_with = [CPU_ARM64, LINUX, MUSL],
+    target_triple = "aarch64-unknown-linux-musl",
+)
+
+rust.repository_set(
+    name = "weaver_rust_from_linux_arm64",
+    edition = "2021",
+    exec_triple = "aarch64-unknown-linux-gnu",
+    rustfmt_version = RUST_VERSION,
+    sha256s = RUST_SHA256,
+    target_compatible_with = [CPU_ARM64, LINUX, GNU],
+    target_triple = "aarch64-unknown-linux-gnu",
+    versions = [RUST_VERSION],
+)
+rust.repository_set(
+    name = "weaver_rust_from_linux_arm64",
+    target_compatible_with = [CPU_X64, LINUX, MUSL],
+    target_triple = "x86_64-unknown-linux-musl",
+)
+rust.repository_set(
+    name = "weaver_rust_from_linux_arm64",
+    target_compatible_with = [CPU_ARM64, LINUX, MUSL],
+    target_triple = "aarch64-unknown-linux-musl",
+)
+
+use_repo(rust, "rust_toolchains")
+register_toolchains("@rust_toolchains//:all")
+
+rust_host = use_extension("@rules_rust//rust:extensions.bzl", "rust_host_tools")
+rust_host.host_tools(
+    name = "weaver_rust_host_tools",
+    sha256s = RUST_SHA256,
+    version = RUST_VERSION,
+)
+use_repo(rust_host, "weaver_rust_host_tools")

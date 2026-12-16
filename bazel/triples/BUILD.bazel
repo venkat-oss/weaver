@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+
+package(default_visibility = ["//visibility:public"])
+
+# A configured crate must see exactly one ABI for a given Linux CPU, even
+# when both target triples have identical features.
+[
+    config_setting(
+        name = arch + "-unknown-linux-" + abi,
+        constraint_values = [
+            "@platforms//cpu:" + arch,
+            "@platforms//os:linux",
+            constraint,
+        ],
+    )
+    for arch in ["aarch64", "x86_64"]
+    for abi, constraint in [
+        ("gnu", "//bazel/package:non_musl"),
+        ("musl", "//bazel/package:musl"),
+    ]
+]
+
+[
+    alias(
+        name = triple,
+        actual = "@rules_rust//rust/platform:" + triple,
+    )
+    for triple in [
+        "aarch64-apple-darwin",
+        "aarch64-pc-windows-msvc",
+        "x86_64-apple-darwin",
+        "x86_64-pc-windows-msvc",
+    ]
+]

@@ -77,7 +77,7 @@ use super::otlp::ListenerHandle;
 /// Embedded default live check templates
 #[cfg(feature = "legacy-jinja")]
 pub(crate) static DEFAULT_LIVE_CHECK_TEMPLATES: Dir<'_> =
-    include_dir!("defaults/live_check_templates");
+    include_dir!("$CARGO_MANIFEST_DIR/defaults/live_check_templates");
 
 /// The input source
 #[derive(Debug, Clone)]

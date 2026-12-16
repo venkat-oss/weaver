@@ -84,3 +84,6 @@ temp/
 
 # cargo-mutants
 mutants.out*/
+
+# Bazel output convenience symlinks
+/bazel-*

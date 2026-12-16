@@ -11,7 +11,8 @@ import { expect, test } from '@playwright/test'
 // single fixed registry on a container and can't launch another weaver process.
 
 const PORT = 8232
-const BASE = `http://127.0.0.1:${PORT}`
+const spawnedByHarness = process.env.WEAVER_ATTRIBUTES_ONLY_URL
+const BASE = spawnedByHarness ?? `http://127.0.0.1:${PORT}`
 
 async function waitForHealth(deadlineMs: number): Promise<void> {
   const deadline = Date.now() + deadlineMs
@@ -31,13 +32,17 @@ async function waitForHealth(deadlineMs: number): Promise<void> {
 
 test.describe('empty-section hiding', () => {
   test.skip(
-    Boolean(process.env.WEAVER_EXTERNAL_SERVER),
+    Boolean(process.env.WEAVER_EXTERNAL_SERVER && !spawnedByHarness),
     'cannot launch a second weaver server in the external-server (Docker) job'
   )
 
   let server: ChildProcess | undefined
 
   test.beforeAll(async () => {
+    if (spawnedByHarness) {
+      await waitForHealth(30_000)
+      return
+    }
     // The first `cargo run` may compile; allow a generous startup window.
     test.setTimeout(180_000)
     // `pnpm test:e2e` runs from ui/, so the repo root (weaver binary + fixtures)

@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+bazel_dep(name = "aspect_rules_js", version = "3.6.1")
+bazel_dep(name = "rules_nodejs", version = "6.7.7")
+node = use_extension("@rules_nodejs//nodejs:extensions.bzl", "node")
+node.toolchain(node_version = "24.24.0")
+use_repo(node, "nodejs", "nodejs_toolchains")
+ui_npm = use_extension("@aspect_rules_js//npm:extensions.bzl", "npm")
+ui_npm.npm_translate_lock(
+    name = "weaver_ui_npm",
+    pnpm_lock = "//ui:pnpm-lock.yaml",
+    npmrc = "//ui:.npmrc",
+    data = ["//ui:package.json", "//ui:pnpm-workspace.yaml"],
+    update_pnpm_lock = False,
+)
+use_repo(ui_npm, "weaver_ui_npm")
+
+# Keep in sync with locked Playwright's browsers.json.
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+http_archive(
+    name = "ui_chromium_linux_amd64",
+    build_file_content = """
+package(default_visibility = ["//visibility:public"])
+exports_files(["chrome-headless-shell"])
+filegroup(name = "runtime", srcs = glob(["**"], exclude = ["BUILD.bazel"]))
+""",
+    sha256 = "18352d22cb0cdf520cbff2ad8c41391f0e02a72886cb53b0fde4bdfc4bd075d6",
+    strip_prefix = "chrome-headless-shell-linux64",
+    urls = ["https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.18/linux64/chrome-headless-shell-linux64.zip"],
+)

@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_python//python:defs.bzl", "py_binary", "py_test")
+load(":render_installers.bzl", "weaver_installer_scripts")
+
+exports_files(["assemble.bzl"])
+
+py_binary(
+    name = "assembler",
+    srcs = ["assemble.py"],
+    main = "assemble.py",
+    visibility = ["//visibility:public"],
+)
+
+py_test(
+    name = "assembler_test",
+    srcs = ["assemble.py", "assembler_test.py"],
+    imports = ["."],
+    size = "small",
+)
+
+py_binary(
+    name = "installer_smoke",
+    srcs = ["assemble.py", "installer_smoke.py"],
+    imports = ["."],
+)
+
+exports_files(["render_installers.bzl", "installer-rendering.MODULE.bazel"])
+
+py_binary(
+    name = "renderer",
+    srcs = ["assemble.py", "render_installers.py"],
+    main = "render_installers.py",
+    imports = ["."],
+)
+
+# Pinned historical installer bytes, not digests for a candidate release.
+weaver_installer_scripts(
+    name = "official_installer_oracle",
+    base_url = "https://github.com/open-telemetry/weaver/releases/download/v0.29.0",
+    qualified_assets = "official-installer-oracle.json",
+    version = "0.29.0",
+)
+
+py_test(
+    name = "installer_rendering_test",
+    srcs = ["installer_oracle_test.py"],
+    main = "installer_oracle_test.py",
+    args = [
+        "$(rlocationpath :official_installer_oracle_shell)",
+        "$(rlocationpath :official_installer_oracle_powershell)",
+    ],
+    data = [
+        ":official_installer_oracle_shell",
+        ":official_installer_oracle_powershell",
+    ],
+    deps = ["@rules_python//python/runfiles"],
+    size = "small",
+    tags = ["manual"],
+    exec_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+)

@@ -129,7 +129,14 @@ YAML
     test ! -e "$tmp/invalid.cue"
     cat >"$tmp/invalid.cue" <<CUE
 package registry
-registry: metrics: "lab.omitted": attributes: "lab.same": annotations: {$field}
+// Use a map-only metric: lab.omitted imports with ordered bindings.
+registry: metrics: "lab.annotation_probe": {
+    instrument: "counter"
+    unit: "1"
+    stability: "stable"
+    brief: "Reject invalid map annotations."
+    attributes: "lab.same": {requirement_level: "recommended", annotations: {$field}}
+}
 CUE
     cp "$tmp/native/resolved.yaml" "$tmp/untouched.yaml"
     if native_package -o "$tmp/native" --cue-file "$tmp/native-consumer.cue" \

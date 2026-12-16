@@ -1969,63 +1969,165 @@ mod tests {
         assert!(!repo_path.exists());
     }
 
+    // This real Git fixture is built only from declared test-source bytes.
+    // File transport makes gix run git-upload-pack without DNS or sockets.
+    struct GitRegistryFixture {
+        _temp: tempfile::TempDir,
+        url: String,
+        first_sha: String,
+    }
+
+    impl GitRegistryFixture {
+        fn new() -> Self {
+            let temp = tempfile::tempdir().unwrap();
+            let worktree = temp.path().join("registry");
+            std::fs::create_dir(&worktree).unwrap();
+            let config = temp.path().join("empty.gitconfig");
+            std::fs::write(&config, b"").unwrap();
+            let hooks = temp.path().join("empty-hooks");
+            std::fs::create_dir(&hooks).unwrap();
+
+            let git = |args: &[&str]| {
+                // Set just these subprocesses' identity and settings; other
+                // tests run concurrently and must not see fixture settings.
+                let output = std::process::Command::new("git")
+                    .current_dir(&worktree)
+                    .arg("-c")
+                    .arg(format!("core.hooksPath={}", hooks.display()))
+                    .args(["-c", "core.autocrlf=false", "-c", "commit.gpgSign=false"])
+                    .args(args)
+                    .env_remove("GIT_DIR")
+                    .env_remove("GIT_WORK_TREE")
+                    .env_remove("GIT_INDEX_FILE")
+                    .env_remove("GIT_OBJECT_DIRECTORY")
+                    .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
+                    .env_remove("GIT_CONFIG_COUNT")
+                    .env("GIT_CONFIG_NOSYSTEM", "1")
+                    .env("GIT_CONFIG_GLOBAL", &config)
+                    .env("GIT_AUTHOR_NAME", "Weaver Fixture")
+                    .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
+                    .env("GIT_AUTHOR_DATE", "2024-01-01T00:00:00Z")
+                    .env("GIT_COMMITTER_NAME", "Weaver Fixture")
+                    .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
+                    .env("GIT_COMMITTER_DATE", "2024-01-01T00:00:00Z")
+                    .output()
+                    .expect(
+                        "Git must be available on PATH for this fixture and gix's file transport",
+                    );
+                assert!(
+                    output.status.success(),
+                    "git {args:?}: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                String::from_utf8(output.stdout).unwrap().trim().to_owned()
+            };
+
+            git(&[
+                "init",
+                "--quiet",
+                "--template=",
+                "--object-format=sha1",
+                "--initial-branch=main",
+            ]);
+            std::fs::create_dir(worktree.join("model")).unwrap();
+
+            let commit = |value: &str| {
+                std::fs::write(worktree.join("model/general.yaml"), value).unwrap();
+                git(&["add", "--", "model/general.yaml"]);
+                git(&["commit", "--quiet", "-m", value.trim()]);
+            };
+            commit("origin: tag-and-commit\n");
+            let first_sha = git(&["rev-parse", "HEAD"]);
+            git(&["tag", "v1.26.0"]);
+            git(&["checkout", "--quiet", "-b", "fixture-branch"]);
+            commit("origin: branch\n");
+            git(&["checkout", "--quiet", "main"]);
+            commit("origin: default\n");
+
+            let url = url::Url::from_file_path(worktree.join(".git"))
+                .expect("temp fixture must have an absolute file URL")
+                .to_string();
+            Self {
+                _temp: temp,
+                url,
+                first_sha,
+            }
+        }
+
+        fn source(&self, refspec: Option<&str>) -> VirtualDirectoryPath {
+            VirtualDirectoryPath::GitRepo {
+                url: self.url.clone(),
+                sub_folder: Some("model".to_owned()),
+                refspec: refspec.map(str::to_owned),
+            }
+        }
+    }
+
+    fn check_git_fixture(fixture: &GitRegistryFixture, refspec: Option<&str>, body: &str) {
+        let repo = VirtualDirectoryLoader::default()
+            .open(&fixture.source(refspec))
+            .unwrap();
+        let path = repo.path().to_owned();
+        assert_eq!(
+            std::fs::read_to_string(path.join("general.yaml")).unwrap(),
+            body
+        );
+        drop(repo);
+        assert!(!path.exists(), "temporary checkout was not cleaned up");
+    }
+
     #[test]
     fn test_semconv_registry_git_repo() {
-        install_test_crypto_provider();
-        let registry_path = VirtualDirectoryPath::GitRepo {
-            // This git repo is expected to be available.
-            url: "https://github.com/open-telemetry/semantic-conventions.git".to_owned(),
-            sub_folder: Some("model".to_owned()),
-            refspec: Some(String::from("v1.26.0")),
-        };
-        check_archive(registry_path, Some("general.yaml"));
+        let fixture = GitRegistryFixture::new();
+        check_git_fixture(&fixture, None, "origin: default\n");
+        check_git_fixture(&fixture, Some("v1.26.0"), "origin: tag-and-commit\n");
+        check_git_fixture(&fixture, Some("fixture-branch"), "origin: branch\n");
     }
 
     #[test]
     fn test_semconv_registry_git_repo_with_commit_sha() {
-        install_test_crypto_provider();
-        // Regression test for the panic that occurred when a refspec is a raw
-        // commit SHA (rather than a branch/tag): `with_ref_name` panics on object
-        // IDs, so SHAs must go through the `checkout_sha` path instead.
-        //
-        // `9adff43…` is the commit tagged `v1.26.0`, an ancestor of the default
-        // branch, so a full clone fetches it and `checkout_sha` can resolve it.
-        let registry_path = VirtualDirectoryPath::GitRepo {
-            url: "https://github.com/open-telemetry/semantic-conventions.git".to_owned(),
-            sub_folder: Some("model".to_owned()),
-            refspec: Some(String::from("9adff435c76ea3b8cba89babefc832d3dd3c1ab9")),
-        };
-        check_archive(registry_path, Some("general.yaml"));
+        let fixture = GitRegistryFixture::new();
+        // This ancestor differs from HEAD: an accidental HEAD checkout must fail.
+        check_git_fixture(
+            &fixture,
+            Some(&fixture.first_sha),
+            "origin: tag-and-commit\n",
+        );
     }
 
     #[test]
     fn test_semconv_registry_git_repo_with_nonexistent_commit_sha() {
-        install_test_crypto_provider();
-        // A well-formed SHA that does not exist in the repo must fail gracefully
-        // (a `GitError`, not a panic) when `checkout_sha` cannot resolve it.
-        let url = "https://github.com/open-telemetry/semantic-conventions.git".to_owned();
-        let registry_path = VirtualDirectoryPath::GitRepo {
-            url: url.clone(),
-            sub_folder: Some("model".to_owned()),
-            refspec: Some(String::from("0000000000000000000000000000000000000000")),
-        };
-        let repo = VirtualDirectoryLoader::default().open(&registry_path);
-        assert!(matches!(repo, Err(GitError { repo_url, .. }) if repo_url == url));
+        let fixture = GitRegistryFixture::new();
+        let missing = "1111111111111111111111111111111111111111";
+        let repo = VirtualDirectoryLoader::default().open(&fixture.source(Some(missing)));
+        assert!(matches!(repo, Err(GitError { repo_url, message })
+                if repo_url == fixture.url && message.starts_with(&format!("failed to checkout commit {missing}:"))));
     }
 
     #[test]
     fn test_semconv_registry_git_repo_with_invalid_refspec() {
+        let fixture = GitRegistryFixture::new();
+        // Prove transport is usable before testing that the ref is rejected.
+        check_git_fixture(&fixture, Some("fixture-branch"), "origin: branch\n");
+        let repo = VirtualDirectoryLoader::default().open(&fixture.source(Some("no-such-ref")));
+        assert!(matches!(repo, Err(GitError { repo_url, message })
+                if repo_url == fixture.url && message.contains("any ref that matched 'no-such-ref'")));
+    }
+
+    #[test]
+    #[ignore = "explicit remote Git HTTPS acceptance; requires public network"]
+    fn test_remote_semconv_git_https() {
         install_test_crypto_provider();
-        // This git repo is expected to be available.
-        let url = "https://github.com/open-telemetry/semantic-conventions.git".to_owned();
-        let registry_path = VirtualDirectoryPath::GitRepo {
-            url: url.clone(),
-            sub_folder: Some("model".to_owned()),
-            refspec: Some(String::from("invalid")),
-        };
-        let repo = VirtualDirectoryLoader::default().open(&registry_path);
-        assert!(repo.is_err());
-        assert!(matches!(repo, Err(GitError { repo_url, .. }) if repo_url == url ));
+        for refspec in ["v1.26.0", "9adff435c76ea3b8cba89babefc832d3dd3c1ab9"] {
+            check_archive(
+                VirtualDirectoryPath::GitRepo {
+                    url: "https://github.com/open-telemetry/semantic-conventions.git".to_owned(),
+                    sub_folder: Some("model".to_owned()),
+                    refspec: Some(refspec.to_owned()),
+                },
+                Some("general.yaml"),
+            );
+        }
     }
 
     #[test]

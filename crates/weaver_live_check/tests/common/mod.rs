@@ -61,6 +61,11 @@ impl ChildGuard {
 /// Finds the `weaver` binary in the nearest directory above the test executable.
 /// Cargo sets `CARGO_BIN_EXE_weaver` only for tests in the binary's own package.
 fn weaver_bin() -> PathBuf {
+    if let Some(path) = std::env::var_os("CARGO_BIN_EXE_weaver") {
+        let path = PathBuf::from(path);
+        assert!(path.is_file(), "declared Weaver test binary is missing");
+        return path;
+    }
     let name = format!("weaver{EXE_SUFFIX}");
     let test_exe = current_exe().expect("failed to get the test executable path");
     test_exe

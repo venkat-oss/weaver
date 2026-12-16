@@ -723,8 +723,9 @@ mod reexport_tests {
     fn private_reexport_snapshot_matches_stock() {
         let temp = tempfile::tempdir().expect("temporary differential fixture");
         let fixture = temp.path().join("fixture");
-        let script = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("cue-native/test-stock-public-group-reexport.sh");
+        let root = std::env::var_os("CARGO_MANIFEST_DIR")
+            .unwrap_or_else(|| env!("CARGO_MANIFEST_DIR").into());
+        let script = Path::new(&root).join("cue-native/test-stock-public-group-reexport.sh");
         let run = Command::new("sh")
             .arg(script)
             .env("CUE", "cue")

@@ -141,7 +141,7 @@
       "type": "object",
       "properties": {
         "cue_baseline_file": {
-          "description": "Baseline CUE source for a native v2 JSON diff (repeat for multiple files).",
+          "description": "Baseline CUE source for a native v2 diff (repeat for multiple files).",
           "type": [
             "array",
             "null"
@@ -151,8 +151,64 @@
             "type": "string"
           }
         },
+        "cue_evolution_batch": {
+          "description": "JSON batch of identified metric records; see the mapping for allowed directions.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "cue_evolution_cohort": {
+          "description": "JSON inventory and scans to assess a declared rollback cohort locally.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "cue_evolution_direction": {
+          "description": "Explicit direction for a composed batch. Required for rollout-only and two-rename paths.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "cue_evolution_map": {
+          "description": "JSON evolution mapping for the two CUE snapshots. Requires --format json.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "cue_evolution_middle_file": {
+          "description": "Intermediate CUE snapshot for a composed two-edge evolution batch.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "cue_evolution_next_map": {
+          "description": "Second JSON mapping, from the intermediate snapshot to the head.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "cue_evolution_record": {
+          "description": "JSON record with direction and value; spans also require kind \"span_attribute_rename\".\nWhen omitted, show the evolution plan.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
         "cue_file": {
-          "description": "Head CUE source for a native v2 JSON diff (repeat for multiple files).",
+          "description": "Head CUE source for a native v2 diff (repeat for multiple files).",
           "type": [
             "array",
             "null"
@@ -186,6 +242,25 @@
       "description": "Emit a resolved registry as OTLP or to stdout.",
       "type": "object",
       "properties": {
+        "cue_file": {
+          "description": "Standalone CUE registry source (repeat for multiple files).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
+        "cue_policy_file": {
+          "description": "CUE policy to enforce before emitting telemetry.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
         "endpoint": {
           "description": "Endpoint for the OTLP receiver. When not set here or in the config file,\n`OTEL_EXPORTER_OTLP_<SIGNAL>_ENDPOINT`, then `OTEL_EXPORTER_OTLP_ENDPOINT`,\napply. The default is `http://localhost:4317`.",
           "type": [
@@ -206,7 +281,7 @@
       "type": "object",
       "properties": {
         "cue_file": {
-          "description": "Standalone registry source for CUE Markdown targets. Can be repeated.",
+          "description": "Standalone registry source for CUE generation targets. Can be repeated.",
           "type": [
             "array",
             "null"
@@ -217,7 +292,7 @@
           }
         },
         "cue_policy_file": {
-          "description": "CUE policy for CUE Markdown targets, instead of Rego.",
+          "description": "CUE policy for CUE generation targets, instead of Rego.",
           "type": [
             "string",
             "null"
@@ -410,6 +485,17 @@
             "null"
           ],
           "default": null
+        },
+        "cue_file": {
+          "description": "Standalone local CUE registry source for read-only browsing (repeat for multiple files).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
         }
       }
     },
@@ -443,6 +529,38 @@
         },
         "resolved_registry_uri": {
           "description": "URI where the resolved registry artifact will eventually be published.\nThis value is embedded in the publication manifest as `resolved_registry_uri`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "staged_base_selectors_request": {
+          "description": "Publish bounded selectors or an exact public group from local staged packages.\nRequires V2, CUE on PATH, and policy skipping.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "staged_metric_request": {
+          "description": "Publish one exact transitive metric from a local authored JSON request.\nRequires V2, CUE on PATH, and either policy skipping or --cue-policy-file.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "staged_paired_request": {
+          "description": "Publish one exact metric and span from a local authored staged diamond.\nRequires V2, CUE on PATH, and either policy skipping or --cue-policy-file.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "staged_span_request": {
+          "description": "Publish one exact span from a local authored staged dependency diamond.\nRequires V2, CUE on PATH, and either policy skipping or --cue-policy-file.",
           "type": [
             "string",
             "null"
@@ -569,6 +687,33 @@
         },
         "cors_origins": {
           "description": "Allowed CORS origins (comma-separated). Use '*' for any origin.\nIf not specified, CORS is disabled (same-origin only).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "cue_file": {
+          "description": "Standalone CUE registry source for local read-only browsing (repeat for multiple files).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
+        "cue_policy_file": {
+          "description": "CUE policy to enforce before serving the registry.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "cue_view_file": {
+          "description": "Local declarative named projections, evaluated once for CUE serve.",
           "type": [
             "string",
             "null"
